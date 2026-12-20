@@ -116,7 +116,7 @@ onNode("finding files, `doctor` and `--fix` work on Node as they do on Bun", asy
   });
   await write({ ...files("onnode"), ...files("onbun") });
   const main = resolve(repo, "src/main.ts");
-  for (const args of [["check"], ["check", "--text"], ["doctor", "--text"], ["doctor"], ["check", "--fix"], ["check", "--fix"], ["check", "--text"]]) {
+  for (const args of [["check"], ["check", "--text"], ["doctor", "--text"], ["doctor"], ["check", "--fix"], ["check", "--fix"], ["check", "--cache"], ["check", "--cache", "--text"], ["check", "--text"]]) {
     const [node, bun] = await Promise.all([run([NODE, cli, ...args], resolve(app, "onnode")), run(["bun", main, ...args], resolve(app, "onbun"))]);
     expect([args, node]).toEqual([args, bun]);
   }
