@@ -66,7 +66,7 @@ const WORDS: Readonly<Record<string, Found>> = {
 };
 
 const PUNCTUATION: Readonly<Record<string, Found>> = {
-  "?.": ["S0119", "optional chaining is outside the verifiable subset", "test for the missing value first"],
+  "?.": ["S0119", "optional chaining is outside the verifiable subset", "it gives `undefined` also for `null`", "write the test out: `x === null ? ... : x.name`"],
   "++": ["S0102", `\`++\` ${OUTSIDE}`, NO_STATE, "write `x + 1n` and bind the result with `const`"],
   "--": ["S0102", `\`--\` ${OUTSIDE}`, NO_STATE, "write `x - 1n` and bind the result with `const`"],
   "==": ["S0114", `\`==\` ${OUTSIDE}`, "loose equality converts its operands", "use `===` on bigint, boolean and string, or `eq(a, b)` for data"],

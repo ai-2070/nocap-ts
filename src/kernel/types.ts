@@ -10,6 +10,8 @@ import {
   NIL,
   dataOf,
   hasEq,
+  isLiteralTag,
+  plainTag,
   refsOf,
   tBool,
   tInt,
@@ -35,7 +37,7 @@ export type TypeEnv = {
   readonly compares: boolean;
 };
 
-const tagName = (tag: string): string => (tag === NIL ? "[]" : tag === CONS ? "[head, ...tail]" : tag === "" ? "{ ... }" : `"${tag}"`);
+const tagName = (tag: string): string => (tag === NIL ? "[]" : tag === CONS ? "[head, ...tail]" : tag === "" ? "{ ... }" : isLiteralTag(tag) ? tag : tag.startsWith("?") ? `\`${plainTag(tag)}\`` : `"${tag}"`);
 
 export const substType = (t: Type, bind: ReadonlyMap<string, Type>): Type => {
   switch (t.k) {

@@ -2,10 +2,10 @@
 // a kernel proof term. Nothing here is executed.
 
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
-import { CONS, LIST, LIST_DECL, NIL, type LawDecl, type Type } from "../kernel/term.ts";
+import { CONS, LIST, LIST_DECL, NIL, literalTag, type LawDecl, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 import { MAX_PROOF_NESTING, Reject, reject, tooDeep, type Expr } from "./ast.ts";
-import { API_NAMES, bind, type ProofSource, type Scope, type World } from "./elaborate.ts";
+import { API_NAMES, bind, isLiteralType, isMaybe, type ProofSource, type Scope, type World } from "./elaborate.ts";
 
 const FORMS = "`refl`, `arith`, `absurd`, `hole()`, `rewrite(fact, proof)`, `rewriteBack(fact, proof)`, `cases(value, { ... })`, `have(claim, proof, (h) => proof)`";
 
@@ -26,12 +26,15 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
 
   let unnamed = 0;
 
-  /** The types of the fields of one case of the value being split, when the value is a variable whose type is in sight. */
-  const fieldTypes = (scrutinee: Expr, scope: Scope, label: string): ReadonlyMap<string, Type> => {
-    const type = scrutinee.k === "id" ? scope.get(scrutinee.name)?.type : undefined;
+  /** The tag of the case that an arm is named after. Strings, `null` and `undefined` are written as they are. */
+  const tagOf = (type: Type | undefined, label: string): string =>
+    isLiteralType(type) ? literalTag(label) : isMaybe(type) && label === "some" ? `${type.name}.some` : isMaybe(type) && `?${label}` === type.name ? type.name : label;
+
+  /** The types of the fields of one case of a value of this type. */
+  const fieldTypes = (type: Type | undefined, label: string): ReadonlyMap<string, Type> => {
     if (type?.k !== "data") return new Map();
     const decl = type.name === LIST ? LIST_DECL : world.datas.get(type.name);
-    const tag = type.name === LIST ? (label === "nil" ? NIL : CONS) : label === "record" ? "" : label;
+    const tag = type.name === LIST ? (label === "nil" ? NIL : CONS) : label === "record" ? "" : tagOf(type, label);
     const ctor = decl?.ctors.find((c) => c.tag === tag);
     return new Map(decl && ctor ? ctorFields(decl, ctor, type.args).map((f) => [f.name, f.type] as const) : []);
   };
@@ -40,7 +43,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     if (e.k === "id" && hyps.has(e.name)) return { k: "hyp", name: e.name, at: e.at };
     if (e.k === "call") {
       const key = world.lawRef(file, e.fn);
-      if (key !== null) return { k: "law", name: key, args: e.args.map((a) => world.expr(file, a, scope)), at: e.at };
+      if (key !== null) return { k: "law", name: key, args: e.args.map((a, i) => world.expr(file, a, scope, world.lawParams(key)[i])), at: e.at };
     }
     if (world.lawRef(file, e) !== null)
       return reject("L0302", e.at, "a law becomes a fact when it is called", "its arguments say which instance is meant", ["write `laws.name(x, y)`"]);
@@ -97,6 +100,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
           arity(2, "cases(value, { name: (fields, h) => proof, ... })");
           const table = e.args[1]!;
           if (table.k !== "object") return reject("L0303", table.at, "the second argument of `cases` lists one arm per case", undefined, ["write `{ zero: () => proof, succ: ({ pred }) => proof }`"]);
+          const type = world.typeOf(file, e.args[0]!, scope);
           const arms: ProofArm[] = table.props.map((prop) => {
             const arm = prop.value;
             if (arm.k !== "arrow" || Array.isArray(arm.body) || arm.params.length > 2)
@@ -110,7 +114,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
             if (first?.pattern) {
               binders = first.pattern.map((b) => [b.field, b.name] as const);
               // The fields of a split variable keep their types, so that operators on them resolve.
-              const fields = fieldTypes(e.args[0]!, scope, prop.name);
+              const fields = fieldTypes(type, prop.name);
               for (const b of first.pattern) {
                 const type = fields.get(b.field);
                 inner = bind(inner, b.name, type ? { type } : {});
@@ -122,7 +126,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
             }
             if (second?.pattern) return reject("L0303", second.at, "the second parameter of an arm names the hypothesis", undefined, ["write a plain name such as `h`"]);
             return {
-              tag: prop.name,
+              tag: tagOf(type, prop.name),
               binders,
               ...(hyp !== undefined ? { hyp } : {}),
               ...(whole !== undefined ? { whole } : {}),

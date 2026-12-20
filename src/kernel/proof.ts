@@ -15,6 +15,7 @@ import {
   TRUE,
   dataOf,
   isValue,
+  plainTag,
   prim,
   replaceAll,
   subst,
@@ -229,7 +230,7 @@ export const splitsOf = (E: Pick<ProofEnv, "prog">, type: Type): readonly Split[
 };
 
 /** How a case is written as the key of an arm: quoted unless it is a plain name. */
-export const armKey = (label: string): string => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(label) ? label : JSON.stringify(label));
+export const armKey = (label: string): string => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(plainTag(label)) ? plainTag(label) : JSON.stringify(plainTag(label)));
 
 const skeleton = (splits: readonly Split[], withHyp: boolean): string =>
   `{ ${splits
@@ -405,13 +406,13 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
         });
       for (const arm of p.arms)
         if (!splits.some((x) => x.label === arm.tag))
-          throw proofFail("P0503", arm.at ?? p.at, `\`${arm.tag}\` is not a case of \`${showType(type)}\``, ctx, {
-            label: `the cases are ${splits.map((x) => `\`${x.label}\``).join(", ")}`,
+          throw proofFail("P0503", arm.at ?? p.at, `\`${plainTag(arm.tag)}\` is not a case of \`${showType(type)}\``, ctx, {
+            label: `the cases are ${splits.map((x) => `\`${plainTag(x.label)}\``).join(", ")}`,
             help: ["remove this arm"],
           });
       for (const split of splits) {
         if (p.arms.filter((a) => a.tag === split.label).length !== 1)
-          throw proofFail("P0502", p.at, p.arms.some((a) => a.tag === split.label) ? `the case \`${split.label}\` appears twice` : `the case \`${split.label}\` is missing`, ctx, {
+          throw proofFail("P0502", p.at, p.arms.some((a) => a.tag === split.label) ? `the case \`${plainTag(split.label)}\` appears twice` : `the case \`${plainTag(split.label)}\` is missing`, ctx, {
             label: `a value of type \`${showType(type)}\` has ${splits.length} case(s)`,
             help: [`cover every case: \`cases(${show(p.scrut, true)}, ${skeleton(splits, !isVar)})\``],
           });
@@ -419,7 +420,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
       for (const arm of p.arms) {
         const split = splits.find((x) => x.label === arm.tag)!;
         if (arm.whole !== undefined)
-          throw proofFail("P0509", arm.at ?? p.at, `\`${arm.whole}\` stands where the fields of the case \`${arm.tag}\` go`, ctx, {
+          throw proofFail("P0509", arm.at ?? p.at, `\`${arm.whole}\` stands where the fields of the case \`${plainTag(arm.tag)}\` go`, ctx, {
             label: "the first parameter of an arm is a pattern over the case's fields",
             help: [
               split.fields.length
@@ -429,7 +430,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
           });
         for (const [field] of arm.binders)
           if (!split.fields.some((f) => f.name === field))
-            throw proofFail("P0508", arm.at ?? p.at, `the case \`${arm.tag}\` has no field \`${field}\``, ctx, {
+            throw proofFail("P0508", arm.at ?? p.at, `the case \`${plainTag(arm.tag)}\` has no field \`${field}\``, ctx, {
               label: split.fields.length ? `its fields are ${split.fields.map((f) => `\`${f.name}\``).join(", ")}` : "it has no fields",
             });
         const taken = new Set<string>();

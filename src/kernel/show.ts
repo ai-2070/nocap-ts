@@ -1,7 +1,7 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, NIL, numText, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MISSING, NIL, isLiteralTag, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
 export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
 
@@ -26,6 +26,12 @@ export const showType = (t: Type): string => {
         const elem = t.args[0] ?? { k: "never" };
         const inner = showType(elem);
         return `readonly ${elem.k === "fn" ? `(${inner})` : inner}[]`;
+      }
+      // The names of these types are made up: `"a" | "b"`, and `?null` with one argument.
+      if (isLiteralTag(t.name)) return t.name;
+      if (t.name === MISSING.null || t.name === MISSING.undefined) {
+        const inner = t.args[0] ? showType(t.args[0]) : "never";
+        return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
       }
       const args = t.args.length ? `<${t.args.map(showType).join(", ")}>` : "";
       return shortName(t.name) + args;
@@ -89,6 +95,9 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       case "ctor": {
         const asList = list(t);
         if (asList !== null) return asList;
+        if (isLiteralTag(t.tag)) return t.tag;
+        if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
+        if (isSome(t.tag) && t.fields.length === 1) return go(t.fields[0]![1], min);
         const fields = t.fields.map(([n, f]) => [n, go(f, P.Cond)] as const);
         if (ts || t.tag === "") {
           const parts = [...(t.tag === "" ? [] : [`tag: ${JSON.stringify(t.tag)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
@@ -119,6 +128,8 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
           case "eqPrim":
             return bin("===", P.Eq);
           case "eq":
+            // In a proof file `===` needs no import, where it means the same.
+            if (ts && [a!, b!].some((x) => x.k === "int" || x.k === "bool" || x.k === "str" || (x.k === "ctor" && (isLiteralTag(x.tag) || x.tag === MISSING.null || x.tag === MISSING.undefined)))) return bin("===", P.Eq);
             return ts || isNumber(a!) || isNumber(b!) ? `eq(${go(a!, P.Cond)}, ${go(b!, P.Cond)})` : bin("===", P.Eq);
           case "neg":
             return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
@@ -165,7 +176,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       }
       case "match": {
         const arms = t.arms.map((arm) => {
-          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : arm.tag;
+          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : arm.tag.startsWith("?") ? plainTag(arm.tag) : arm.tag;
           const binders = arm.binders.length ? `(${arm.binders.map(([, n]) => n).join(", ")})` : "";
           return `${tag}${binders} => ${go(arm.body, P.Cond)}`;
         });

@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { normalizer } from "../../src/kernel/norm.ts";
 import { show } from "../../src/kernel/show.ts";
-import { tInt, type Def, type Program, type Term, type Type } from "../../src/kernel/term.ts";
+import { isLiteralTag, isSome, tInt, type Def, type Program, type Term, type Type } from "../../src/kernel/term.ts";
 import { substType } from "../../src/kernel/types.ts";
 import { valuesOf } from "../../src/refute/refute.ts";
 import { eq } from "../../lib/nocap-ts.ts";
@@ -16,6 +16,7 @@ import * as effects from "../../prelude/effects.ts";
 import * as shapes from "../../examples/number/shapes.ts";
 import * as integers from "../valid/integers.ts";
 import * as mutual from "../valid/mutual.ts";
+import * as strings from "../valid/strings.ts";
 
 const toJs = (t: Term): unknown => {
   switch (t.k) {
@@ -29,6 +30,10 @@ const toJs = (t: Term): unknown => {
       return () => value;
     }
     case "ctor": {
+      if (isLiteralTag(t.tag)) return JSON.parse(t.tag);
+      if (t.tag === "?null") return null;
+      if (t.tag === "?undefined") return undefined;
+      if (isSome(t.tag)) return toJs(t.fields[0]![1]);
       if (t.tag === "[]") return [];
       if (t.tag === "::") return [toJs(t.fields.find(([n]) => n === "head")![1]), ...(toJs(t.fields.find(([n]) => n === "tail")![1]) as unknown[])];
       return { ...(t.tag === "" ? {} : { tag: t.tag }), ...Object.fromEntries(t.fields.map(([n, f]) => [n, toJs(f)])) };
@@ -71,6 +76,7 @@ const e = fromDisk(
   "examples/number/shapes.ts",
   "tests/valid/integers.ts",
   "tests/valid/mutual.ts",
+  "tests/valid/strings.ts",
   "lib/nocap-ts.ts",
 );
 
@@ -86,6 +92,10 @@ test("the core interpreter agrees with Bun on numbers, recursion on bigint and m
   expect(compare(e.prog, "examples/number/shapes.ts", shapes)).toBeGreaterThan(200);
   expect(compare(e.prog, "tests/valid/integers.ts", integers)).toBeGreaterThan(40);
   expect(compare(e.prog, "tests/valid/mutual.ts", mutual)).toBeGreaterThan(20);
+});
+
+test("the core interpreter agrees with Bun on string unions, null and optional fields", () => {
+  expect(compare(e.prog, "tests/valid/strings.ts", strings)).toBeGreaterThan(90);
 });
 
 test("law statements evaluate the same in the core and in Bun", () => {

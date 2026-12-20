@@ -7,7 +7,7 @@ export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
-  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "union"; readonly members: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "strlit"; readonly value: string; readonly at: Span };
 

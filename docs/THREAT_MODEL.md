@@ -22,7 +22,8 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   Review has found soundness bugs in it before.
 - **The front end** (`src/syntax/`): proofs are about the core terms it
   produces. If it misreads TypeScript, a law is proved about the wrong
-  program. A test compares the core interpreter with Bun on the examples and
+  program. It reads string unions, `null` and optional fields as data, which is a
+  larger step than the rest: random programs over them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to

@@ -32,11 +32,17 @@ the module that declares it: re-exports are not followed.
 ## The verifiable subset
 
 Types: `bigint`, `number`, `boolean`, `string`, `readonly T[]`, function types,
-and named types declared as
+unions of string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and
+named types declared as
 
     type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
     type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
     type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+
+Fields can be optional: `readonly note?: string` is a field that may be
+`undefined`, and leaving it out is the same thing, also for `eq`. In `T | null` the
+`T` cannot be a type parameter, and an object type needs a name first:
+`type Found = User | null`.
 
 A union can also be built out of other tagged unions. It has all their cases,
 and a value of a member can be used where the union is expected:
@@ -69,6 +75,11 @@ Taking data apart:
   annotation, or a field of one.
   Once a value of a union is known to be a member's case, it can be passed as
   the member.
+- String union: compare with `===`, or `switch (role) { case "admin": ... }`. It can
+  be passed where a `string` or a larger union is expected.
+- `T | null`, `T | undefined`: test `x === null`; in the other branch `x` is a `T`.
+  `x ?? d` works too. `===` between two values that may be missing is not for
+  numbers or objects; use `eq`.
 - Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
@@ -80,8 +91,8 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
-`undefined`, and every global (`console`, `Date`, ...) except the part of
+methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`,
+`?.`, optional parameters, and every global (`console`, `Date`, ...) except the part of
 `Math` listed below. The error says what to write instead.
 
 Recursion must get smaller. Every recursive call passes, in one fixed
@@ -148,6 +159,8 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
     cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
+    cases(role, { admin: () => p1, member: () => p2 })               // one case per string
+    cases(x, { null: () => p1, some: ({ value }) => p2 })            // `undefined` likewise
     cases(e, { "http/get": ({ url }) => p1, "log/info": () => p2 })  // namespaced tags are quoted keys
     cases(x <= y, { true: (h) => p1, false: (h) => p2 })             // a term: h is the new fact
     cases(f(x), { zero: ({}, h) => p1, succ: ({ pred }, h) => p2 })  // h: f(x) === succ(pred)

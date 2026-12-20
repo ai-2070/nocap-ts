@@ -87,6 +87,20 @@ export const LIST = "List";
 export const NIL = "[]";
 export const CONS = "::";
 
+/**
+ * Strings and missing values as data. The front end turns `"a" | "b"` into a
+ * type with a case per string, whose tag is the string in quotes, and `T | null`
+ * into one with the cases `?null` and `?null.some`. An object's tag never contains a
+ * quote or a question mark, so none of these is ever taken for an object.
+ */
+export const MISSING = { null: "?null", undefined: "?undefined" } as const;
+export const isSome = (tag: string): boolean => tag.startsWith("?") && tag.endsWith(".some");
+export const literalTag = (value: string): string => JSON.stringify(value);
+export const isLiteralTag = (tag: string): boolean => tag.startsWith('"');
+
+/** A tag as the source writes it: `admin`, `null`, `some`. */
+export const plainTag = (tag: string): string => (isLiteralTag(tag) ? (JSON.parse(tag) as string) : tag.startsWith("?") ? tag.slice(isSome(tag) ? tag.length - 4 : 1) : tag);
+
 export const tInt: Type = { k: "int" };
 export const tBool: Type = { k: "bool" };
 export const tStr: Type = { k: "str" };
