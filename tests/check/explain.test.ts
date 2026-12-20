@@ -1,0 +1,69 @@
+import { expect, test } from "bun:test";
+import { check } from "../../src/check.ts";
+import { LAWS, project, proofs } from "./files.ts";
+
+const helpFor = (body: string, laws = LAWS): string[] => {
+  const r = check(project({ "laws.ts": laws, "proofs.ts": proofs(body) }));
+  return r.verdicts[0]!.diagnostics.flatMap((d) => d.help);
+};
+
+const MORE = LAWS + `export const addSucc = law((x: Nat, y: Nat): boolean => eq(add(x, { tag: "succ", pred: y }), { tag: "succ", pred: add(x, y) }));
+export const addComm = law((x: Nat, y: Nat): boolean => eq(add(x, y), add(y, x)));
+`;
+const LEMMAS = `export const z = prove(laws.addZero, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => rewrite(laws.addZero(pred), refl) }));
+export const s = prove(laws.addSucc, (x, y) => cases(x, { zero: () => refl, succ: ({ pred }) => rewrite(laws.addSucc(pred, y), refl) }));
+`;
+
+test("a bare hole is told what evaluation is waiting on, with the easy case closed", () => {
+  expect(helpFor("export const p = prove(laws.addZero, (x) => hole());")).toEqual([
+    "verified: evaluation is waiting on `x`: fill this hole with `cases(x, { zero: () => refl, succ: ({ pred }) => hole() })`",
+  ]);
+});
+
+test("a failing refl is told the inductive step that closes it", () => {
+  expect(helpFor("export const p = prove(laws.addZero, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));")).toEqual([
+    "verified: replace this step with `rewrite(laws.addZero(pred), refl)`",
+  ]);
+});
+
+test("two-step suggestions are found and use other laws", () => {
+  const body = LEMMAS + "export const c = prove(laws.addComm, (x, y) => cases(x, { zero: () => hole(), succ: ({ pred }) => hole() }));";
+  const r = check(project({ "laws.ts": MORE, "proofs.ts": proofs(body) }));
+  const comm = r.verdicts.find((x) => x.law === "addComm")!;
+  expect(comm.diagnostics.map((d) => d.help)).toEqual([
+    ["verified: fill this hole with `rewrite(laws.addZero(y), refl)`"],
+    ["verified: fill this hole with `rewrite(laws.addComm(pred, y), rewrite(laws.addSucc(y, pred), refl))`"],
+  ]);
+});
+
+test("every verified suggestion really works when applied as written", () => {
+  const start = LEMMAS + "export const c = prove(laws.addComm, (x, y) => hole());";
+  let body = start;
+  for (let round = 0; round < 6; round++) {
+    const r = check(project({ "laws.ts": MORE, "proofs.ts": proofs(body) }));
+    const comm = r.verdicts.find((x) => x.law === "addComm")!;
+    if (comm.status === "proved") {
+      expect(round).toBeGreaterThan(0);
+      return;
+    }
+    const d = comm.diagnostics[0]!;
+    const suggestion = /`([^`]*)`$/.exec(d.help.find((h) => h.startsWith("verified"))!)![1]!;
+    // Apply the first suggestion to the first hole, exactly as printed.
+    body = body.replace("hole()", suggestion);
+  }
+  throw new Error("following the verified suggestions did not prove the law");
+});
+
+test("a rewrite in the wrong direction is told to flip", () => {
+  const body = LEMMAS + "export const c = prove(laws.addComm, (x, y) => cases(x, { zero: () => hole(), succ: ({ pred }) => rewriteBack(laws.addSucc(y, pred), hole()) }));";
+  const r = check(project({ "laws.ts": MORE, "proofs.ts": proofs(body) }));
+  const d = r.verdicts.find((x) => x.law === "addComm")!.diagnostics[0]!;
+  expect(d.code).toBe("P0312");
+  expect(d.help).toEqual(["verified: the fact applies in the other direction; use `rewrite` here"]);
+});
+
+test("nothing is suggested when nothing was verified", () => {
+  const laws = LAWS.replace("eq(add(x, zero), x)", "eq(add(x, zero), zero)");
+  const help = helpFor("export const p = prove(laws.addZero, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));", laws);
+  expect(help.some((h) => h.startsWith("verified"))).toBe(false);
+});

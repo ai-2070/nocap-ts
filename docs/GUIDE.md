@@ -113,7 +113,11 @@ may not rely on each other in a circle.
 1. Write `prove(laws.name, (x) => hole())` and run the check.
 2. Read the `P0001` diagnostic: it shows the goal, the variables in scope and
    the facts. Replace the hole with one step and more holes.
-3. Repeat until the law is `proved`. `help:` lines are safe to apply as written.
+3. Repeat until the law is `proved`.
+
+A `help:` line that starts with `verified:` gives a step the kernel has already
+accepted in that exact place: apply it as written. Other `help:` lines are
+advice.
 
 ## Report
 

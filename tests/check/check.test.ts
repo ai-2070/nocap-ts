@@ -45,6 +45,7 @@ test("a hole is open and shows the goal at the hole", () => {
       "  |",
       "  = goal:     add(pred, zero) === pred",
       "  = in scope: pred: Nat",
+      "  = help: verified: fill this hole with `rewrite(laws.addZero(pred), refl)`",
     ].join("\n"),
   );
 });
@@ -65,6 +66,7 @@ test("a wrong proof is invalid, and the message points at the step", () => {
       "  = right:    succ(pred)",
       "  = differ:   add(pred, zero)  vs  pred",
       "  = in scope: pred: Nat",
+      "  = help: verified: replace this step with `rewrite(laws.addZero(pred), refl)`",
     ].join("\n"),
   );
 });

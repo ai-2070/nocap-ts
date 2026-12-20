@@ -91,7 +91,7 @@ const proofFail = (
   return new KernelFail(f);
 };
 
-const typeEnv = (E: ProofEnv, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.vars, tvars: new Set() });
+export const typeEnv = (E: Pick<ProofEnv, "prog">, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.vars, tvars: new Set() });
 
 // ---- hypotheses as rewrite rules ------------------------------------------
 
@@ -180,9 +180,9 @@ const freshField = (ctx: Ctx, taken: ReadonlySet<string>, base: string): string 
   }
 };
 
-type Split = { readonly tag: string; readonly label: string; readonly fields: readonly { name: string; type: Type }[] };
+export type Split = { readonly tag: string; readonly label: string; readonly fields: readonly { name: string; type: Type }[] };
 
-const splitsOf = (E: ProofEnv, type: Type): readonly Split[] | null => {
+export const splitsOf = (E: Pick<ProofEnv, "prog">, type: Type): readonly Split[] | null => {
   if (type.k === "bool")
     return [
       { tag: "true", label: "true", fields: [] },
@@ -321,7 +321,6 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
             { label: "fact", text: show(fact) },
             { label: "goal", text: show(before) },
           ],
-          help: [p.back ? "use `rewrite` to go left to right" : "use `rewriteBack` to go right to left"],
           residual: before,
         });
       checkProof(E, { ...ctx, goal }, p.then);

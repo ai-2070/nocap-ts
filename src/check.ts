@@ -5,6 +5,7 @@ import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
 import { claimHash, hasher } from "./claim/claim.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
+import { explainResult } from "./diag/explain.ts";
 import { checkLawProof, checkProgram, checkStatement, closureOf } from "./kernel/check.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
 import { refsOf, type LawDecl } from "./kernel/term.ts";
@@ -159,7 +160,16 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     const proof = sha256Hex(text.slice(source.span.start, source.span.end));
     try {
       const { names, proof: term } = elaborateProof(E.world, source, law);
-      const result = checkLawProof(E.prog, laws, law, names, term, source.at);
+      const scope = E.world.scopes.get(source.file);
+      const lawName = (key: string): string => {
+        const short = shortName(key);
+        for (const [local, binding] of scope?.values ?? []) {
+          if (binding.k === "ns" && key === `${binding.file}:${short}`) return `${local}.${short}`;
+          if (binding.k === "def" && binding.key === key) return local;
+        }
+        return short;
+      };
+      const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName, hooks: {} }, checkLawProof(E.prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       prelims.push({ ...base, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
