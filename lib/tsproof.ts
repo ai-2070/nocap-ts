@@ -73,9 +73,14 @@ export const cases = <T>(_scrutinee: T, _arms: ArmsOf<T>): Proof => term("cases"
  */
 export const model = <F extends (...args: never[]) => unknown>(describe: F): F => describe;
 
-/** Structural equality. In verified code, `===` is only for bigint, boolean and string. */
+/**
+ * Structural equality: the two values are the same value. In verified code,
+ * `===` is only for bigint, boolean, string and number, and on numbers it is
+ * the IEEE comparison, which is not the same thing.
+ */
 export const eq = <T>(a: T, b: T): boolean => {
-  if (a === b) return true;
+  // Same value: `NaN` equals itself and `0` differs from `-0`, unlike `===` on numbers.
+  if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;

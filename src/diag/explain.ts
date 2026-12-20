@@ -38,6 +38,7 @@ const printable = (t: Term): boolean => {
     case "int":
     case "bool":
     case "str":
+    case "num":
       return true;
     case "ctor":
       return t.fields.every(([, f]) => printable(f));

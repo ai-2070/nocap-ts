@@ -13,12 +13,16 @@ import * as natLaws from "../../examples/nat/laws.ts";
 import * as sort from "../../examples/sort/sort.ts";
 import * as list from "../../prelude/list.ts";
 import * as effects from "../../prelude/effects.ts";
+import * as shapes from "../../examples/number/shapes.ts";
+import * as integers from "../valid/integers.ts";
+import * as mutual from "../valid/mutual.ts";
 
 const toJs = (t: Term): unknown => {
   switch (t.k) {
     case "int":
     case "bool":
     case "str":
+    case "num":
       return t.v;
     case "lam": {
       const value = toJs(t.body);
@@ -58,7 +62,17 @@ const compare = (prog: Program, file: string, mod: Record<string, unknown>): num
   return compared;
 };
 
-const e = fromDisk("examples/nat/nat.ts", "examples/sort/sort.ts", "prelude/list.ts", "prelude/effects.ts", "examples/nat/laws.ts", "lib/tsproof.ts");
+const e = fromDisk(
+  "examples/nat/nat.ts",
+  "examples/sort/sort.ts",
+  "prelude/list.ts",
+  "prelude/effects.ts",
+  "examples/nat/laws.ts",
+  "examples/number/shapes.ts",
+  "tests/valid/integers.ts",
+  "tests/valid/mutual.ts",
+  "lib/tsproof.ts",
+);
 
 test("the core interpreter agrees with Bun on the examples and the prelude", () => {
   expect(compare(e.prog, "examples/nat/nat.ts", nat)).toBeGreaterThan(100);
@@ -67,9 +81,16 @@ test("the core interpreter agrees with Bun on the examples and the prelude", () 
   expect(compare(e.prog, "prelude/effects.ts", effects)).toBeGreaterThan(100);
 });
 
+test("the core interpreter agrees with Bun on numbers, recursion on bigint and mutual recursion", () => {
+  // Numbers include NaN, -0 and Infinity; results are compared as the same value.
+  expect(compare(e.prog, "examples/number/shapes.ts", shapes)).toBeGreaterThan(200);
+  expect(compare(e.prog, "tests/valid/integers.ts", integers)).toBeGreaterThan(40);
+  expect(compare(e.prog, "tests/valid/mutual.ts", mutual)).toBeGreaterThan(20);
+});
+
 test("law statements evaluate the same in the core and in Bun", () => {
   let compared = 0;
-  for (const src of e.laws) {
+  for (const src of e.laws.filter((l) => l.file === "examples/nat/laws.ts")) {
     const holds = (natLaws as Record<string, { holds: (...args: unknown[]) => boolean }>)[src.short]!.holds;
     for (const args of product(src.decl.params.map((p) => valuesOf(e.prog, p.type, 6, 10)), 300)) {
       const n = normalizer(e.prog, new Map(), { fuel: 200_000 });

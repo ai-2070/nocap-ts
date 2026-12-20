@@ -91,6 +91,7 @@ export const checkTermination = (prog: Program, def: Def): void => {
         case "int":
         case "bool":
         case "str":
+        case "num":
           return;
         case "app":
           if (t.fn.k === "ref" && inGroup.has(t.fn.name)) {
