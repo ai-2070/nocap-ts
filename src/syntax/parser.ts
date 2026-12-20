@@ -6,7 +6,7 @@ import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
 import { Reject, reject, tooDeep, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
 import { isApiFile } from "./api.ts";
-import { lex, type Tok } from "./lexer.ts";
+import { flatten, lex, type Tok } from "./lexer.ts";
 
 const CONTINUES = new Set(["in", "instanceof", "as", "satisfies", "extends", "implements", "of", "is"]);
 
@@ -87,19 +87,13 @@ const parser = (file: string, toks: readonly Tok[]) => {
     return t;
   };
   /** Index of the bracket that closes the one at the cursor. */
-  const matching = (): number => {
-    let depth = 0;
-    for (let j = i; j < toks.length; j++) {
-      const t = toks[j]!;
-      if (t.kind !== "punct") continue;
-      if (t.text === "(" || t.text === "[" || t.text === "{") depth++;
-      else if (t.text === ")" || t.text === "]" || t.text === "}") {
-        depth--;
-        if (depth === 0) return j;
-      }
-    }
-    return toks.length - 1;
-  };
+  const matching = (): number => closers.get(i) ?? toks.length - 1;
+  const closers = new Map<number, number>();
+  const opened: number[] = [];
+  toks.forEach((t, j) => {
+    if (isPunct(t, "(", "[", "{")) opened.push(j);
+    else if (isPunct(t, ")", "]", "}") && opened.length) closers.set(opened.pop()!, j);
+  });
 
   // ---- types --------------------------------------------------------------
 
@@ -665,7 +659,8 @@ const bindsOf = (chunk: readonly Tok[]): readonly string[] => {
 };
 
 /** Names declared elsewhere that the code of a chunk assigns to. `Math` is an object, so any use but `Math.name` counts. */
-const changesOf = (chunk: readonly Tok[]): readonly string[] => {
+const changesOf = (code: readonly Tok[]): readonly string[] => {
+  const chunk = flatten(code);
   const out = new Set<string>();
   const assigned = (from: number, to: number): boolean =>
     (chunk[to + 1]?.kind === "punct" && ASSIGN.has(chunk[to + 1]!.text)) || isPunct(chunk[to + 1], "++", "--") || isPunct(chunk[from - 1], "++", "--") || chunk[from - 1]?.text === "delete";
@@ -677,6 +672,13 @@ const changesOf = (chunk: readonly Tok[]): readonly string[] => {
     } else if (assigned(j, j) && !(before?.kind === "id" && ["const", "let", "var", "type"].includes(before.text))) out.add(t.text);
   });
   return [...out];
+};
+
+/** Names followed by `as`, unless that renames something imported or exported. */
+const castsOf = (code: readonly Tok[]): readonly string[] => {
+  if (code[0]?.text === "import" || (code[0]?.text === "export" && isPunct(code[1], "{", "*"))) return [];
+  const chunk = flatten(code);
+  return [...new Set(chunk.filter((t, j) => t.kind === "id" && !isPunct(chunk[j - 1], ".", "?.", "#") && chunk[j + 1]?.kind === "id" && chunk[j + 1]!.text === "as").map((t) => t.text))];
 };
 
 /** What `const name = callee(...)` calls. */
@@ -702,7 +704,7 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const eof: Tok = { kind: "eof", text: "", value: "", start: last.end, end: last.end, nl: true };
   const p = parser(file, [...chunk, eof]);
   let name: string | undefined;
-  const bad = (diag: Diagnostic, callee?: string): Decl => ({ k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), diag, at: whole });
+  const bad = (diag: Diagnostic, callee?: string): Decl => ({ k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), casts: castsOf(chunk), diag, at: whole });
   try {
     const exported = p.eat("export");
     const kw = p.peek();
@@ -821,7 +823,7 @@ const withoutDuplicates = (decls: readonly Decl[]): readonly Decl[] => {
     if ((d.k !== "const" && d.k !== "type") || count.get(`${d.k} ${d.name}`)! < 2) return d;
     const callee = d.k === "const" && d.init.k === "call" && d.init.fn.k === "id" ? d.init.fn.name : undefined;
     const at = d.k === "const" ? d.nameAt : d.at;
-    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, at: d.at };
+    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], casts: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, at: d.at };
   });
 };
 

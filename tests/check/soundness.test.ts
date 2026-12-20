@@ -165,9 +165,25 @@ export const p = prove(target, (x) => refl);`,
 Math.floor = (x: number): number => x + 1;
 export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
 export const p = prove(target, (x) => refl);`,
+  "`Math.floor` is replaced inside a template literal": `
+const note = \`\${(Math.floor = (x: number): number => x + 1)}\`;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
   "`Math` is changed under another type": `
 (Math as any).floor = (x: number): number => x + 1;
 export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "a constant is changed under another type": `
+export type P = { readonly x: bigint };
+export const pt: P = { x: 1n };
+export const getx = (p: P): bigint => p.x;
+(pt as any).x = 2n;
+export const target = law((x: bigint): boolean => getx(pt) === 1n);
+export const p = prove(target, (x) => refl);`,
+  "a function is assigned to under another type": `
+export function f(x: bigint): bigint { return x; }
+(f as any) = (x: bigint): bigint => x + 1n;
+export const target = law((x: bigint): boolean => f(x) === x);
 export const p = prove(target, (x) => refl);`,
   "a function is assigned to": `
 export function f(x: bigint): bigint { return x; }

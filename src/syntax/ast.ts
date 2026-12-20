@@ -56,9 +56,10 @@ export type Decl =
   /**
    * A declaration outside the subset. It can be skipped unless a law mentions
    * it. `binds` are all the names it may declare, and `changes` the names
-   * declared elsewhere that it may give another meaning.
+   * declared elsewhere that it may give another meaning. `casts` are the names
+   * it uses under another type, which takes `readonly` and `const` off them.
    */
-  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
+  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly casts: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
 
 /** Declarations nested deeper than this are refused, so that every later pass has stack to spare. */
 export const MAX_NESTING = 2_000;

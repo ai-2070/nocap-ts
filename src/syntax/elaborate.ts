@@ -266,6 +266,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (!changed) own.set(name, d);
         rejected.set(keyOf(m.file, name), { code: "S0135", title: `\`${name}\` may be changed by code outside the verifiable subset`, at: d.at, label: "this code assigns to it, or passes it on", notes: [], help: [name === "Math" ? "use only `Math.name(...)` in this module" : `declare it as \`const ${name} = (...) => ...\`, which cannot be assigned to`] });
       }
+      for (const name of d.casts)
+        if (own.get(name)?.k === "const" && !rejected.has(keyOf(m.file, name)))
+          rejected.set(keyOf(m.file, name), { code: "S0135", title: `\`${name}\` may be changed by code outside the verifiable subset`, at: d.at, label: `this code uses it under another type, which takes away what protects it`, notes: [], help: [`use \`${name}\` there without \`as\``] });
     }
     scopes.set(m.file, { file: m.file, values: new Map(), types: new Map(), own, ownTypes });
   }
@@ -634,6 +637,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
      * kernel checks the choice, so a wrong guess is an error, never a wrong proof.
      */
     const kindOf = (e: Expr, sc: Scope): "num" | "int" | "unknown" => {
+      // Every level of a long sum asks about all the levels below it.
+      const known = kinds.get(e);
+      if (known?.sc === sc) return known.kind;
+      const kind = findKind(e, sc);
+      kinds.set(e, { sc, kind });
+      return kind;
+    };
+    const kinds = new WeakMap<Expr, { readonly sc: Scope; readonly kind: "num" | "int" | "unknown" }>();
+
+    const findKind = (e: Expr, sc: Scope): "num" | "int" | "unknown" => {
       const of = (type: Type | undefined): "num" | "int" | "unknown" => (type?.k === "num" ? "num" : type?.k === "int" ? "int" : "unknown");
       const first = (...kinds: ("num" | "int" | "unknown")[]): "num" | "int" | "unknown" => kinds.find((k) => k !== "unknown") ?? "unknown";
       switch (e.k) {

@@ -81,7 +81,9 @@ are not notarized; if macOS blocks one you downloaded in a browser, run
 `xattr -d com.apple.quarantine nocap-ts`.
 
 Law and proof files import from `"nocap-ts"`. The verifier understands that import
-by itself; add the package too if you want your editor to type-check them.
+by itself; add the package too if you want your editor to type-check them. The
+package is TypeScript source, so your `tsconfig.json` then needs
+`"allowImportingTsExtensions": true`.
 
 The list functions in the [prelude](prelude/list.ts) are ordinary code to be
 verified. Import them from the package:

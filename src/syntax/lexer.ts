@@ -20,6 +20,8 @@ export type Tok = {
   readonly end: number;
   /** True when a line break separates this token from the previous one. */
   readonly nl: boolean;
+  /** The tokens of the code inside `${ }`, for a template literal that has any. */
+  readonly inside?: readonly Tok[];
 };
 
 const PUNCT = [
@@ -68,12 +70,12 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
   /** Is the n-th last token a field name, as in `x.return`? */
   const isField = (n: number): boolean => [".", "?.", "#"].includes(prev(n + 1)?.text ?? "");
 
-  const push = (kind: TokKind, start: number, end: number, val?: string): void => {
+  const push = (kind: TokKind, start: number, end: number, val?: string, inside: readonly Tok[] = []): void => {
     const t = text.slice(start, end);
     const wasValue = value;
     const wasDoubt = doubt;
     doubt = kind === "punct" && (t === "}" || t === ">" || (["!", "++", "--"].includes(t) && wasDoubt && !nl));
-    toks.push({ kind, text: t, value: val ?? t, start, end, nl });
+    toks.push({ kind, text: t, value: val ?? t, start, end, nl, ...(inside.length ? { inside } : {}) });
     if (kind === "id") {
       const inLoop = open[open.length - 1]?.loop === true;
       value = isField(1) || !(REGEX_AFTER_WORD.has(t) || (t === "of" && inLoop && wasValue));
@@ -164,13 +166,17 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
       push("str", start, ++i, out);
     } else if (c === "`") {
       const start = i++;
+      const inside: Tok[] = [];
       while (text[i] !== "`") {
         if (i >= text.length) refuse(start, "this template literal is not closed", "expected a backtick");
         if (text[i] === "\\") i += 2;
-        else if (text.startsWith("${", i)) i = scan(file, text, i + 2, true).end;
-        else i++;
+        else if (text.startsWith("${", i)) {
+          const code = scan(file, text, i + 2, true);
+          inside.push(...code.toks);
+          i = code.end;
+        } else i++;
       }
-      push("template", start, ++i);
+      push("template", start, ++i, undefined, inside);
     } else if (c === "/" && doubt) {
       refuse(i, `cannot tell whether this \`/\` divides or starts a regular expression`, `it comes right after \`${prev()!.text}\``, ["put the value before it, or the regular expression, in parentheses"]);
     } else if (c === "/" && !value) {
@@ -199,6 +205,9 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
   toks.push({ kind: "eof", text: "", value: "", start: text.length, end: text.length, nl: true });
   return { toks, end: i };
 };
+
+/** Tokens, with those inside template literals put after their template. */
+export const flatten = (toks: readonly Tok[]): readonly Tok[] => toks.flatMap((t) => (t.inside ? [t, ...flatten(t.inside)] : [t]));
 
 /** The tokens of a file. Throws a `Reject` when the file cannot be read the way JavaScript reads it. */
 export const lex = (file: string, text: string): Tok[] => {
