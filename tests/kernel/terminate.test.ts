@@ -92,3 +92,33 @@ export const depthFirst = (r: Rose): bigint => { const kids: Roses = r.kids; ret
   // The value itself is not smaller than itself.
   expect(failures(`export type Box = { readonly tag: "box"; readonly inner: bigint };\nexport const spin = (b: Box): bigint => spin(b);\n`).spin).toStartWith("T0301");
 });
+
+const ints = (body: string): Record<string, string> => {
+  const e = fromText({ "m.ts": body });
+  expect([...e.rejected]).toEqual([]);
+  return Object.fromEntries([...checkProgram(e.prog)].map(([k, f]) => [k.slice(5), f.code]));
+};
+
+test("recursion on a bigint needs a guard that shows the argument is non-negative and smaller", () => {
+  const cases: [string, Record<string, string>][] = [
+    ["export const f = (n: bigint): bigint => (n <= 0n ? 0n : f(n - 1n));", {}],
+    ["export const f = (n: bigint): bigint => (0n < n ? f(n - 1n) : 0n);", {}],
+    ["export const f = (n: bigint): bigint => (n > 10n ? f(n - 3n) : 0n);", {}],
+    ["export const f = (n: bigint, acc: bigint): bigint => (n < 1n ? acc : f(n - 1n, acc + n));", {}],
+    ["export const f = (n: bigint): bigint => { if (n <= 0n) return 0n; const m: bigint = n - 1n; return f(m); };", {}],
+    ["export const f = (n: bigint, d: bigint): bigint => (n <= 0n || d <= 0n || n < d ? 0n : f(n - d, d));", {}],
+    // Smaller, but possibly negative: the rule asks for a non-negative argument.
+    ["export const f = (n: bigint, d: bigint): bigint => (n <= 0n || d <= 0n ? 0n : f(n - d, d));", { f: "T0301" }],
+    ["export const f = (n: bigint): bigint => (n === 0n ? 0n : f(n - 1n));", { f: "T0301" }],
+    ["export const f = (n: bigint): bigint => (n <= 0n ? 0n : f(n + 1n));", { f: "T0301" }],
+    ["export const f = (n: bigint): bigint => (n <= 0n ? 0n : f(n));", { f: "T0301" }],
+    ["export const f = (n: bigint): bigint => f(n - 1n);", { f: "T0301" }],
+    ["export const f = (n: bigint): bigint => (n <= 0n ? f(n - 1n) : 0n);", { f: "T0301" }],
+    ["export const f = (n: bigint, d: bigint): bigint => (n <= 0n ? 0n : f(n - d, d));", { f: "T0301" }],
+    // The guard is about another name once n is bound again.
+    ["export const g = (h: (k: bigint) => bigint): bigint => h(1n);\nexport const f = (n: bigint): bigint => (n <= 0n ? 0n : g((n: bigint): bigint => f(n - 1n)));", { f: "T0301" }],
+    ["export const a = (n: bigint): bigint => (0n < n ? b(n - 1n) : 0n);\nexport const b = (n: bigint): bigint => (n < 1n ? 1n : a(n - 1n));", {}],
+    ["export const a = (n: bigint): bigint => (0n < n ? b(n) : 0n);\nexport const b = (n: bigint): bigint => (n < 1n ? 1n : a(n - 1n));", { a: "T0301", b: "T0301" }],
+  ];
+  expect(cases.map(([src]) => ints(src))).toEqual(cases.map(([, out]) => out));
+});

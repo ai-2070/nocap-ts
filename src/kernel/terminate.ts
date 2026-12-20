@@ -4,7 +4,8 @@
 
 import { bail } from "./fail.ts";
 import { show, shortName } from "./show.ts";
-import { refsOf, type Def, type Program, type Span, type Term } from "./term.ts";
+import { decideArith } from "./arith.ts";
+import { FALSE, freeVars, prim, refsOf, subst, type Def, type Program, type Span, type Term } from "./term.ts";
 
 type Sets = readonly ReadonlySet<string>[];
 
@@ -65,7 +66,20 @@ export const checkTermination = (prog: Program, def: Def): void => {
 
   for (const member of members) {
     const params = member.params!;
-    const walk = (t: Term, same: Sets, smaller: Sets): void => {
+
+    /** What is known on the way to a call: the conditions of the branches taken, and what local names stand for. */
+    type Path = { readonly facts: readonly Term[]; readonly lets: ReadonlyMap<string, Term> };
+    /** A name that is bound again no longer means what the facts say about it. */
+    const shadow = (path: Path, names: readonly string[]): Path => {
+      if (names.length === 0) return path;
+      const gone = new Set(names);
+      const mentions = (t: Term): boolean => [...freeVars(t)].some((n) => gone.has(n));
+      const lets = new Map<string, Term>();
+      for (const [name, value] of path.lets) if (!gone.has(name) && !mentions(value)) lets.set(name, value);
+      return { facts: path.facts.filter((f) => !mentions(f)), lets };
+    };
+
+    const walk = (t: Term, same: Sets, smaller: Sets, path: Path): void => {
       switch (t.k) {
         case "ref":
           if (inGroup.has(t.name))
@@ -88,29 +102,38 @@ export const checkTermination = (prog: Program, def: Def): void => {
                 // A field of a value that stands for a parameter, or is smaller than it, is smaller than the parameter.
                 const root = fieldRoot(a);
                 if (root !== null) smaller.forEach((set, i) => (set.has(root) || same[i]!.has(root)) && pairs.add(`${i},${j}`));
+                // An integer is smaller when the conditions on the way here show it is non-negative and below the parameter.
+                if (callee.params![j]!.type.k !== "int") return;
+                const value = subst(a, path.lets);
+                const facts = path.facts.map((f) => subst(f, path.lets));
+                params.forEach((p, i) => {
+                  if (p.type.k !== "int" || !same[i]!.has(p.name)) return;
+                  const goal: Term = { k: "if", cond: prim("le", { k: "int", v: 0n }, value), then: prim("lt", value, { k: "var", name: p.name }), else: FALSE };
+                  if (decideArith(facts, goal)) pairs.add(`${i},${j}`);
+                });
               });
             calls.push({ from: member.name, to: t.fn.name, at: t.at, args: t.args, pairs });
-          } else walk(t.fn, same, smaller);
-          t.args.forEach((a) => walk(a, same, smaller));
+          } else walk(t.fn, same, smaller, path);
+          t.args.forEach((a) => walk(a, same, smaller, path));
           return;
         case "ctor":
-          t.fields.forEach(([, f]) => walk(f, same, smaller));
+          t.fields.forEach(([, f]) => walk(f, same, smaller, path));
           return;
         case "prim":
-          t.args.forEach((a) => walk(a, same, smaller));
+          t.args.forEach((a) => walk(a, same, smaller, path));
           return;
         case "if":
-          walk(t.cond, same, smaller);
-          walk(t.then, same, smaller);
-          walk(t.else, same, smaller);
+          walk(t.cond, same, smaller, path);
+          walk(t.then, same, smaller, { ...path, facts: [...path.facts, t.cond] });
+          walk(t.else, same, smaller, { ...path, facts: [...path.facts, prim("not", t.cond)] });
           return;
         case "lam": {
           const bound = t.params.map((p) => p.name);
-          walk(t.body, without(same, bound), without(smaller, bound));
+          walk(t.body, without(same, bound), without(smaller, bound), shadow(path, bound));
           return;
         }
         case "let": {
-          walk(t.value, same, smaller);
+          walk(t.value, same, smaller, path);
           const s = without(same, [t.name]);
           const m = without(smaller, [t.name]);
           if (t.value.k === "var") {
@@ -120,11 +143,12 @@ export const checkTermination = (prog: Program, def: Def): void => {
           }
           const root = fieldRoot(t.value);
           if (root !== null) for (let i = 0; i < params.length; i++) if (same[i]!.has(root) || smaller[i]!.has(root)) m[i]!.add(t.name);
-          walk(t.body, s, m);
+          const inner = shadow(path, [t.name]);
+          walk(t.body, s, m, { facts: inner.facts, lets: new Map([...inner.lets, [t.name, subst(t.value, path.lets)]]) });
           return;
         }
         case "match": {
-          walk(t.scrut, same, smaller);
+          walk(t.scrut, same, smaller, path);
           for (const arm of t.arms) {
             const bound = arm.binders.map(([, n]) => n);
             const s = without(same, bound);
@@ -133,7 +157,7 @@ export const checkTermination = (prog: Program, def: Def): void => {
               const from = t.scrut.name;
               for (let i = 0; i < params.length; i++) if (same[i]!.has(from) || smaller[i]!.has(from)) bound.forEach((n) => m[i]!.add(n));
             }
-            walk(arm.body, s, m);
+            walk(arm.body, s, m, shadow(path, bound));
           }
           return;
         }
@@ -143,6 +167,7 @@ export const checkTermination = (prog: Program, def: Def): void => {
       member.body,
       params.map((p) => new Set([p.name])),
       params.map(() => new Set<string>()),
+      { facts: [], lets: new Map() },
     );
   }
 
@@ -171,15 +196,17 @@ export const checkTermination = (prog: Program, def: Def): void => {
   const bad = calls.find((c) => c.pairs.size === 0) ?? calls[0]!;
   const alone = group.length === 1;
   bail("T0301", bad.at ?? def.at, alone ? `cannot show that \`${shortName(def.name)}\` terminates` : `cannot show that ${names.join(" and ")} terminate`, {
-    label: bad.pairs.size === 0 ? "this recursive call is not on a structurally smaller argument" : "no one parameter gets smaller on every call",
+    label: bad.pairs.size === 0 ? "this recursive call is not on a smaller argument" : "no one parameter gets smaller on every call",
     notes: [{ label: "call", text: `${shortName(bad.to)}(${bad.args.map((a) => show(a)).join(", ")})` }],
     help: alone
       ? [
           "recurse on a field taken out of a parameter by `x.tag === ...`, `switch (x.tag)` or `xs.length === 0`",
+          "or recurse on a bigint that the surrounding conditions show is non-negative and smaller: `n <= 0n ? base : f(n - 1n)`",
           "every recursive call must shrink the same parameter",
         ]
       : [
           "each function in the group needs one parameter, and every call inside the group must pass a field taken out of the caller's parameter into the callee's",
+          "for a bigint, the surrounding conditions must show the value passed is non-negative and smaller",
           "a call that passes the parameter on unchanged does not count, even if the callee then shrinks it",
         ],
   });

@@ -175,7 +175,7 @@ const resolveFact = (E: ProofEnv, ctx: Ctx, ref: FactRef): { fact: Term; rules: 
     });
   const tenv = typeEnv(E, ctx);
   ref.args.forEach((a, i) => checkType(tenv, a, law.params[i]!.type));
-  const { rules } = rulesOf(E, ctx);
+  const { rules, facts } = rulesOf(E, ctx);
   const n = normalizer(E.prog, rules, E.budget);
   const env = new Map<string, Term>();
   law.params.forEach((p, i) => env.set(p.name, n.norm(ref.args[i]!)));
@@ -183,6 +183,12 @@ const resolveFact = (E: ProofEnv, ctx: Ctx, ref: FactRef): { fact: Term; rules: 
     const candidates: number[] = [];
     ref.args.forEach((a, i) => {
       if (a.k === "var" && ctx.smaller[i]?.has(a.name)) candidates.push(i);
+      // Induction on an integer: the argument must be shown non-negative and below the proof's own variable.
+      if (law.params[i]!.type.k !== "int") return;
+      const self = [...(ctx.same[i] ?? [])].find((name) => ctx.vars.has(name));
+      if (self === undefined) return;
+      const goal = n.norm({ k: "if", cond: prim("le", { k: "int", v: 0n }, a), then: prim("lt", a, v(self)), else: FALSE });
+      if (decideArith(facts, goal) && !candidates.includes(i)) candidates.push(i);
     });
     E.selfUses.push({ at: ref.at, args: ref.args, candidates });
   } else E.deps.add(ref.name);

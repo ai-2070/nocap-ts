@@ -111,6 +111,7 @@ export const checkLawProof = (
         notes: [{ label: "use", text: `${shortName(law.name)}(${bad.args.map((a) => show(a)).join(", ")})` }],
         help: [
           "pass a variable that a `cases` on one of the proof's parameters brought into scope",
+          "or, for a bigint parameter `n`, an argument that the facts in scope show is non-negative and below `n`: split on `n <= 0n` first",
           "every inductive use must shrink the same parameter",
         ],
       }),

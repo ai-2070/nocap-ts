@@ -64,7 +64,7 @@ const constraintsOf = (fact: Term): Lin[] => {
     const [a, b] = c.args;
     if (c.op === "le") out.push(diff(b!, a!, 0n));
     else if (c.op === "lt") out.push(diff(b!, a!, -1n));
-    else if (c.op === "eq") out.push(diff(a!, b!, 0n), diff(b!, a!, 0n));
+    else if (c.op === "eq" || c.op === "eqPrim") out.push(diff(a!, b!, 0n), diff(b!, a!, 0n));
     else if (c.op === "not" && a!.k === "prim") {
       const [x, y] = a!.args;
       if (a!.op === "le") out.push(diff(x!, y!, -1n));
@@ -140,13 +140,14 @@ export const decideArith = (facts: readonly Term[], goal: Term): boolean => {
         case "lt":
           return infeasible([...hyps, diff(a!, b!, 0n)]);
         case "eq":
+        case "eqPrim":
           return infeasible([...hyps, diff(a!, b!, -1n)]) && infeasible([...hyps, diff(b!, a!, -1n)]);
         case "not": {
           if (a!.k !== "prim") break;
           const [x, y] = a!.args;
           if (a!.op === "le") return infeasible([...hyps, diff(y!, x!, 0n)]);
           if (a!.op === "lt") return infeasible([...hyps, diff(y!, x!, -1n)]);
-          if (a!.op === "eq") return infeasible([...hyps, diff(y!, x!, 0n)]) || infeasible([...hyps, diff(x!, y!, 0n)]);
+          if (a!.op === "eq" || a!.op === "eqPrim") return infeasible([...hyps, diff(y!, x!, 0n)]) || infeasible([...hyps, diff(x!, y!, 0n)]);
           break;
         }
         default:
