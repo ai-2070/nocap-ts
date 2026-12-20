@@ -2,6 +2,56 @@
 
 # nocap-ts
 
+```
+>be me
+>ask AI agent for a sort function
+>"done! all tests pass"
+>look inside
+>agent wrote the tests
+>mfw
+>install nocap-ts
+>write law: output is sorted, no exceptions
+>tell agent: prove it or it doesn't ship
+>agent: "trust me bro"
+>verifier: kek. no proof, no pass
+>agent seethes
+>agent writes an actual proof
+>proved
+>tfw the code does the thing
+>next day write a law that's straight up false
+>verifier drops a counterexample
+>mfw I was the cap all along
+>pure TypeScript only, we don't do side quests
+>many such cases
+```
+
+## Install
+
+With Bun 1.5 or later, from npm:
+
+    bun add -d nocap-ts
+    bunx nocap-ts check laws.ts proofs.ts --text
+
+Or download a standalone binary, which needs no Bun, from
+[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
+or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
+are not notarized; if macOS blocks one you downloaded in a browser, run
+`xattr -d com.apple.quarantine nocap-ts`.
+
+Law and proof files import from `"nocap-ts"`. The verifier understands that import
+by itself; add the package too if you want your editor to type-check them.
+
+The list functions in the [prelude](prelude/list.ts) are ordinary code to be
+verified. Import them from the package:
+
+```ts
+import { append, length } from "nocap-ts/prelude/list.ts";
+```
+
+The binaries do not include the prelude, so add the package to use it.
+
+## What it does
+
 A formal verifier for pure TypeScript, built for AI agents to use. You state a
 law as a boolean function; an agent writes a proof; the verifier accepts the
 change only if every law is proved.
@@ -29,31 +79,6 @@ ok: 5 proved (calculus 1, <hash>)
 ```
 
 There are no runtime dependencies.
-
-## Install
-
-With Bun 1.5 or later, from npm:
-
-    bun add -d nocap-ts
-    bunx nocap-ts check laws.ts proofs.ts --text
-
-Or download a standalone binary, which needs no Bun, from
-[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
-or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
-are not notarized; if macOS blocks one you downloaded in a browser, run
-`xattr -d com.apple.quarantine nocap-ts`.
-
-Law and proof files import from `"nocap-ts"`. The verifier understands that import
-by itself; add the package too if you want your editor to type-check them.
-
-The list functions in the [prelude](prelude/list.ts) are ordinary code to be
-verified. Import them from the package:
-
-```ts
-import { append, length } from "nocap-ts/prelude/list.ts";
-```
-
-The binaries do not include the prelude, so add the package to use it.
 
 ## Use
 
