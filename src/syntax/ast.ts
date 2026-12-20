@@ -1,0 +1,66 @@
+// Surface syntax tree of the verifiable subset of TypeScript.
+
+import type { Diagnostic } from "../diag/diagnostic.ts";
+import type { Span } from "../kernel/term.ts";
+
+export type TypeExpr =
+  | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
+  | { readonly k: "array"; readonly elem: TypeExpr; readonly at: Span }
+  | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
+  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "union"; readonly members: readonly TypeExpr[]; readonly at: Span }
+  | { readonly k: "strlit"; readonly value: string; readonly at: Span };
+
+/** A parameter. `pattern` is set for `({ field, other: name }) => ...`. */
+export type ParamExpr = {
+  readonly name: string;
+  readonly pattern?: readonly { readonly field: string; readonly name: string; readonly at: Span }[];
+  readonly type?: TypeExpr;
+  readonly at: Span;
+};
+
+export type Expr =
+  | { readonly k: "bigint"; readonly v: bigint; readonly at: Span }
+  | { readonly k: "num"; readonly text: string; readonly at: Span }
+  | { readonly k: "str"; readonly v: string; readonly at: Span }
+  | { readonly k: "bool"; readonly v: boolean; readonly at: Span }
+  | { readonly k: "id"; readonly name: string; readonly at: Span }
+  | { readonly k: "unary"; readonly op: "!" | "-"; readonly arg: Expr; readonly at: Span }
+  | { readonly k: "binary"; readonly op: string; readonly l: Expr; readonly r: Expr; readonly at: Span; readonly opAt: Span }
+  | { readonly k: "cond"; readonly c: Expr; readonly t: Expr; readonly e: Expr; readonly at: Span }
+  | { readonly k: "call"; readonly fn: Expr; readonly args: readonly Expr[]; readonly at: Span }
+  | { readonly k: "member"; readonly obj: Expr; readonly name: string; readonly at: Span }
+  | { readonly k: "index"; readonly obj: Expr; readonly index: Expr; readonly at: Span }
+  | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "array"; readonly items: readonly { readonly spread: boolean; readonly e: Expr }[]; readonly at: Span }
+  | { readonly k: "arrow"; readonly tparams: readonly string[]; readonly params: readonly ParamExpr[]; readonly ret?: TypeExpr; readonly body: Expr | readonly Stmt[]; readonly at: Span };
+
+export type Stmt =
+  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
+  | { readonly k: "return"; readonly value: Expr; readonly at: Span }
+  | { readonly k: "if"; readonly cond: Expr; readonly then: readonly Stmt[]; readonly else?: readonly Stmt[]; readonly at: Span }
+  | {
+      readonly k: "switch";
+      readonly subject: Expr;
+      readonly cases: readonly { readonly tests: readonly Expr[]; readonly body: readonly Stmt[]; readonly at: Span }[];
+      readonly fallback?: readonly Stmt[];
+      readonly at: Span;
+    };
+
+export type Decl =
+  | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string }[]; readonly star?: string; readonly at: Span }
+  | { readonly k: "type"; readonly name: string; readonly tparams: readonly string[]; readonly type: TypeExpr; readonly exported: boolean; readonly at: Span }
+  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; readonly at: Span; readonly nameAt: Span }
+  /** A declaration outside the subset. It can be skipped unless a law mentions it. */
+  | { readonly k: "bad"; readonly name?: string; readonly diag: Diagnostic; readonly at: Span };
+
+export type Module = { readonly file: string; readonly decls: readonly Decl[] };
+
+/** Thrown by the parser and elaborator; caught per declaration. */
+export class Reject {
+  constructor(readonly diag: Diagnostic) {}
+}
+
+export const reject = (code: string, at: Span, title: string, label?: string, help: readonly string[] = []): never => {
+  throw new Reject({ code, title, at, ...(label ? { label } : {}), notes: [], help });
+};

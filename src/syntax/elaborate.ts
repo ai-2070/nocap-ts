@@ -1,0 +1,777 @@
+// The subset gate and elaborator: surface syntax to core terms.
+//
+// Each top-level declaration is admitted on its own. One that is outside the
+// verifiable subset is recorded with its reason; it only matters if a law
+// mentions it.
+
+import type { Diagnostic } from "../diag/diagnostic.ts";
+import {
+  CONS,
+  FALSE,
+  LIST,
+  LIST_DECL,
+  NIL,
+  TRUE,
+  tBool,
+  tInt,
+  tList,
+  tStr,
+  type Arm,
+  type Ctor,
+  type DataDecl,
+  type Def,
+  type LawDecl,
+  type Param,
+  type Program,
+  type Span,
+  type Term,
+  type Type,
+} from "../kernel/term.ts";
+import { ctorFields, substType } from "../kernel/types.ts";
+import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
+
+export const API_NAMES = new Set(["law", "prove", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+
+const EFFECTS = new Set([
+  "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
+  "setImmediate", "queueMicrotask", "performance", "crypto", "localStorage", "sessionStorage", "navigator", "XMLHttpRequest",
+  "WebSocket", "Deno", "alert", "prompt", "Worker", "Promise",
+]);
+
+const BUILTINS = new Set([
+  "Math", "Object", "Array", "JSON", "Number", "String", "BigInt", "Boolean", "Map", "Set", "WeakMap", "WeakSet", "Symbol",
+  "Error", "RegExp", "parseInt", "parseFloat", "isNaN", "structuredClone", "Reflect", "Proxy", "Intl",
+]);
+
+const METHOD_HELP: Record<string, string> = {
+  push: "build a new array instead: `[x, ...xs]`",
+  pop: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
+  shift: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
+  unshift: "build a new array instead: `[x, ...xs]`",
+  sort: "write the sort as a recursive function, so that laws can talk about it",
+  reverse: "write `reverse` as a recursive function over the array",
+  map: "call a recursive function such as `map(f, xs)` from the prelude",
+  filter: "call a recursive function such as `filter(f, xs)` from the prelude",
+  reduce: "call a recursive function such as `foldl(f, init, xs)` from the prelude",
+  concat: "call `append(xs, ys)` from the prelude",
+  includes: "write membership as a recursive function over the array",
+  slice: "only `xs.slice(1)` is supported, after `xs.length === 0` has been ruled out",
+  toString: "conversions to string are not in the subset yet",
+};
+
+export type Binding =
+  | { readonly k: "def"; readonly key: string }
+  | { readonly k: "api"; readonly name: string }
+  | { readonly k: "ns"; readonly file: string }
+  | { readonly k: "foreign"; readonly from: string }
+  | { readonly k: "missing"; readonly from: string; readonly name: string };
+
+type TypeBinding =
+  | { readonly k: "alias"; readonly file: string; readonly name: string }
+  | { readonly k: "foreign"; readonly from: string }
+  | { readonly k: "missing"; readonly from: string; readonly name: string };
+
+export type ModuleScope = {
+  readonly file: string;
+  readonly values: ReadonlyMap<string, Binding>;
+  readonly types: ReadonlyMap<string, TypeBinding>;
+  readonly own: ReadonlyMap<string, Decl>;
+  readonly ownTypes: ReadonlyMap<string, Decl & { k: "type" }>;
+};
+
+export type Local = { readonly type?: Type; readonly narrowed?: string };
+export type Scope = ReadonlyMap<string, Local>;
+
+export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string };
+export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span };
+
+export type Elaborated = {
+  readonly prog: Program;
+  /** Definitions outside the subset, by global name, with the reason. */
+  readonly rejected: ReadonlyMap<string, Diagnostic>;
+  readonly laws: readonly LawSource[];
+  /** Laws whose statement is outside the subset. */
+  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic }[];
+  readonly proofs: readonly ProofSource[];
+  /** Proof declarations that could not be read at all. */
+  readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
+  readonly world: World;
+};
+
+export type World = {
+  readonly scopes: ReadonlyMap<string, ModuleScope>;
+  readonly datas: ReadonlyMap<string, DataDecl>;
+  /** Elaborates an expression of `file` with the given local variables. */
+  readonly expr: (file: string, e: Expr, sc: Scope) => Term;
+  /** The global name of the law an expression refers to, if any. */
+  readonly lawRef: (file: string, e: Expr) => string | null;
+  readonly api: (file: string, e: Expr) => string | null;
+};
+
+export const keyOf = (file: string, name: string): string => `${file}:${name}`;
+
+const isApiSpec = (spec: string): boolean => spec === "tsproof" || /(^|\/)tsproof(\.ts)?$/.test(spec);
+
+const joinPath = (from: string, spec: string): string => {
+  const parts = from.split("/").slice(0, -1);
+  for (const seg of spec.split("/")) {
+    if (seg === "." || seg === "") continue;
+    if (seg === "..") {
+      if (parts.length && parts[parts.length - 1] !== "..") parts.pop();
+      else parts.push("..");
+    } else parts.push(seg);
+  }
+  return parts.join("/");
+};
+
+/** The loaded module a specifier refers to, or how it fails to. */
+export const resolveImport = (files: ReadonlySet<string>, from: string, spec: string): { k: "api" } | { k: "file"; file: string } | { k: "foreign" } | { k: "unloaded"; file: string } => {
+  if (isApiSpec(spec)) return { k: "api" };
+  if (!spec.startsWith(".")) return { k: "foreign" };
+  const base = joinPath(from, spec);
+  for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) if (files.has(candidate)) return { k: "file", file: candidate };
+  return { k: "unloaded", file: base };
+};
+
+const isTag = (s: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(s);
+
+export const bind = (sc: Scope, name: string, info: Local): Scope => {
+  const out = new Map<string, Local>();
+  for (const [k, val] of sc) if (k !== name && !k.startsWith(name + ".")) out.set(k, val);
+  out.set(name, info);
+  return out;
+};
+
+export const elaborate = (modules: readonly Module[]): Elaborated => {
+  const files = new Set(modules.map((m) => m.file));
+  const scopes = new Map<string, ModuleScope>();
+  const rejected = new Map<string, Diagnostic>();
+  const rejectedTypes = new Map<string, Diagnostic>();
+  const datas = new Map<string, DataDecl>();
+  const defs = new Map<string, Def>();
+
+  // ---- pass 1: names ------------------------------------------------------
+
+  for (const m of modules) {
+    const own = new Map<string, Decl>();
+    const ownTypes = new Map<string, Decl & { k: "type" }>();
+    for (const d of m.decls) {
+      if (d.k === "const") own.set(d.name, d);
+      else if (d.k === "type") ownTypes.set(d.name, d);
+      else if (d.k === "bad" && d.name !== undefined) {
+        if (!own.has(d.name)) own.set(d.name, d);
+        rejected.set(keyOf(m.file, d.name), d.diag);
+        rejectedTypes.set(keyOf(m.file, d.name), d.diag);
+      }
+    }
+    scopes.set(m.file, { file: m.file, values: new Map(), types: new Map(), own, ownTypes });
+  }
+
+  for (const m of modules) {
+    const scope = scopes.get(m.file)!;
+    const values = scope.values as Map<string, Binding>;
+    const types = scope.types as Map<string, TypeBinding>;
+    for (const [name] of scope.own) values.set(name, { k: "def", key: keyOf(m.file, name) });
+    for (const [name] of scope.ownTypes) types.set(name, { k: "alias", file: m.file, name });
+    for (const d of m.decls) {
+      if (d.k !== "import") continue;
+      const target = resolveImport(files, m.file, d.from);
+      if (target.k === "api") {
+        for (const n of d.names) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
+        continue;
+      }
+      if (target.k !== "file") {
+        const from = target.k === "unloaded" ? target.file : d.from;
+        for (const n of d.names) {
+          values.set(n.as, { k: "foreign", from });
+          types.set(n.as, { k: "foreign", from });
+        }
+        if (d.star) values.set(d.star, { k: "foreign", from });
+        continue;
+      }
+      const other = scopes.get(target.file)!;
+      if (d.star) values.set(d.star, { k: "ns", file: target.file });
+      for (const n of d.names) {
+        const value = other.own.get(n.name);
+        const type = other.ownTypes.get(n.name);
+        const exported = (x: Decl | undefined): boolean => x !== undefined && (x.k === "bad" || ((x.k === "const" || x.k === "type") && x.exported));
+        if (exported(value)) values.set(n.as, { k: "def", key: keyOf(target.file, n.name) });
+        if (exported(type)) types.set(n.as, { k: "alias", file: target.file, name: n.name });
+        if (!exported(value) && !exported(type)) {
+          values.set(n.as, { k: "missing", from: d.from, name: n.name });
+          types.set(n.as, { k: "missing", from: d.from, name: n.name });
+        }
+      }
+    }
+  }
+
+  // ---- types --------------------------------------------------------------
+
+  const isDataShape = (t: TypeExpr): boolean => t.k === "object" || (t.k === "union" && t.members.every((m) => m.k === "object"));
+
+  const resolveType = (file: string, te: TypeExpr, tvars: ReadonlySet<string>, depth = 0): Type => {
+    const scope = scopes.get(file)!;
+    switch (te.k) {
+      case "array":
+        return tList(resolveType(file, te.elem, tvars, depth));
+      case "fn":
+        return { k: "fn", params: te.params.map((p) => resolveType(file, p, tvars, depth)), result: resolveType(file, te.result, tvars, depth) };
+      case "object":
+      case "union":
+      case "strlit":
+        return reject("S0125", te.at, "inline object and literal types are outside the verifiable subset", "data types are declared once, by name", [
+          "declare it first: `type Name = { readonly tag: \"a\" } | { readonly tag: \"b\"; readonly value: bigint }`",
+        ]);
+      case "name": {
+        if (tvars.has(te.name)) return { k: "tvar", name: te.name };
+        const binding = scope.types.get(te.name);
+        if (!binding) {
+          switch (te.name) {
+            case "bigint":
+              return tInt;
+            case "boolean":
+              return tBool;
+            case "string":
+              return tStr;
+            case "number":
+              return reject("S0109", te.at, "`number` is outside the verifiable subset", "a number is a 64-bit float, so `0.1 + 0.2 !== 0.3` and large integers lose precision", [
+                "use `bigint` and write literals with an `n` suffix: `0n`, `1n`",
+              ]);
+            case "any":
+            case "unknown":
+            case "object":
+              return reject("S0108", te.at, `\`${te.name}\` is outside the verifiable subset`, "every value has a precise type here");
+            case "null":
+            case "undefined":
+            case "void":
+              return reject("S0120", te.at, `\`${te.name}\` is outside the verifiable subset`, "a missing value is modelled explicitly", [
+                "use a tagged union: `type Maybe = { readonly tag: \"none\" } | { readonly tag: \"some\"; readonly value: bigint }`",
+              ]);
+            case "ReadonlyArray":
+            case "Array":
+              if (te.args.length === 1) return tList(resolveType(file, te.args[0]!, tvars, depth));
+              return reject("S0125", te.at, `\`${te.name}\` takes one type argument`);
+            default:
+              return reject("S0201", te.at, `unknown type \`${te.name}\``, "not declared or imported in this module");
+          }
+        }
+        if (binding.k === "foreign") return reject("S0202", te.at, `type \`${te.name}\` comes from \`${binding.from}\`, which is not a loaded module`, "only types declared in verified modules can be used");
+        if (binding.k === "missing") return reject("S0203", te.at, `\`${binding.from}\` has no exported type \`${binding.name}\``);
+        const key = keyOf(binding.file, binding.name);
+        const bad = rejectedTypes.get(key);
+        if (bad) throw new Reject(bad);
+        const alias = scopes.get(binding.file)!.ownTypes.get(binding.name)!;
+        const args = te.args.map((a) => resolveType(file, a, tvars, depth));
+        if (isDataShape(alias.type)) return { k: "data", name: key, args };
+        if (depth > 32) return reject("S0125", te.at, `type alias \`${te.name}\` refers to itself`);
+        if (alias.tparams.length !== args.length) return reject("S0125", te.at, `type \`${te.name}\` takes ${alias.tparams.length} type argument(s), found ${args.length}`);
+        const body = resolveType(binding.file, alias.type, new Set(alias.tparams), depth + 1);
+        return substType(body, new Map(alias.tparams.map((n, i) => [n, args[i]!] as const)));
+      }
+    }
+  };
+
+  for (const m of modules) {
+    for (const d of m.decls) {
+      if (d.k !== "type" || !isDataShape(d.type)) continue;
+      const key = keyOf(m.file, d.name);
+      try {
+        const members = d.type.k === "union" ? d.type.members : [d.type];
+        const tvars = new Set(d.tparams);
+        const ctors: Ctor[] = members.map((member) => {
+          if (member.k !== "object") return reject("S0125", member.at, "a union must list its cases as object types");
+          const tagField = member.fields.find((f) => f.name === "tag");
+          if (!tagField && members.length > 1)
+            return reject("S0125", member.at, "every case of a union needs a `tag` field", "the tag tells the cases apart", ["add `readonly tag: \"name\"` to this case"]);
+          let tag = "";
+          if (tagField) {
+            if (tagField.type.k !== "strlit") return reject("S0125", tagField.at, "the `tag` field must have a string literal type", undefined, ["write `readonly tag: \"name\"`"]);
+            tag = tagField.type.value;
+            if (!isTag(tag)) return reject("S0125", tagField.at, `the tag "${tag}" must be a plain name`, "tags are used as keys in proofs");
+          }
+          const fields: Param[] = member.fields.filter((f) => f.name !== "tag").map((f) => ({ name: f.name, type: resolveType(m.file, f.type, tvars) }));
+          return { tag, fields };
+        });
+        datas.set(key, { name: key, tparams: d.tparams, ctors, at: d.at });
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        rejectedTypes.set(key, e.diag);
+      }
+    }
+  }
+
+  const declOf = (type: Type | undefined): DataDecl | undefined => (type?.k === "data" ? (type.name === LIST ? LIST_DECL : datas.get(type.name)) : undefined);
+
+  // ---- expressions --------------------------------------------------------
+
+  const elab = (file: string, tvars: ReadonlySet<string> = new Set()) => {
+    const scope = scopes.get(file)!;
+
+    const bindingOf = (e: Expr, sc: Scope): Binding | null => {
+      if (e.k === "id") return sc.has(e.name) ? null : (scope.values.get(e.name) ?? null);
+      if (e.k === "member" && e.obj.k === "id" && !sc.has(e.obj.name)) {
+        const ns = scope.values.get(e.obj.name);
+        if (ns?.k !== "ns") return null;
+        const other = scopes.get(ns.file)!;
+        const decl = other.own.get(e.name);
+        if (!decl || (decl.k === "const" && !decl.exported)) return { k: "missing", from: ns.file, name: e.name };
+        return { k: "def", key: keyOf(ns.file, e.name) };
+      }
+      return null;
+    };
+
+    /** The scope entry an expression denotes: a local, or a field reached by narrowing. */
+    const place = (e: Expr, sc: Scope): string | null => {
+      if (e.k === "id") return sc.has(e.name) ? e.name : null;
+      let base: string | null = null;
+      let field = "";
+      if (e.k === "member") [base, field] = [place(e.obj, sc), e.name];
+      else if (e.k === "index" && e.index.k === "num" && e.index.text === "0") [base, field] = [place(e.obj, sc), "head"];
+      else if (e.k === "call" && e.fn.k === "member" && e.fn.name === "slice" && e.args.length === 1 && e.args[0]!.k === "num" && e.args[0]!.text === "1")
+        [base, field] = [place(e.fn.obj, sc), "tail"];
+      if (base === null) return null;
+      if (field === "head" || field === "tail") {
+        const info = sc.get(base);
+        if (info?.type?.k !== "data" || info.type.name !== LIST) return null;
+      }
+      const path = `${base}.${field}`;
+      return sc.has(path) ? path : null;
+    };
+
+    const narrow = (sc: Scope, path: string, type: Type & { k: "data" }, ctor: Ctor): Scope => {
+      const decl = declOf(type)!;
+      const out = new Map<string, Local>();
+      for (const [k, val] of sc) if (!k.startsWith(path + ".")) out.set(k, val);
+      out.set(path, { type, narrowed: ctor.tag });
+      for (const f of ctorFields(decl, ctor, type.args)) out.set(`${path}.${f.name}`, { type: f.type });
+      return out;
+    };
+
+    type Test = { readonly path: string; readonly type: Type & { k: "data" }; readonly tag: string; readonly negate: boolean; readonly at: Span };
+
+    /** Recognizes `x.tag === "c"` and `xs.length === 0`, which narrow. */
+    const narrowingTest = (e: Expr, sc: Scope): Test | null => {
+      if (e.k !== "binary" || !["===", "!==", ">"].includes(e.op)) return null;
+      const sides: [Expr, Expr][] = e.op === ">" ? [[e.l, e.r]] : [[e.l, e.r], [e.r, e.l]];
+      for (const [subject, literal] of sides) {
+        if (subject.k !== "member") continue;
+        const path = place(subject.obj, sc);
+        if (path === null) continue;
+        const type = sc.get(path)?.type;
+        if (subject.name === "tag" && literal.k === "str" && e.op !== ">") {
+          if (!type)
+            return reject("S0116", subject.obj.at, `the type of \`${path}\` is not known here`, "a tag test needs to know which union it is testing", [
+              `give \`${path}\` a type annotation where it is declared`,
+            ]);
+          const decl = type.k === "data" && type.name !== LIST ? declOf(type) : undefined;
+          if (!decl || type.k !== "data") return reject("S0116", subject.obj.at, `\`${path}\` is not a tagged union`, "only tagged unions have a `tag`");
+          if (!decl.ctors.some((c) => c.tag === literal.v))
+            return reject("S0116", literal.at, `"${literal.v}" is not a tag of this union`, `the tags are ${decl.ctors.map((c) => `"${c.tag}"`).join(", ")}`);
+          return { path, type, tag: literal.v, negate: e.op === "!==", at: e.at };
+        }
+        if (subject.name === "length" && literal.k === "num" && literal.text === "0" && type?.k === "data" && type.name === LIST)
+          return { path, type, tag: NIL, negate: e.op !== "===", at: e.at };
+      }
+      return null;
+    };
+
+    const cond = (e: Expr, sc: Scope, yes: (sc: Scope) => Term, no: (sc: Scope) => Term): Term => {
+      if (e.k === "bool") return e.v ? yes(sc) : no(sc);
+      if (e.k === "unary" && e.op === "!") return cond(e.arg, sc, no, yes);
+      if (e.k === "binary" && e.op === "&&") return cond(e.l, sc, (s) => cond(e.r, s, yes, no), no);
+      if (e.k === "binary" && e.op === "||") return cond(e.l, sc, yes, (s) => cond(e.r, s, yes, no));
+      const test = narrowingTest(e, sc);
+      if (test) {
+        const known = sc.get(test.path)?.narrowed;
+        if (known !== undefined) return (known === test.tag) !== test.negate ? yes(sc) : no(sc);
+        const decl = declOf(test.type)!;
+        const arms: Arm[] = decl.ctors.map((ctor) => {
+          const inner = narrow(sc, test.path, test.type, ctor);
+          return {
+            tag: ctor.tag,
+            binders: ctor.fields.map((f) => [f.name, `${test.path}.${f.name}`] as const),
+            body: (ctor.tag === test.tag) !== test.negate ? yes(inner) : no(inner),
+          };
+        });
+        return { k: "match", scrut: { k: "var", name: test.path, at: test.at }, arms, at: e.at };
+      }
+      return { k: "if", cond: expr(e, sc), then: yes(sc), else: no(sc), at: e.at };
+    };
+
+    const fieldAccess = (e: Expr & { k: "member" }, sc: Scope): Term => {
+      const base = place(e.obj, sc);
+      if (base === null) {
+        if (e.obj.k === "id" && EFFECTS.has(e.obj.name) && !sc.has(e.obj.name)) return expr(e.obj, sc);
+        return reject("S0116", e.obj.at, "fields can only be read from a named value", "the value must be a parameter, a `const`, or a field of one", [
+          "bind it first: `const value: T = ...;` then read `value.field`",
+        ]);
+      }
+      const info = sc.get(base)!;
+      const type = info.type;
+      if (!type) return reject("S0116", e.obj.at, `the type of \`${base}\` is not known here`, "reading a field needs the value's type", [`give \`${base}\` a type annotation where it is declared`]);
+      if (type.k === "data" && type.name === LIST) {
+        if (e.name === "length")
+          return reject("S0109", e.at, "`length` is a `number`, which is outside the verifiable subset", "only the test `xs.length === 0` is supported", [
+            "count with a recursive function that returns a bigint, such as `length(xs)` from the prelude",
+          ]);
+        return reject("S0110", e.at, `arrays have no property \`${e.name}\` in the verifiable subset`, "arrays are taken apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
+      }
+      const decl = declOf(type);
+      if (!decl || type.k !== "data") return reject("S0110", e.at, `this value has no property \`${e.name}\` in the verifiable subset`);
+      if (e.name === "tag" && decl.ctors.every((c) => c.tag !== "")) {
+        if (info.narrowed !== undefined) return { k: "str", v: info.narrowed, at: e.at };
+        return { k: "match", scrut: { k: "var", name: base }, arms: decl.ctors.map((c) => ({ tag: c.tag, binders: [], body: { k: "str", v: c.tag } as Term })), at: e.at };
+      }
+      const having = decl.ctors.filter((c) => c.fields.some((f) => f.name === e.name));
+      if (having.length === 0) return reject("S0116", e.at, `no case of this type has a field \`${e.name}\``);
+      if (decl.ctors.length === 1) {
+        const ctor = decl.ctors[0]!;
+        return {
+          k: "match",
+          scrut: { k: "var", name: base },
+          arms: [{ tag: ctor.tag, binders: ctor.fields.map((f) => [f.name, `${base}.${f.name}`] as const), body: { k: "var", name: `${base}.${e.name}` } }],
+          at: e.at,
+        };
+      }
+      if (info.narrowed !== undefined) return reject("S0116", e.at, `the case "${info.narrowed}" has no field \`${e.name}\``, `\`${e.name}\` belongs to ${having.map((c) => `"${c.tag}"`).join(", ")}`);
+      return reject("S0116", e.at, `\`${base}.${e.name}\` is read before the case is known`, `only ${having.map((c) => `"${c.tag}"`).join(", ")} ${having.length === 1 ? "has" : "have"} this field`, [
+        `test the tag first: \`${base}.tag === "${having[0]!.tag}" ? ... ${base}.${e.name} ... : ...\``,
+      ]);
+    };
+
+    const expr = (e: Expr, sc: Scope): Term => {
+      switch (e.k) {
+        case "bigint":
+          return { k: "int", v: e.v, at: e.at };
+        case "num":
+          return reject("S0109", e.at, "number literals are outside the verifiable subset", "a number is a 64-bit float", [`write a bigint literal: \`${/^[0-9_]+$/.test(e.text) ? e.text : "0"}n\``]);
+        case "str":
+          return { k: "str", v: e.v, at: e.at };
+        case "bool":
+          return { k: "bool", v: e.v, at: e.at };
+        case "id": {
+          if (sc.has(e.name)) return { k: "var", name: e.name, at: e.at };
+          const b = scope.values.get(e.name);
+          if (b) return useBinding(b, e.name, e.at);
+          if (e.name === "undefined" || e.name === "null")
+            return reject("S0120", e.at, `\`${e.name}\` is outside the verifiable subset`, "a missing value is modelled explicitly", ["use a tagged union with a case such as `{ tag: \"none\" }`"]);
+          if (e.name === "NaN" || e.name === "Infinity") return reject("S0109", e.at, `\`${e.name}\` is a \`number\`, which is outside the verifiable subset`);
+          if (EFFECTS.has(e.name))
+            return reject("S0111", e.at, `\`${e.name}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", [
+              "do input and output outside the functions that laws mention, and pass the data in as arguments",
+            ]);
+          if (BUILTINS.has(e.name))
+            return reject("S0131", e.at, `the JavaScript built-in \`${e.name}\` is outside the verifiable subset`, "its behaviour is not defined in the calculus", [
+              "write the function you need in the subset, or take one from the prelude",
+            ]);
+          return reject("S0201", e.at, `unknown name \`${e.name}\``, "not a parameter, a `const`, or a declaration of this module");
+        }
+        case "unary":
+          if (e.op === "-") return e.arg.k === "bigint" ? { k: "int", v: -e.arg.v, at: e.at } : { k: "prim", op: "neg", args: [expr(e.arg, sc)], at: e.at };
+          return { k: "prim", op: "not", args: [expr(e.arg, sc)], at: e.at };
+        case "cond":
+          return cond(
+            e.c,
+            sc,
+            (s) => expr(e.t, s),
+            (s) => expr(e.e, s),
+          );
+        case "binary": {
+          const two = (): [Term, Term] => [expr(e.l, sc), expr(e.r, sc)];
+          switch (e.op) {
+            case "&&":
+              return cond(e.l, sc, (s) => expr(e.r, s), () => FALSE);
+            case "||":
+              return cond(e.l, sc, () => TRUE, (s) => expr(e.r, s));
+            case "===":
+            case "!==": {
+              if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+              const eq: Term = { k: "prim", op: "eqPrim", args: two(), at: e.at };
+              return e.op === "===" ? eq : { k: "prim", op: "not", args: [eq], at: e.at };
+            }
+            case "+":
+              return { k: "prim", op: "add", args: two(), at: e.at };
+            case "-":
+              return { k: "prim", op: "sub", args: two(), at: e.at };
+            case "*":
+              return { k: "prim", op: "mul", args: two(), at: e.at };
+            case "<":
+              return { k: "prim", op: "lt", args: two(), at: e.at };
+            case "<=":
+              return { k: "prim", op: "le", args: two(), at: e.at };
+            case ">": {
+              if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+              const [l, r] = two();
+              return { k: "prim", op: "lt", args: [r, l], at: e.at };
+            }
+            case ">=": {
+              const [l, r] = two();
+              return { k: "prim", op: "le", args: [r, l], at: e.at };
+            }
+            case "/":
+            case "%":
+            case "**":
+              return reject("S0112", e.opAt, `the operator \`${e.op}\` is outside the verifiable subset`, "on bigint it can throw: division by zero, or a negative exponent", [
+                "write the operation as a recursive function that returns a tagged union for the failing case",
+              ]);
+            case "==":
+            case "!=":
+              return reject("S0114", e.opAt, `\`${e.op}\` is outside the verifiable subset`, "loose equality converts its operands", [`use \`${e.op}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
+            default:
+              return reject("S0126", e.opAt, `the operator \`${e.op}\` is outside the verifiable subset`);
+          }
+        }
+        case "member": {
+          const path = place(e, sc);
+          if (path !== null) return { k: "var", name: path, at: e.at };
+          const b = bindingOf(e, sc);
+          if (b) return useBinding(b, e.name, e.at);
+          return fieldAccess(e, sc);
+        }
+        case "index": {
+          const path = place(e, sc);
+          if (path !== null) return { k: "var", name: path, at: e.at };
+          return reject("S0116", e.at, "array indexing is outside the verifiable subset", "an index can be out of bounds", [
+            "only `xs[0]` is supported, in the branch where `xs.length === 0` is false",
+            "for other positions, recurse on `xs.slice(1)`",
+          ]);
+        }
+        case "call": {
+          const path = place(e, sc);
+          if (path !== null) return { k: "var", name: path, at: e.at };
+          const b = bindingOf(e.fn, sc);
+          if (b?.k === "api") {
+            const args = e.args.map((a) => expr(a, sc));
+            const arity = (n: number): void => {
+              if (args.length !== n) reject("S0130", e.at, `\`${b.name}\` takes ${n} arguments, found ${args.length}`);
+            };
+            switch (b.name) {
+              case "eq":
+                arity(2);
+                return { k: "prim", op: "eq", args, at: e.at };
+              case "concat":
+                arity(2);
+                return { k: "prim", op: "concat", args, at: e.at };
+              case "implies":
+                arity(2);
+                return { k: "if", cond: args[0]!, then: args[1]!, else: TRUE, at: e.at };
+              default:
+                return reject("S0130", e.at, `\`${b.name}\` is not a value`, "it belongs in a laws or proofs file, at the top level");
+            }
+          }
+          if (e.fn.k === "member" && !b) {
+            const m = e.fn.name;
+            if (m === "slice" && place(e.fn.obj, sc) !== null)
+              return reject("S0116", e.at, "`slice` is read before the array is known to be non-empty", "only `xs.slice(1)` is supported, in the branch where `xs.length === 0` is false", [
+                "write `xs.length === 0 ? ... : ... xs.slice(1) ...`",
+              ]);
+            if (e.fn.obj.k === "id" && !sc.has(e.fn.obj.name) && !scope.values.has(e.fn.obj.name)) return expr(e.fn.obj, sc);
+            return reject("S0110", e.at, `the method \`${m}\` is outside the verifiable subset`, "methods are not defined in the calculus", [METHOD_HELP[m] ?? "call a function declared in a verified module instead"]);
+          }
+          return { k: "app", fn: expr(e.fn, sc), args: e.args.map((a) => expr(a, sc)), at: e.at };
+        }
+        case "object": {
+          const tagProp = e.props.find((p) => p.name === "tag");
+          if (tagProp && tagProp.value.k !== "str") return reject("S0118", tagProp.at, "the `tag` of a value must be a string literal", "the case must be known where the value is built");
+          const seen = new Set<string>();
+          for (const p of e.props) {
+            if (seen.has(p.name)) reject("S0118", p.at, `the field \`${p.name}\` is given twice`);
+            seen.add(p.name);
+          }
+          return {
+            k: "ctor",
+            tag: tagProp && tagProp.value.k === "str" ? tagProp.value.v : "",
+            fields: e.props.filter((p) => p.name !== "tag").map((p) => [p.name, expr(p.value, sc)] as const),
+            at: e.at,
+          };
+        }
+        case "array": {
+          let out: Term = { k: "ctor", tag: NIL, fields: [], at: e.at };
+          const items = [...e.items];
+          const last = items[items.length - 1];
+          if (last?.spread) {
+            out = expr(last.e, sc);
+            items.pop();
+          }
+          for (const item of items.reverse()) {
+            if (item.spread)
+              return reject("S0117", item.e.at, "a spread is only supported at the end of an array literal", "`[x, ...rest]` builds an array one element at a time", [
+                "to join two arrays, call `append(xs, ys)` from the prelude",
+              ]);
+            out = { k: "ctor", tag: CONS, fields: [["head", expr(item.e, sc)], ["tail", out]], at: e.at };
+          }
+          return out;
+        }
+        case "arrow": {
+          if (e.tparams.length) return reject("S0125", e.at, "generic arrow functions are only supported as top-level declarations");
+          const { params, inner } = paramsOf(e, sc);
+          const body = bodyOf(e, inner);
+          const result = e.ret ? resolveType(file, e.ret, tvars) : undefined;
+          return {
+            k: "lam",
+            params,
+            body: result ? { k: "let", name: "'result", type: result, value: body, body: { k: "var", name: "'result" } } : body,
+            at: e.at,
+          };
+        }
+      }
+    };
+
+    const useBinding = (b: Binding, name: string, at: Span): Term => {
+      switch (b.k) {
+        case "def":
+          return { k: "ref", name: b.key, at };
+        case "api":
+          return reject("S0130", at, `\`${b.name}\` is not a value`, "it must be called");
+        case "ns":
+          return reject("S0130", at, `the namespace \`${name}\` is not a value`, "read a declaration from it: `ns.name`");
+        case "foreign":
+          return reject("S0202", at, `\`${name}\` comes from \`${b.from}\`, which is not a loaded module`, "only code in verified modules can be reasoned about", [
+            "import from a relative path, and pass that file to the verifier",
+          ]);
+        case "missing":
+          return reject("S0203", at, `\`${b.from}\` has no export \`${b.name}\``, "the name must be declared and exported there");
+      }
+    };
+
+    const paramsOf = (e: Expr & { k: "arrow" }, sc: Scope): { params: Param[]; inner: Scope } => {
+      let inner = sc;
+      const params = e.params.map((p) => {
+        if (p.pattern) return reject("S0121", p.at, "destructuring parameters are outside the verifiable subset", "name the value and read its fields");
+        if (!p.type) return reject("S0115", p.at, `the parameter \`${p.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`${p.name}: T\``]);
+        const type = resolveType(file, p.type, tvars);
+        inner = bind(inner, p.name, { type });
+        return { name: p.name, type };
+      });
+      return { params, inner };
+    };
+
+    const bodyOf = (e: Expr & { k: "arrow" }, sc: Scope): Term => (Array.isArray(e.body) ? block(e.body as readonly Stmt[], sc, e.at) : expr(e.body as Expr, sc));
+
+    const block = (stmts: readonly Stmt[], sc: Scope, at: Span): Term => {
+      const [s, ...rest] = stmts;
+      if (!s) return reject("S0122", at, "this path does not return a value", "every path through a function must end in `return`");
+      switch (s.k) {
+        case "return":
+          if (rest.length) reject("S0122", rest[0]!.at, "this statement can never run", "it comes after a `return`");
+          return expr(s.value, sc);
+        case "const": {
+          const type = s.type ? resolveType(file, s.type, tvars) : undefined;
+          return { k: "let", name: s.name, ...(type ? { type } : {}), value: expr(s.init, sc), body: block(rest, bind(sc, s.name, type ? { type } : {}), s.at), at: s.at };
+        }
+        case "if":
+          return cond(
+            s.cond,
+            sc,
+            (c) => block(s.then, c, s.at),
+            (c) => block(s.else ? [...s.else, ...rest] : rest, c, s.at),
+          );
+        case "switch": {
+          if (s.subject.k !== "member" || s.subject.name !== "tag" || place(s.subject.obj, sc) === null)
+            return reject("S0123", s.subject.at, "only `switch (x.tag)` is in the verifiable subset", "a switch selects the case of a tagged union", [
+              "switch on the `tag` of a parameter or `const`, or use `if`",
+            ]);
+          const path = place(s.subject.obj, sc)!;
+          const go = (index: number, c: Scope): Term => {
+            const cs = s.cases[index];
+            if (!cs) {
+              if (s.fallback) return block([...s.fallback, ...rest], c, s.at);
+              if (rest.length) return block(rest, c, s.at);
+              const left = c.get(path)?.narrowed;
+              return reject("S0123", s.at, left !== undefined ? `the case "${left}" is not handled` : "this `switch` has no cases", "every case of the union must return a value", [
+                left !== undefined ? `add \`case "${left}": return ...;\`` : "add a `case` for each tag",
+              ]);
+            }
+            const test = cs.tests
+              .map((t): Expr => ({ k: "binary", op: "===", l: s.subject, r: t, at: t.at, opAt: t.at }))
+              .reduce((a, b): Expr => ({ k: "binary", op: "||", l: a, r: b, at: a.at, opAt: a.at }));
+            return cond(
+              test,
+              c,
+              (inner) => block(cs.body, inner, cs.at),
+              (inner) => go(index + 1, inner),
+            );
+          };
+          return go(0, sc);
+        }
+      }
+    };
+
+    return { expr, paramsOf, bodyOf, bindingOf };
+  };
+
+  // ---- pass 2: declarations -----------------------------------------------
+
+  const laws: LawSource[] = [];
+  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic }[] = [];
+  const proofs: ProofSource[] = [];
+  const badProofs: { file: string; diag: Diagnostic }[] = [];
+
+  for (const m of modules) {
+    const E = elab(m.file);
+    for (const d of m.decls) {
+      if (d.k !== "const") continue;
+      const key = keyOf(m.file, d.name);
+      const apiCall = d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
+      const which = apiCall?.k === "api" ? apiCall.name : null;
+      try {
+        if (which === "law" && d.init.k === "call") {
+          const arg = d.init.args[0];
+          if (d.init.args.length !== 1 || arg?.k !== "arrow")
+            reject("L0110", d.init.at, "`law` takes one arrow function", "its parameters are the values the law holds for, and its body is a boolean", [
+              "write `law((x: T): boolean => ...)`",
+            ]);
+          const arrow = arg as Expr & { k: "arrow" };
+          if (arrow.tparams.length) reject("L0110", arrow.at, "a law cannot have type parameters yet", "state it for a concrete type");
+          const { params, inner } = E.paramsOf(arrow, new Map());
+          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is a law, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
+          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name });
+          continue;
+        }
+        if (which === "prove" && d.init.k === "call") {
+          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is a proof, not a function`, at: d.nameAt, notes: [], help: [] });
+          const [law, body] = d.init.args;
+          if (d.init.args.length !== 2 || !law || !body)
+            reject("L0120", d.init.at, "`prove` takes a law and its proof", undefined, ["write `prove(laws.name, (x) => ...)`"]);
+          proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt });
+          continue;
+        }
+        if (d.init.k === "arrow") {
+          const tvars = new Set(d.init.tparams);
+          const G = elab(m.file, tvars);
+          const { params, inner } = G.paramsOf(d.init, new Map());
+          if (!d.init.ret)
+            reject("S0115", d.nameAt, `\`${d.name}\` needs a return type annotation`, "nothing is inferred in the verifiable subset", [
+              `write \`(${d.init.params.map((p) => p.name).join(", ")}): R => ...\``,
+            ]);
+          const result = resolveType(m.file, d.init.ret!, tvars);
+          defs.set(key, { name: key, tparams: d.init.tparams, params, result, body: G.bodyOf(d.init, inner), at: d.nameAt });
+          continue;
+        }
+        if (!d.type) reject("S0115", d.nameAt, `the constant \`${d.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`const ${d.name}: T = ...\``]);
+        defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: E.expr(d.init, new Map()), at: d.nameAt });
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        if (which === "law") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag });
+        else if (which === "prove") badProofs.push({ file: m.file, diag: e.diag });
+        else rejected.set(key, e.diag);
+      }
+    }
+  }
+
+  const world: World = {
+    scopes,
+    datas,
+    expr: (file, e, sc) => elab(file).expr(e, sc),
+    lawRef: (file, e) => {
+      const b = elab(file).bindingOf(e, new Map());
+      return b?.k === "def" ? b.key : null;
+    },
+    api: (file, e) => {
+      const b = elab(file).bindingOf(e, new Map());
+      return b?.k === "api" ? b.name : null;
+    },
+  };
+
+  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, world };
+};

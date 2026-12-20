@@ -1,0 +1,700 @@
+// Parser for the verifiable subset. A file is split into top-level
+// declarations first; each is parsed on its own, so a declaration outside the
+// subset is recorded with its reason and does not disturb the others.
+
+import type { Span } from "../kernel/term.ts";
+import { Reject, reject, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
+import { lex, type Tok } from "./lexer.ts";
+
+const CONTINUES = new Set(["in", "instanceof", "as", "satisfies", "extends", "implements", "of", "is"]);
+
+const BINARY: Record<string, number> = {
+  "??": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6,
+  "===": 7, "!==": 7, "==": 7, "!=": 7,
+  "<": 8, ">": 8, "<=": 8, ">=": 8, instanceof: 8, in: 8, as: 8, satisfies: 8,
+  "<<": 9, "+": 10, "-": 10, "*": 11, "/": 11, "%": 11, "**": 12,
+};
+
+const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", "&=", "|=", "^=", "&&=", "||=", "??="]);
+
+const PURE = "verified code is made of pure functions";
+
+/** Splits a token stream into top-level declarations. */
+const splitChunks = (toks: readonly Tok[]): Tok[][] => {
+  const chunks: Tok[][] = [];
+  let cur: Tok[] = [];
+  let depth = 0;
+  for (const t of toks) {
+    if (t.kind === "eof") break;
+    const prev = cur[cur.length - 1];
+    const startsStatement = (t.kind === "id" && !CONTINUES.has(t.text)) || t.kind === "num" || t.kind === "bigint" || t.kind === "str" || t.kind === "template";
+    const endsStatement = prev !== undefined && (prev.kind !== "punct" || prev.text === ")" || prev.text === "]" || prev.text === "}");
+    if (depth === 0 && t.nl && startsStatement && endsStatement) {
+      chunks.push(cur);
+      cur = [];
+    }
+    cur.push(t);
+    if (t.kind !== "punct") continue;
+    if (t.text === "(" || t.text === "[" || t.text === "{") depth++;
+    else if (t.text === ")" || t.text === "]" || t.text === "}") depth = Math.max(0, depth - 1);
+    else if (t.text === ";" && depth === 0) {
+      chunks.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+};
+
+const parser = (file: string, toks: readonly Tok[]) => {
+  let i = 0;
+  const span = (start: number, end: number): Span => ({ file, start, end });
+  const at = (t: Tok): Span => span(t.start, t.end);
+  const peek = (o = 0): Tok => toks[Math.min(i + o, toks.length - 1)]!;
+  const is = (text: string, o = 0): boolean => {
+    const t = peek(o);
+    return (t.kind === "punct" || t.kind === "id") && t.text === text;
+  };
+  const eat = (text: string): boolean => {
+    if (!is(text)) return false;
+    i++;
+    return true;
+  };
+  const unexpected = (what: string): never => {
+    const t = peek();
+    return reject("S0001", at(t), t.kind === "eof" ? `${what}, found the end of the declaration` : `${what}, found \`${t.text}\``, "this syntax is outside the verifiable subset");
+  };
+  const expect = (text: string): Tok => {
+    if (!is(text)) unexpected(`expected \`${text}\``);
+    return toks[i++]!;
+  };
+  const prevEnd = (): number => toks[i - 1]?.end ?? peek().start;
+  const ident = (): Tok => {
+    const t = peek();
+    if (t.kind !== "id") unexpected("expected a name");
+    i++;
+    return t;
+  };
+  /** Index of the bracket that closes the one at the cursor. */
+  const matching = (): number => {
+    let depth = 0;
+    for (let j = i; j < toks.length; j++) {
+      const t = toks[j]!;
+      if (t.kind !== "punct") continue;
+      if (t.text === "(" || t.text === "[" || t.text === "{") depth++;
+      else if (t.text === ")" || t.text === "]" || t.text === "}") {
+        depth--;
+        if (depth === 0) return j;
+      }
+    }
+    return toks.length - 1;
+  };
+
+  // ---- types --------------------------------------------------------------
+
+  const unsupportedType = (t: Tok, what: string): never =>
+    reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, boolean, string, readonly arrays, tagged unions, records and function types");
+
+  const parseType = (): TypeExpr => {
+    const start = peek().start;
+    eat("|");
+    const members = [parseTypePostfix()];
+    while (eat("|")) members.push(parseTypePostfix());
+    if (is("&")) unsupportedType(peek(), "intersection types");
+    return members.length === 1 ? members[0]! : { k: "union", members, at: span(start, prevEnd()) };
+  };
+
+  const parseTypePostfix = (): TypeExpr => {
+    const start = peek().start;
+    if (is("readonly")) {
+      i++;
+      return parseTypePostfix();
+    }
+    let t = parseTypePrimary();
+    while (is("[") && is("]", 1)) {
+      i += 2;
+      t = { k: "array", elem: t, at: span(start, prevEnd()) };
+    }
+    if (is("[") && !peek().nl) unsupportedType(peek(), "indexed access types");
+    return t;
+  };
+
+  const parseTypePrimary = (): TypeExpr => {
+    const t = peek();
+    const start = t.start;
+    if (t.kind === "str") {
+      i++;
+      return { k: "strlit", value: t.value, at: at(t) };
+    }
+    if (is("(")) {
+      if (toks[matching() + 1]?.text === "=>") {
+        i++;
+        const params: TypeExpr[] = [];
+        while (!is(")")) {
+          if (peek().kind === "id" && (is(":", 1) || is("?", 1))) {
+            i++;
+            if (is("?")) unsupportedType(peek(), "optional parameters");
+            expect(":");
+          }
+          params.push(parseType());
+          if (!eat(",")) break;
+        }
+        expect(")");
+        expect("=>");
+        const result = parseType();
+        return { k: "fn", params, result, at: span(start, prevEnd()) };
+      }
+      i++;
+      const inner = parseType();
+      expect(")");
+      return inner;
+    }
+    if (is("{")) {
+      i++;
+      const fields: { name: string; type: TypeExpr; at: Span }[] = [];
+      while (!is("}")) {
+        if (is("readonly") && !is(":", 1) && !is("?", 1)) i++;
+        const name = peek();
+        if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
+        i++;
+        if (is("?")) unsupportedType(peek(), "optional fields");
+        if (is("(")) unsupportedType(peek(), "method signatures");
+        expect(":");
+        fields.push({ name: name.value, type: parseType(), at: at(name) });
+        if (!eat(";") && !eat(",") && !is("}") && !peek().nl) unexpected("expected `;`");
+      }
+      expect("}");
+      return { k: "object", fields, at: span(start, prevEnd()) };
+    }
+    if (is("[")) unsupportedType(t, "tuple types");
+    if (t.kind === "id") {
+      if (["typeof", "keyof", "infer", "unique", "new", "abstract", "asserts"].includes(t.text)) unsupportedType(t, `\`${t.text}\` types`);
+      i++;
+      if (is(".")) unsupportedType(peek(), "qualified type names");
+      const args: TypeExpr[] = [];
+      if (eat("<")) {
+        do args.push(parseType());
+        while (eat(","));
+        expect(">");
+      }
+      return { k: "name", name: t.text, args, at: span(start, prevEnd()) };
+    }
+    return unexpected("expected a type");
+  };
+
+  // ---- expressions --------------------------------------------------------
+
+  const parseExpr = (): Expr => {
+    const start = peek().start;
+    const c = parseBinary(0);
+    if (peek().kind === "punct" && ASSIGN.has(peek().text))
+      reject("S0102", at(peek()), "assignment is outside the verifiable subset", "a value never changes once it has a name", [
+        "bind a new name with `const`, or return a new value",
+      ]);
+    if (!eat("?")) return c;
+    const t = parseExpr();
+    expect(":");
+    const e = parseExpr();
+    return { k: "cond", c, t, e, at: span(start, prevEnd()) };
+  };
+
+  const parseBinary = (min: number): Expr => {
+    const start = peek().start;
+    let left = parseUnary();
+    for (;;) {
+      const t = peek();
+      if (t.kind !== "punct" && t.kind !== "id") break;
+      const prec = Object.hasOwn(BINARY, t.text) ? BINARY[t.text]! : undefined;
+      if (prec === undefined || prec < min) break;
+      i++;
+      if (t.text === "as" || t.text === "satisfies")
+        reject("S0108", at(t), `\`${t.text}\` is outside the verifiable subset`, "a cast can claim a type the value does not have", ["give the value the right type instead"]);
+      const right = parseBinary(prec + 1);
+      left = { k: "binary", op: t.text, l: left, r: right, at: span(start, prevEnd()), opAt: at(t) };
+    }
+    return left;
+  };
+
+  const parseUnary = (): Expr => {
+    const t = peek();
+    if (t.kind === "punct" && (t.text === "!" || t.text === "-")) {
+      i++;
+      const arg = parseUnary();
+      return { k: "unary", op: t.text, arg, at: span(t.start, prevEnd()) };
+    }
+    if (t.kind === "punct" && (t.text === "++" || t.text === "--"))
+      reject("S0102", at(t), `\`${t.text}\` is outside the verifiable subset`, "a value never changes once it has a name", ["write `x + 1n` and bind the result with `const`"]);
+    if (t.kind === "punct" && (t.text === "+" || t.text === "~")) reject("S0126", at(t), `the unary operator \`${t.text}\` is outside the verifiable subset`);
+    if (t.kind === "id" && (t.text === "await" || t.text === "yield"))
+      reject("S0107", at(t), `\`${t.text}\` is outside the verifiable subset`, PURE, ["keep asynchronous code outside the functions that laws mention"]);
+    if (t.kind === "id" && (t.text === "typeof" || t.text === "void" || t.text === "delete"))
+      reject("S0119", at(t), `\`${t.text}\` is outside the verifiable subset`, "types are known statically here", ["test a tagged union with `x.tag === \"name\"`"]);
+    return parsePostfix();
+  };
+
+  const METHOD_HELP: Record<string, string> = {
+    push: "build a new array instead: `[x, ...xs]`",
+    pop: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
+    shift: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
+    unshift: "build a new array instead: `[x, ...xs]`",
+    sort: "write the sort as a recursive function, so that laws can talk about it",
+    reverse: "write `reverse` as a recursive function over the array",
+    splice: "build a new array with a recursive function",
+    map: "call a recursive function such as `map(f, xs)` from the prelude",
+    filter: "call a recursive function such as `filter(f, xs)` from the prelude",
+    reduce: "call a recursive function such as `foldl(f, init, xs)` from the prelude",
+    concat: "call `append(xs, ys)` from the prelude",
+    includes: "write membership as a recursive function over the array",
+  };
+
+  const parsePostfix = (): Expr => {
+    const start = peek().start;
+    let e = parsePrimary();
+    for (;;) {
+      if (eat(".")) {
+        const name = ident();
+        e = { k: "member", obj: e, name: name.text, at: span(start, prevEnd()) };
+      } else if (is("?."))
+        reject("S0119", at(peek()), "optional chaining is outside the verifiable subset", "`null` and `undefined` do not exist here", ["model a missing value with a tagged union"]);
+      else if (is("[") && !peek().nl) {
+        i++;
+        const index = parseExpr();
+        expect("]");
+        e = { k: "index", obj: e, index, at: span(start, prevEnd()) };
+      } else if (is("(") && !peek().nl) {
+        i++;
+        const args: Expr[] = [];
+        while (!is(")")) {
+          if (is("...")) reject("S0118", at(peek()), "spread arguments are outside the verifiable subset", "pass each argument explicitly");
+          args.push(parseExpr());
+          if (!eat(",")) break;
+        }
+        expect(")");
+        e = { k: "call", fn: e, args, at: span(start, prevEnd()) };
+      } else if (is("!") && !peek().nl)
+        reject("S0108", at(peek()), "the non-null assertion `!` is outside the verifiable subset", "an assertion can claim something that is not true", [
+          "take arrays apart with `xs.length === 0` and tagged unions with `x.tag === \"name\"`",
+        ]);
+      else if (is("++") || is("--"))
+        reject("S0102", at(peek()), `\`${peek().text}\` is outside the verifiable subset`, "a value never changes once it has a name", ["write `x + 1n` and bind the result with `const`"]);
+      else if (peek().kind === "template" && !peek().nl) reject("S0113", at(peek()), "tagged templates are outside the verifiable subset");
+      else break;
+    }
+    return e;
+  };
+
+  const parsePrimary = (): Expr => {
+    const t = peek();
+    switch (t.kind) {
+      case "bigint":
+        i++;
+        return { k: "bigint", v: BigInt(t.value), at: at(t) };
+      case "num":
+        i++;
+        return { k: "num", text: t.text, at: at(t) };
+      case "str":
+        i++;
+        return { k: "str", v: t.value, at: at(t) };
+      case "template":
+        return reject("S0113", at(t), "template literals are outside the verifiable subset", "strings are built explicitly here", ["join strings with `concat(a, b)` from tsproof"]);
+      case "regex":
+        return reject("S0113", at(t), "regular expressions are outside the verifiable subset", "write the check as a recursive function");
+      case "id": {
+        if (t.text === "true" || t.text === "false") {
+          i++;
+          return { k: "bool", v: t.text === "true", at: at(t) };
+        }
+        if (is("=>", 1)) return parseArrow(false)!;
+        if (t.text === "function") reject("S0127", at(t), "`function` expressions are outside the verifiable subset", "one way to write a function keeps things uniform", ["use an arrow function: `(x: T): R => ...`"]);
+        if (t.text === "new" || t.text === "this" || t.text === "class" || t.text === "super")
+          reject("S0105", at(t), `\`${t.text}\` is outside the verifiable subset`, "objects with identity or state cannot be reasoned about as values", [
+            "model the data as a tagged union and the methods as functions over it",
+          ]);
+        if (t.text === "async") reject("S0107", at(t), "`async` functions are outside the verifiable subset", PURE);
+        i++;
+        return { k: "id", name: t.text, at: at(t) };
+      }
+      case "punct": {
+        if (t.text === "(") {
+          const after = toks[matching() + 1];
+          if (after?.kind === "punct" && after.text === "=>") return parseArrow(false)!;
+          if (after?.kind === "punct" && after.text === ":") {
+            const arrow = parseArrow(true);
+            if (arrow) return arrow;
+          }
+          i++;
+          const e = parseExpr();
+          expect(")");
+          return e;
+        }
+        if (t.text === "<") return parseArrow(false)!;
+        if (t.text === "[") {
+          i++;
+          const items: { spread: boolean; e: Expr }[] = [];
+          while (!is("]")) {
+            if (is(",")) reject("S0118", at(peek()), "array holes are outside the verifiable subset");
+            const spread = eat("...");
+            items.push({ spread, e: parseExpr() });
+            if (!eat(",")) break;
+          }
+          expect("]");
+          return { k: "array", items, at: span(t.start, prevEnd()) };
+        }
+        if (t.text === "{") {
+          i++;
+          const props: { name: string; value: Expr; at: Span }[] = [];
+          while (!is("}")) {
+            if (is("...")) reject("S0118", at(peek()), "object spread is outside the verifiable subset", "write every field out", ["list the fields explicitly: `{ tag: \"name\", field: value }`"]);
+            if (is("[")) reject("S0118", at(peek()), "computed property names are outside the verifiable subset");
+            const name = peek();
+            if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
+            i++;
+            if (is("(")) reject("S0118", at(name), "methods are outside the verifiable subset", "data here holds values only", ["write a function that takes the value as a parameter"]);
+            const value: Expr = eat(":") ? parseExpr() : { k: "id", name: name.value, at: at(name) };
+            props.push({ name: name.value, value, at: at(name) });
+            if (!eat(",")) break;
+          }
+          expect("}");
+          return { k: "object", props, at: span(t.start, prevEnd()) };
+        }
+        return unexpected("expected an expression");
+      }
+      default:
+        return unexpected("expected an expression");
+    }
+  };
+
+  const parseParam = (): ParamExpr => {
+    const start = peek();
+    if (is("...")) reject("S0128", at(start), "rest parameters are outside the verifiable subset", "every parameter is named and typed");
+    if (is("[")) reject("S0121", at(start), "array destructuring is outside the verifiable subset", "take an array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
+    let name = "";
+    let pattern: { field: string; name: string; at: Span }[] | undefined;
+    if (eat("{")) {
+      pattern = [];
+      while (!is("}")) {
+        const field = ident();
+        const bound = eat(":") ? ident() : field;
+        if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset");
+        pattern.push({ field: field.text, name: bound.text, at: at(bound) });
+        if (!eat(",")) break;
+      }
+      expect("}");
+    } else name = ident().text;
+    if (is("?")) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
+    const type = eat(":") ? parseType() : undefined;
+    if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset", "every parameter is always passed");
+    return { name, ...(pattern ? { pattern } : {}), ...(type ? { type } : {}), at: span(start.start, prevEnd()) };
+  };
+
+  /** Parses an arrow function. When `speculative`, returns null if the header does not parse. */
+  const parseArrow = (speculative: boolean): Expr | null => {
+    const saved = i;
+    const start = peek().start;
+    const tparams: string[] = [];
+    const params: ParamExpr[] = [];
+    let ret: TypeExpr | undefined;
+    try {
+      if (eat("<")) {
+        while (!is(">")) {
+          tparams.push(ident().text);
+          if (is("extends")) reject("S0125", at(peek()), "type parameter constraints are outside the verifiable subset");
+          if (!eat(",")) break;
+        }
+        expect(">");
+      }
+      if (peek().kind === "id") {
+        const n = ident();
+        params.push({ name: n.text, at: at(n) });
+      } else {
+        expect("(");
+        while (!is(")")) {
+          params.push(parseParam());
+          if (!eat(",")) break;
+        }
+        expect(")");
+      }
+      if (eat(":")) ret = parseType();
+      expect("=>");
+    } catch (e) {
+      if (!speculative || !(e instanceof Reject)) throw e;
+      i = saved;
+      return null;
+    }
+    const body = is("{") ? parseBlock() : parseExpr();
+    return { k: "arrow", tparams, params, ...(ret ? { ret } : {}), body, at: span(start, prevEnd()) };
+  };
+
+  /** The `(params): Ret` part of a `function` declaration. */
+  const parseArrowHeader = (): { params: ParamExpr[]; ret?: TypeExpr } => {
+    const params: ParamExpr[] = [];
+    expect("(");
+    while (!is(")")) {
+      params.push(parseParam());
+      if (!eat(",")) break;
+    }
+    expect(")");
+    const ret = eat(":") ? parseType() : undefined;
+    return { params, ...(ret ? { ret } : {}) };
+  };
+
+  // ---- statements ---------------------------------------------------------
+
+  const parseBlock = (): Stmt[] => {
+    expect("{");
+    const out: Stmt[] = [];
+    while (!is("}")) {
+      if (eat(";")) continue;
+      out.push(parseStmt());
+    }
+    expect("}");
+    return out;
+  };
+
+  const parseBody = (): Stmt[] => (is("{") ? parseBlock() : [parseStmt()]);
+
+  const parseStmt = (): Stmt => {
+    const t = peek();
+    const start = t.start;
+    if (t.kind === "id") {
+      switch (t.text) {
+        case "const": {
+          i++;
+          if (is("{") || is("[")) reject("S0121", at(peek()), "destructuring is outside the verifiable subset", "name one value at a time", ["bind each field with its own `const`"]);
+          const name = ident();
+          const type = eat(":") ? parseType() : undefined;
+          expect("=");
+          const init = parseExpr();
+          if (is(",")) reject("S0121", at(peek()), "declare one name per `const`");
+          eat(";");
+          return { k: "const", name: name.text, ...(type ? { type } : {}), init, at: span(start, prevEnd()) };
+        }
+        case "let":
+        case "var":
+          return reject("S0101", at(t), `\`${t.text}\` is outside the verifiable subset`, "a mutable binding can change after it is named", ["use `const`; to accumulate a result, recurse with it as a parameter"]);
+        case "return": {
+          i++;
+          if (is(";") || is("}")) reject("S0122", at(t), "`return` needs a value", "every function returns a value");
+          const value = parseExpr();
+          eat(";");
+          return { k: "return", value, at: span(start, prevEnd()) };
+        }
+        case "if": {
+          i++;
+          expect("(");
+          const cond = parseExpr();
+          expect(")");
+          const then = parseBody();
+          const otherwise = eat("else") ? parseBody() : undefined;
+          return { k: "if", cond, then, ...(otherwise ? { else: otherwise } : {}), at: span(start, prevEnd()) };
+        }
+        case "switch": {
+          i++;
+          expect("(");
+          const subject = parseExpr();
+          expect(")");
+          expect("{");
+          const cases: { tests: Expr[]; body: Stmt[]; at: Span }[] = [];
+          let fallback: Stmt[] | undefined;
+          const body = (): Stmt[] => {
+            const out: Stmt[] = [];
+            while (!is("case") && !is("default") && !is("}")) {
+              if (eat(";")) continue;
+              if (is("break")) reject("S0123", at(peek()), "`break` is outside the verifiable subset", "every case returns a value", ["end the case with `return`"]);
+              if (is("{")) out.push(...parseBlock());
+              else out.push(parseStmt());
+            }
+            return out;
+          };
+          while (!is("}")) {
+            const c = peek();
+            if (eat("default")) {
+              expect(":");
+              fallback = body();
+              continue;
+            }
+            expect("case");
+            const tests = [parseExpr()];
+            expect(":");
+            while (eat("case")) {
+              tests.push(parseExpr());
+              expect(":");
+            }
+            cases.push({ tests, body: body(), at: at(c) });
+          }
+          expect("}");
+          return { k: "switch", subject, cases, ...(fallback ? { fallback } : {}), at: span(start, prevEnd()) };
+        }
+        case "for":
+        case "while":
+        case "do":
+        case "break":
+        case "continue":
+          return reject("S0103", at(t), `\`${t.text}\` loops are outside the verifiable subset`, "a loop needs state that changes", [
+            "write the loop as a recursive function over a tagged union or an array",
+          ]);
+        case "throw":
+        case "try":
+          return reject("S0106", at(t), `\`${t.text}\` is outside the verifiable subset`, "verified functions return a value for every input", [
+            "return a tagged union such as `{ tag: \"err\", message }` instead of throwing",
+          ]);
+        case "function":
+        case "class":
+          return reject("S0127", at(t), `nested \`${t.text}\` declarations are outside the verifiable subset`, undefined, ["declare a `const` arrow function instead"]);
+        default:
+          break;
+      }
+    }
+    if (is("{")) reject("S0001", at(t), "nested blocks are outside the verifiable subset", "a block here would only scope names");
+    const e = parseExpr();
+    if (e.k === "call" && e.fn.k === "member") {
+      const method = e.fn.name;
+      return reject("S0104", e.at, `calling \`${method}\` as a statement is outside the verifiable subset`, "a statement that returns nothing can only act by changing something", [
+        METHOD_HELP[method] ?? "return a new value instead of changing an existing one",
+      ]);
+    }
+    return reject("S0124", e.at, "this statement has no effect in pure code", "only `const`, `if`, `switch` and `return` are statements here");
+  };
+
+  return { parseType, parseExpr, parseArrow, parseArrowHeader, parseBlock, peek, is, eat, expect, ident, at, span, prevEnd, unexpected, done: () => peek().kind === "eof", METHOD_HELP };
+};
+
+const KEYWORD_REASON: Record<string, [string, string, string]> = {
+  let: ["S0101", "top-level `let` is outside the verifiable subset", "use `const`"],
+  var: ["S0101", "top-level `var` is outside the verifiable subset", "use `const`"],
+  class: ["S0105", "classes are outside the verifiable subset", "model the data as a tagged union and the methods as functions over it"],
+  interface: ["S0125", "interfaces are outside the verifiable subset", "declare the shape with `type Name = { readonly field: T }`"],
+  enum: ["S0125", "enums are outside the verifiable subset", "use a tagged union: `type T = { tag: \"a\" } | { tag: \"b\" }`"],
+  namespace: ["S0125", "namespaces are outside the verifiable subset", "use modules"],
+  declare: ["S0111", "ambient declarations are outside the verifiable subset", "a declared value has no body to verify"],
+  async: ["S0107", "`async` functions are outside the verifiable subset", "keep asynchronous code outside the functions that laws mention"],
+  abstract: ["S0105", "classes are outside the verifiable subset", "model the data as a tagged union and the methods as functions over it"],
+};
+
+const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
+  const first = chunk[0]!;
+  const last = chunk[chunk.length - 1]!;
+  const whole: Span = { file, start: first.start, end: last.end };
+  const eof: Tok = { kind: "eof", text: "", value: "", start: last.end, end: last.end, nl: true };
+  const p = parser(file, [...chunk, eof]);
+  let name: string | undefined;
+  try {
+    const exported = p.eat("export");
+    const kw = p.peek();
+    if (kw.kind !== "id") return p.unexpected("expected a declaration");
+
+    if (kw.text === "import") {
+      p.eat("import");
+      p.eat("type");
+      const names: { name: string; as: string }[] = [];
+      let star: string | undefined;
+      if (p.peek().kind === "str") return { k: "import", from: p.peek().value, names, at: whole };
+      if (p.peek().kind === "id" && !p.is("from")) {
+        names.push({ name: "default", as: p.ident().text });
+        p.eat(",");
+      }
+      if (p.eat("*")) {
+        p.expect("as");
+        star = p.ident().text;
+      } else if (p.eat("{")) {
+        while (!p.is("}")) {
+          p.eat("type");
+          const n = p.ident().text;
+          names.push({ name: n, as: p.eat("as") ? p.ident().text : n });
+          if (!p.eat(",")) break;
+        }
+        p.expect("}");
+      }
+      p.expect("from");
+      const from = p.peek();
+      if (from.kind !== "str") return p.unexpected("expected a module path");
+      return { k: "import", from: from.value, names, ...(star ? { star } : {}), at: whole };
+    }
+
+    if (kw.text === "type") {
+      p.eat("type");
+      name = p.ident().text;
+      const tparams: string[] = [];
+      if (p.eat("<")) {
+        while (!p.is(">")) {
+          tparams.push(p.ident().text);
+          if (p.is("extends") || p.is("=")) reject("S0125", p.at(p.peek()), "type parameter constraints and defaults are outside the verifiable subset");
+          if (!p.eat(",")) break;
+        }
+        p.expect(">");
+      }
+      p.expect("=");
+      const type = p.parseType();
+      p.eat(";");
+      if (!p.done()) p.unexpected("expected the end of the type");
+      return { k: "type", name, tparams, type, exported, at: whole };
+    }
+
+    if (kw.text === "const") {
+      p.eat("const");
+      if (p.is("{") || p.is("[")) reject("S0121", p.at(p.peek()), "destructuring is outside the verifiable subset", "name one value at a time");
+      const n = p.ident();
+      name = n.text;
+      const type = p.eat(":") ? p.parseType() : undefined;
+      p.expect("=");
+      const init = p.parseExpr();
+      if (p.is(",")) reject("S0121", p.at(p.peek()), "declare one name per `const`");
+      p.eat(";");
+      if (!p.done()) p.unexpected("expected the end of the declaration");
+      return { k: "const", name, ...(type ? { type } : {}), init, exported, at: whole, nameAt: p.at(n) };
+    }
+
+    if (kw.text === "function") {
+      p.eat("function");
+      if (p.is("*")) reject("S0107", p.at(p.peek()), "generators are outside the verifiable subset", PURE);
+      const n = p.ident();
+      name = n.text;
+      // `function f<T>(a: A): R { ... }` reads as `const f = <T>(a: A): R => { ... }`.
+      const tparams: string[] = [];
+      if (p.eat("<")) {
+        while (!p.is(">")) {
+          tparams.push(p.ident().text);
+          if (p.is("extends")) reject("S0125", p.at(p.peek()), "type parameter constraints are outside the verifiable subset");
+          if (!p.eat(",")) break;
+        }
+        p.expect(">");
+      }
+      const header = p.parseArrowHeader();
+      const body = p.parseBlock();
+      if (!p.done()) p.unexpected("expected the end of the function");
+      const init: Expr = { k: "arrow", tparams, params: header.params, ...(header.ret ? { ret: header.ret } : {}), body, at: whole };
+      return { k: "const", name, init, exported, at: whole, nameAt: p.at(n) };
+    }
+
+    const reason = KEYWORD_REASON[kw.text];
+    const next = chunk.find((t, j) => j > chunk.indexOf(kw) && t.kind === "id" && !["function", "class", "const", "let", "var"].includes(t.text));
+    if (reason) {
+      return {
+        k: "bad",
+        ...(next ? { name: next.text } : {}),
+        diag: { code: reason[0], title: reason[1], at: p.at(kw), notes: [], help: [reason[2]] },
+        at: whole,
+      };
+    }
+    return {
+      k: "bad",
+      diag: { code: "S0129", title: "top-level statements are outside the verifiable subset", at: p.at(kw), label: "a verified module only declares types and constants", notes: [], help: [] },
+      at: whole,
+    };
+  } catch (e) {
+    if (!(e instanceof Reject)) throw e;
+    return { k: "bad", ...(name ? { name } : {}), diag: e.diag, at: whole };
+  }
+};
+
+export const parseModule = (file: string, text: string): Module => ({
+  file,
+  decls: splitChunks(lex(text)).map((chunk) => parseDecl(file, chunk)),
+});
+
+/** The module specifiers a file imports, for the loader. */
+export const importsOf = (file: string, text: string): readonly string[] =>
+  parseModule(file, text).decls.flatMap((d) => (d.k === "import" ? [d.from] : []));
+
+/** Parses one expression, for tests and tools. */
+export const parseExpression = (file: string, text: string): Expr => parser(file, lex(text)).parseExpr();
