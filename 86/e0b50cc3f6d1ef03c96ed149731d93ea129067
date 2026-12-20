@@ -1,0 +1,19 @@
+docs/THREAT_MODEL.md
+  s_d5467bb4c3d888::t_85df590a8cb27d 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86e0b50cc3f6d1ef03c96ed149731d93ea129067",
+  "prompts": {},
+  "sessions": {
+    "s_d5467bb4c3d888": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6b8ccd5c-ef49-4ab9-805e-b1441f83990b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
