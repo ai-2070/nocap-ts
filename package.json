@@ -1,11 +1,24 @@
 {
-  "name": "tsproof",
+  "name": "nocap-ts",
   "version": "0.1.0",
-  "description": "A formal verifier for pure TypeScript, built for AI agents to use",
+  "description": "Mathematical proofs for pure TypeScript: your AI agent writes them, nocap-ts checks them. A test tries a few inputs; a proof covers every one.",
+  "keywords": [
+    "nocap",
+    "typescript",
+    "formal-verification",
+    "formal-methods",
+    "software-verification",
+    "proof-checker",
+    "theorem-proving",
+    "ai-agents",
+    "agent-skills",
+    "bun",
+    "cli"
+  ],
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ai-2070/ts-proof.git"
+    "url": "git+https://github.com/ai-2070/nocap-ts.git"
   },
   "type": "module",
   "engines": {
@@ -15,16 +28,17 @@
     "src",
     "lib",
     "prelude",
+    "effects",
     "docs/GUIDE.md",
     "skills",
     "LICENSE-APACHE",
     "LICENSE-MIT"
   ],
   "bin": {
-    "tsproof": "src/main.ts"
+    "nocap-ts": "src/main.ts"
   },
   "exports": {
-    ".": "./lib/tsproof.ts",
+    ".": "./lib/nocap-ts.ts",
     "./shell": "./lib/shell.ts",
     "./prelude/*": "./prelude/*",
     "./effects/*": "./effects/*"
@@ -33,7 +47,7 @@
     "test": "bun test",
     "check": "bun check",
     "calculus-id": "bun scripts/gen-calculus-id.ts",
-    "build": "bun build --compile --trim src/main.ts --outfile dist/tsproof"
+    "build": "bun build --compile --trim src/main.ts --outfile dist/nocap-ts"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"

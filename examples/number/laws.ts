@@ -1,4 +1,4 @@
-import { eq, law } from "../../lib/tsproof.ts";
+import { eq, law } from "../../lib/nocap-ts.ts";
 import { area, clamp01, floorSide, halfFloor, scale, sign3 } from "./shapes.ts";
 
 // Clamping twice is clamping once. `eq` is "the same value", so this holds for NaN too.

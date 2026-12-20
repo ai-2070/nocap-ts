@@ -1,71 +1,107 @@
-# tsproof
+![nocap-ts: verify the logic, not the slop.](docs/banner.jpg)
 
-A formal verifier for pure TypeScript, built for AI agents to use. You state a
-law as a boolean function; an agent writes a proof; the verifier accepts the
-change only if every law is proved.
-
-```ts
-// laws.ts: what must always hold
-export const sortSorted = law((xs: readonly bigint[]): boolean => isSorted(sort(xs)));
-
-// proofs.ts: why it holds, checked and never run
-export const sortSorted = prove(laws.sortSorted, (xs) =>
-  cases(xs, {
-    nil: () => refl,
-    cons: ({ head, tail }) =>
-      have(isSorted(sort(tail)), rewrite(laws.sortSorted(tail), refl), () => rewrite(laws.insertSorted(head, sort(tail)), refl)),
-  }),
-);
-```
+# nocap-ts
 
 ```
-$ bun src/main.ts check examples/sort/laws.ts examples/sort/proofs.ts --text
-proved  insertSorted  examples/sort/laws.ts  claim <hash>
-proved  sortSorted    examples/sort/laws.ts  claim <hash>
-...
-ok: 5 proved (calculus 1, <hash>)
+>be me
+>ask AI to write code
+>AI: "it works, trust me bro"
+>it does not work
+>mfw
+>get nocap-ts
+>say what must always be true
+>AI has to prove it
+>no proof, no pass
+>tfw code actually does what I said
+>many such cases
 ```
-
-There are no runtime dependencies.
 
 ## Install
 
-With Bun 1.5 or later, from npm:
+Give your agent the skill ([how `skills` works](https://github.com/vercel-labs/skills)):
 
-    bun add -d tsproof
-    bunx tsproof check laws.ts proofs.ts --text
+    npx skills add ai-2070/nocap-ts
 
-Or download a standalone binary, which needs no Bun, from
-[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
-or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
-are not notarized; if macOS blocks one you downloaded in a browser, run
-`xattr -d com.apple.quarantine tsproof`.
+Then just tell it:
 
-Law and proof files import from `"tsproof"`. The verifier understands that import
-by itself; add the package too if you want your editor to type-check them.
-
-The list functions in the [prelude](prelude/list.ts) are ordinary code to be
-verified, so import them by relative path. From a file at the project root:
-
-```ts
-import { append, length } from "./node_modules/tsproof/prelude/list.ts";
+```
+add proof, nocap
 ```
 
-`"tsproof/prelude/list.ts"` does not work: the verifier only loads relative
-imports. The binaries do not include the prelude.
+That's it. The skill tells your agent how to set up and run nocap-ts. You need
+[Bun](https://bun.sh) 1.5 or later.
+
+## What it does
+
+You say what must **always** be true. Your agent writes a mathematical proof of
+it, and nocap-ts checks that proof. A test tries a few inputs; a proof covers
+every one.
+
+```ts
+// max.ts
+import { arith, cases, law, prove } from "nocap-ts";
+
+export const max = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+
+// the law: must be true for EVERY a and b (you write this)
+export const maxIsBigger = law((a: bigint, b: bigint): boolean => max(a, b) >= a);
+
+// the proof: check both sides of the `if` (your agent writes this)
+export const proof = prove(maxIsBigger, (a, b) => cases(a > b, { true: () => arith, false: () => arith }));
+```
+
+```
+$ bunx nocap-ts check max.ts --text
+proved  maxIsBigger  max.ts  claim <hash>
+
+ok: 1 proved (calculus 1, <hash>)
+```
+
+Now change `>=` to `>` in the law. That's false, and you get told why:
+`a = 0, b = 0`.
+
+Bigger examples, with laws and proofs in separate files, are in
+[`examples/`](examples).
+
+There are no runtime dependencies.
 
 ## Use
 
-From a source checkout:
+### Without the skill
+
+With Bun 1.5 or later, from npm:
+
+    bun add -d nocap-ts
+    bunx nocap-ts check laws.ts proofs.ts --text
+
+Or download a standalone binary, which needs no Bun, from
+[GitHub Releases](https://github.com/ai-2070/nocap-ts/releases) for Linux, macOS
+or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
+are not notarized; if macOS blocks one you downloaded in a browser, run
+`xattr -d com.apple.quarantine nocap-ts`.
+
+Law and proof files import from `"nocap-ts"`. The verifier understands that import
+by itself; add the package too if you want your editor to type-check them.
+
+The list functions in the [prelude](prelude/list.ts) are ordinary code to be
+verified. Import them from the package:
+
+```ts
+import { append, length } from "nocap-ts/prelude/list.ts";
+```
+
+The binaries do not include the prelude, so add the package to use it.
+
+### From a source checkout
 
     bun install                      # type definitions only
     bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
-    bun run build                    # dist/tsproof, a single executable
+    bun run build                    # dist/nocap-ts, a single executable
 
 Exit status is 0 only when every law is proved. The default output is JSON;
 `--text` prints the same report with Rust-style diagnostics. Give agents
-[`skills/tsproof/SKILL.md`](skills/tsproof/SKILL.md) and `tsproof guide`.
+[`skills/nocap-ts/SKILL.md`](skills/nocap-ts/SKILL.md) and `nocap-ts guide`.
 
 Each law gets one verdict:
 

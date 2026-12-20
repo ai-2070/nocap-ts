@@ -26,17 +26,17 @@ test("usage errors exit 2; guide and version print", async () => {
   expect((await run("check")).code).toBe(2);
   expect((await run("check", "no-such-file.ts")).code).toBe(2);
   expect((await run("frobnicate")).code).toBe(2);
-  expect((await run("guide")).out).toStartWith("# tsproof guide");
+  expect((await run("guide")).out).toStartWith("# nocap-ts guide");
   const [name, calculus] = (await run("version")).out.split("\n");
-  expect(name).toBe(`tsproof ${pkg.version}`);
+  expect(name).toBe(`nocap-ts ${pkg.version}`);
   expect(calculus).toMatch(/^calculus 1 [0-9a-f]{64}$/);
 });
 
 test("the compiled executable gives the same report as the source", async () => {
-  const build = Bun.spawn(["bun", "build", "--compile", "--trim", "src/main.ts", "--outfile", "dist/tsproof"], { stdout: "pipe", stderr: "pipe" });
+  const build = Bun.spawn(["bun", "build", "--compile", "--trim", "src/main.ts", "--outfile", "dist/nocap-ts"], { stdout: "pipe", stderr: "pipe" });
   expect(await build.exited).toBe(0);
   const args = ["check", "examples/sort/laws.ts", "examples/sort/proofs.ts"];
-  const bin = Bun.spawn(["./dist/tsproof", ...args], { stdout: "pipe" });
+  const bin = Bun.spawn(["./dist/nocap-ts", ...args], { stdout: "pipe" });
   const [fromBinary, code] = await Promise.all([new Response(bin.stdout).text(), bin.exited]);
   expect(code).toBe(0);
   expect(fromBinary).toBe((await run(...args)).out);

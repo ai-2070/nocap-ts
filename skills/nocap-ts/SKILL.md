@@ -1,16 +1,38 @@
 ---
-name: tsproof
-description: Prove laws about pure TypeScript functions with tsproof, and keep them proved. Use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `tsproof check` reports a law as open, invalid-proof, refuted or unsupported.
+name: nocap-ts
+description: Prove laws about pure TypeScript functions with nocap-ts, and keep them proved. Use when the user says "nocap" or "no cap", or asks to add a proof, such as "add proof, nocap". Also use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `nocap-ts check` reports a law as open, invalid-proof, refuted or unsupported.
 ---
 
-# tsproof
+# nocap-ts
 
-tsproof checks proofs that a boolean TypeScript function (a law) returns `true`
+nocap-ts checks proofs that a boolean TypeScript function (a law) returns `true`
 for every input. Proofs are data in a `.ts` file; the verifier never runs them.
+
+## Setup
+
+If the project does not have nocap-ts yet, add it. It needs Bun 1.5 or later.
+
+    bun add -d nocap-ts
+
+Then run it as `bunx nocap-ts`. The commands below are written as `nocap-ts`.
+Law and proof files import from `"nocap-ts"`.
+
+## Guide
 
 Read the full language first. It is short and it is the only reference:
 
-    tsproof guide
+    nocap-ts guide
+
+## Asked to add a proof
+
+When the request is as short as "add proof, nocap":
+
+1. Find the code it is about, usually what just changed. Ask if that is unclear.
+2. If no law covers the code, add one to `laws.ts` that says what the code is
+   for, not how it works.
+3. Prove it with the loop below. Tests passing is not a proof.
+4. In your reply, quote each law you added and say what it does not cover. The
+   human has to agree that it is what they meant.
 
 ## Rules
 
@@ -31,7 +53,7 @@ Read the full language first. It is short and it is the only reference:
 
 ## Loop
 
-1. Run `tsproof check laws.ts proofs.ts --text`.
+1. Run `nocap-ts check laws.ts proofs.ts --text`.
 2. For a law with no proof, start with the line the `L0101` diagnostic gives:
    `export const nameProof = prove(laws.name, (x) => hole());`
 3. Read each diagnostic: `goal` is what remains to show, `in scope` lists the
@@ -67,5 +89,5 @@ Rerun the check after every edit to code that laws mention. A proof written for
 the old code usually becomes `invalid-proof`; repair it with the same loop. To
 detect a law that silently stopped being proved, save a report and compare:
 
-    tsproof check laws.ts proofs.ts > report.json
-    tsproof check laws.ts proofs.ts --against report.json
+    nocap-ts check laws.ts proofs.ts > report.json
+    nocap-ts check laws.ts proofs.ts --against report.json

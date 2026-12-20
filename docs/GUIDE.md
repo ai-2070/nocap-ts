@@ -1,11 +1,11 @@
-# tsproof guide
+# nocap-ts guide
 
-tsproof checks proofs of laws about pure TypeScript functions. A law is a
+nocap-ts checks proofs of laws about pure TypeScript functions. A law is a
 boolean function that must return `true` for every argument. A proof is a term
 the verifier checks; it is never run. This guide is the whole language.
 
-    tsproof check laws.ts proofs.ts          # JSON report, exit 0 only if every law is proved
-    tsproof check laws.ts proofs.ts --text   # the same report as text
+    nocap-ts check laws.ts proofs.ts          # JSON report, exit 0 only if every law is proved
+    nocap-ts check laws.ts proofs.ts --text   # the same report as text
 
 ## Files
 
@@ -14,16 +14,11 @@ the verifier checks; it is never run. This guide is the whole language.
 - `proofs.ts`: `export const name = prove(laws.name, (x) => proof)`. One per law.
   Helper lemmas are laws too; declare them next to their proofs.
 
-Import the surface from `tsproof` (in this repository: `lib/tsproof.ts`).
+Import the surface from `nocap-ts` (in this repository: `lib/nocap-ts.ts`).
 Other modules are imported by relative path, or from a package that ships its
-TypeScript source, such as `tsproof/prelude/list.ts`. Every file reached this
+TypeScript source, such as `nocap-ts/prelude/list.ts`. Every file reached this
 way is loaded. Import a name from the module that declares it: re-exports are
 not followed.
-
-The prelude is such a module, `prelude/list.ts` in the tsproof package. From a
-file at the project root, import it as
-`./node_modules/tsproof/prelude/list.ts`; `tsproof/prelude/list.ts` is not
-loaded.
 
 ## The verifiable subset
 
@@ -65,7 +60,7 @@ Taking data apart:
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
 
-From tsproof: `eq(a, b)` is structural equality on any data ("the same
+From nocap-ts: `eq(a, b)` is structural equality on any data ("the same
 value"), `implies(a, b)`, `concat(a, b)` joins strings.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
@@ -207,7 +202,7 @@ taken as true without proof. It is used in proofs like a law:
 Verified code performs nothing. A program with effects is a step function that
 returns the effects it asks for, as values:
 
-    import type { Step } from "tsproof/prelude/effects.ts";   // { state: S, effects: readonly F[] }
+    import type { Step } from "nocap-ts/prelude/effects.ts";   // { state: S, effects: readonly F[] }
     export const step = (s: State, e: Event): Step<State, Effect> => ...
 
 An effect library is an ordinary module: request types with namespaced tags,

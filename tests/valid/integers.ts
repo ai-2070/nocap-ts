@@ -1,4 +1,4 @@
-import { arith, cases, have, implies, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, implies, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 
 // Recursion on a bigint: each call is guarded so that the argument is non-negative and smaller.
 export const replicate = (n: bigint, x: bigint): readonly bigint[] => (n <= 0n ? [] : [x, ...replicate(n - 1n, x)]);

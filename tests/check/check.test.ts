@@ -12,7 +12,7 @@ const only = (files: Map<string, string>) => {
 };
 
 test("the Nat example: every law is proved", () => {
-  const r = check(disk("examples/nat/laws.ts", "examples/nat/proofs.ts", "examples/nat/nat.ts", "lib/tsproof.ts"));
+  const r = check(disk("examples/nat/laws.ts", "examples/nat/proofs.ts", "examples/nat/nat.ts", "lib/nocap-ts.ts"));
   expect(r.verdicts.map((x) => `${x.law}: ${x.status}`)).toEqual(["addZero: proved", "addSucc: proved", "addComm: proved", "addAssoc: proved", "mulZero: proved", "doubleIsEven: proved"]);
   expect(r.ok).toBe(true);
   expect(r.verdicts.find((x) => x.law === "addComm")!.dependsOn).toEqual(["addSucc", "addZero"]);
@@ -97,7 +97,7 @@ test("proof files are data: malformed proofs are reported, never run", () => {
 
 test("a law over code outside the subset is unsupported, with the reason", () => {
   const nat = NAT + "export const bad = (a: Nat): Nat => { let n = a; return n; };\n";
-  const laws = `import { eq, law } from "./tsproof.ts";\nimport { bad, type Nat } from "./nat.ts";\nexport const usesBad = law((x: Nat): boolean => eq(bad(x), x));\n`;
+  const laws = `import { eq, law } from "./nocap-ts.ts";\nimport { bad, type Nat } from "./nat.ts";\nexport const usesBad = law((x: Nat): boolean => eq(bad(x), x));\n`;
   const x = only(project({ "nat.ts": nat, "laws.ts": laws, "proofs.ts": proofs("") }));
   expect(x.status).toBe("unsupported");
   expect(x.diagnostics.map((d) => d.code)).toEqual(["L0201", "S0101"]);

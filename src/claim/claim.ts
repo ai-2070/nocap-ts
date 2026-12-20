@@ -5,7 +5,7 @@
 import { dataOf, refsOf, termKey, typeKey, type KeyOpts, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { sha256Hex } from "./sha256.ts";
 
-export const CLAIM_DOMAIN = "tsproof-claim-v1";
+export const CLAIM_DOMAIN = "nocap-ts-claim-v1";
 
 const dataNamesIn = (t: Type, out: Set<string>): void => {
   if (t.k === "data") {

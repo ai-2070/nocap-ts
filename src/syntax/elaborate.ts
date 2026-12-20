@@ -141,7 +141,7 @@ export type World = {
 
 export const keyOf = (file: string, name: string): string => `${file}:${name}`;
 
-const isApiSpec = (spec: string): boolean => spec === "tsproof" || /(^|\/)tsproof(\.ts)?$/.test(spec);
+const isApiSpec = (spec: string): boolean => spec === "nocap-ts" || /(^|\/)nocap-ts(\.ts)?$/.test(spec);
 
 const joinPath = (from: string, spec: string): string => {
   const parts = from.split("/").slice(0, -1);

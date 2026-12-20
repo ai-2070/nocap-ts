@@ -1,4 +1,4 @@
-import { axiom, cases, eq, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { axiom, cases, eq, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 
 export type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
 export const zero: Nat = { tag: "zero" };

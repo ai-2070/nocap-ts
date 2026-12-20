@@ -1,4 +1,4 @@
-import { cases, law, prove, refl } from "../../lib/tsproof.ts";
+import { cases, law, prove, refl } from "../../lib/nocap-ts.ts";
 
 // Two unions that use the same tag for different cases cannot be joined.
 export type A = { readonly tag: "job/run"; readonly id: bigint };

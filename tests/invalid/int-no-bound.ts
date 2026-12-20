@@ -1,4 +1,4 @@
-import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 
 // Counting down with no lower bound never stops for a negative argument.
 export const down = (n: bigint): bigint => (n === 0n ? 0n : down(n - 1n));

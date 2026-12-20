@@ -23,7 +23,7 @@ export const compareReceipt = (savedJson: string, current: Current): readonly Di
     saved = null;
   }
   if (!isSaved(saved))
-    return [{ code: "K0003", title: "the saved report cannot be read", label: "expected the JSON printed by `tsproof check`", notes: [], help: ["save a new report: `tsproof check <files> > report.json`"] }];
+    return [{ code: "K0003", title: "the saved report cannot be read", label: "expected the JSON printed by `nocap-ts check`", notes: [], help: ["save a new report: `nocap-ts check <files> > report.json`"] }];
 
   if (saved.calculus.id !== current.calculus.id)
     return [

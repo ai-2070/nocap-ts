@@ -1,4 +1,4 @@
-import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 
 // The law is used on n - 1n without knowing that n is positive.
 export const sumTo = (n: bigint): bigint => (n <= 0n ? 0n : n + sumTo(n - 1n));

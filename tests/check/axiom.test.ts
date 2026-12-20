@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { against, check, renderReport } from "../../src/check.ts";
 
-const api = readFileSync("lib/tsproof.ts", "utf8");
-const source = readFileSync("tests/valid/axioms.ts", "utf8").replace("../../lib/tsproof.ts", "./tsproof.ts");
-const project = (text = source) => new Map([["a.ts", text], ["tsproof.ts", api]]);
+const api = readFileSync("lib/nocap-ts.ts", "utf8");
+const source = readFileSync("tests/valid/axioms.ts", "utf8").replace("../../lib/nocap-ts.ts", "./nocap-ts.ts");
+const project = (text = source) => new Map([["a.ts", text], ["nocap-ts.ts", api]]);
 const by = (r: ReturnType<typeof check>) => Object.fromEntries(r.verdicts.map((x) => [x.law, x]));
 
 test("a law lists the axioms its proof rests on, directly or through other laws", () => {
@@ -56,7 +56,7 @@ test("the same law proved with and without an axiom is two different claims", ()
 });
 
 test("a false axiom is refuted, and nothing that rests on it is proved", () => {
-  const text = readFileSync("tests/invalid/false-axiom.ts", "utf8").replace("../../lib/tsproof.ts", "./tsproof.ts");
+  const text = readFileSync("tests/invalid/false-axiom.ts", "utf8").replace("../../lib/nocap-ts.ts", "./nocap-ts.ts");
   const r = check(project(text));
   expect(r.ok).toBe(false);
   expect(r.axioms[0]!.status).toBe("refuted");

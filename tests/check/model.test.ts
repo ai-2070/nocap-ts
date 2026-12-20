@@ -2,23 +2,23 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { against, check, renderReport } from "../../src/check.ts";
 
-const api = readFileSync("lib/tsproof.ts", "utf8");
+const api = readFileSync("lib/nocap-ts.ts", "utf8");
 
-const KV = `import { model } from "./tsproof.ts";
+const KV = `import { model } from "./nocap-ts.ts";
 export type KvGet = { readonly tag: "kv/get"; readonly key: string };
 export type KvReply = { readonly tag: "kv/found"; readonly value: bigint } | { readonly tag: "kv/missing" };
 // The model: a store that holds 7 under "seven" and nothing else.
 export const kvModel = model((req: KvGet): KvReply => (req.key === "seven" ? { tag: "kv/found", value: 7n } : { tag: "kv/missing" }));
 export const orZero = (r: KvReply): bigint => (r.tag === "kv/found" ? r.value : 0n);
 `;
-const LAWS = `import { law, prove, refl, cases } from "./tsproof.ts";
+const LAWS = `import { law, prove, refl, cases } from "./nocap-ts.ts";
 import { kvModel, orZero, type KvReply } from "./kv.ts";
 export const sevenIsThere = law((): boolean => orZero(kvModel({ tag: "kv/get", key: "seven" })) === 7n);
 export const sevenProof = prove(sevenIsThere, () => refl);
 export const neverNegativeHere = law((r: KvReply): boolean => orZero(r) === orZero(r));
 export const anyProof = prove(neverNegativeHere, (r) => refl);
 `;
-const project = (over: Record<string, string> = {}) => new Map(Object.entries({ "tsproof.ts": api, "kv.ts": KV, "laws.ts": LAWS, ...over }));
+const project = (over: Record<string, string> = {}) => new Map(Object.entries({ "nocap-ts.ts": api, "kv.ts": KV, "laws.ts": LAWS, ...over }));
 const by = (files: Map<string, string>) => Object.fromEntries(check(files).verdicts.map((x) => [x.law, x]));
 
 test("a law that mentions a model lists it; a law over every response does not", () => {
@@ -48,7 +48,7 @@ test("editing the model changes the claim of the law that mentions it, and no ot
 });
 
 test("the same function is a different claim when it is not marked as a model", () => {
-  const plain = KV.replace("model((req: KvGet): KvReply => (req.key", "((req: KvGet): KvReply => (req.key").replace('import { model } from "./tsproof.ts";\n', "");
+  const plain = KV.replace("model((req: KvGet): KvReply => (req.key", "((req: KvGet): KvReply => (req.key").replace('import { model } from "./nocap-ts.ts";\n', "");
   const before = by(project());
   const after = by(project({ "kv.ts": plain }));
   expect(after.sevenIsThere!.status).toBe("proved");
@@ -57,7 +57,7 @@ test("the same function is a different claim when it is not marked as a model", 
 });
 
 test("a law that starts to rely on a model no longer matches a saved report", () => {
-  const plain = KV.replace("model((req: KvGet): KvReply => (req.key", "((req: KvGet): KvReply => (req.key").replace('import { model } from "./tsproof.ts";\n', "");
+  const plain = KV.replace("model((req: KvGet): KvReply => (req.key", "((req: KvGet): KvReply => (req.key").replace('import { model } from "./nocap-ts.ts";\n', "");
   const saved = JSON.stringify(check(project({ "kv.ts": plain })));
   const r = against(check(project()), saved);
   expect(r.ok).toBe(false);

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "tsproof",
+      "name": "nocap-ts",
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },

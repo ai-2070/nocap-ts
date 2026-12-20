@@ -6,7 +6,7 @@ import { show } from "../../src/kernel/show.ts";
 import { tInt, type Def, type Program, type Term, type Type } from "../../src/kernel/term.ts";
 import { substType } from "../../src/kernel/types.ts";
 import { valuesOf } from "../../src/refute/refute.ts";
-import { eq } from "../../lib/tsproof.ts";
+import { eq } from "../../lib/nocap-ts.ts";
 import { fromDisk } from "../syntax/load.ts";
 import * as nat from "../../examples/nat/nat.ts";
 import * as natLaws from "../../examples/nat/laws.ts";
@@ -71,7 +71,7 @@ const e = fromDisk(
   "examples/number/shapes.ts",
   "tests/valid/integers.ts",
   "tests/valid/mutual.ts",
-  "lib/tsproof.ts",
+  "lib/nocap-ts.ts",
 );
 
 test("the core interpreter agrees with Bun on the examples and the prelude", () => {

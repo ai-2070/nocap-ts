@@ -1,4 +1,4 @@
-import { law, prove, refl } from "../../lib/tsproof.ts";
+import { law, prove, refl } from "../../lib/nocap-ts.ts";
 
 // A value of a type that is not a member of the union cannot be passed off as one.
 export type Http = { readonly tag: "http/get"; readonly url: string };

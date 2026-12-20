@@ -72,7 +72,7 @@ export type CheckOptions = {
 };
 
 export type Report = {
-  readonly tool: "tsproof";
+  readonly tool: "nocap-ts";
   readonly calculus: { readonly id: string; readonly label: number };
   /** True only when there is at least one law and every law is proved. */
   readonly ok: boolean;
@@ -316,7 +316,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
       top.push({
         code: "K0900",
         title: `the kernel accepted a proof of \`${p.law}\`, but the law has a counterexample`,
-        label: "this is a bug in tsproof: do not rely on this run",
+        label: "this is a bug in nocap-ts: do not rely on this run",
         notes: values.map(([name, value]) => ({ label: name, text: value })),
         help: ["report it with the law, its definitions and the proof"],
       });
@@ -446,7 +446,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
 
   const summary = Object.fromEntries(STATUSES.map((s) => [s, verdicts.filter((x) => x.status === s).length])) as Record<Status, number>;
   return {
-    tool: "tsproof",
+    tool: "nocap-ts",
     calculus: { id: calculusId, label: CALCULUS },
     ok: top.length === 0 && verdicts.length > 0 && verdicts.every((x) => x.status === "proved"),
     summary,

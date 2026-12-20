@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { check } from "../../src/check.ts";
 import { disk } from "./files.ts";
 
-const FILES = ["examples/sort/laws.ts", "examples/sort/proofs.ts", "examples/sort/sort.ts", "prelude/list.ts", "lib/tsproof.ts"];
+const FILES = ["examples/sort/laws.ts", "examples/sort/proofs.ts", "examples/sort/sort.ts", "prelude/list.ts", "lib/nocap-ts.ts"];
 
 test("insertion sort: sortedness and length are proved", () => {
   const r = check(disk(...FILES));

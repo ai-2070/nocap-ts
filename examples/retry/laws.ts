@@ -1,4 +1,4 @@
-import { implies, law } from "../../lib/tsproof.ts";
+import { implies, law } from "../../lib/nocap-ts.ts";
 import { effectsOf, run, stateOf } from "../../prelude/effects.ts";
 import { all, count } from "../../prelude/list.ts";
 import { allowed, initial, isRequest, maxRetries, step, valid, type Event, type State } from "./app.ts";

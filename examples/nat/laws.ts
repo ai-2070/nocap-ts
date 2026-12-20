@@ -1,4 +1,4 @@
-import { eq, law } from "../../lib/tsproof.ts";
+import { eq, law } from "../../lib/nocap-ts.ts";
 import { add, isEven, mul, zero, type Nat } from "./nat.ts";
 
 export const addZero = law((x: Nat): boolean => eq(add(x, zero), x));

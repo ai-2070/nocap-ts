@@ -1,4 +1,4 @@
-import { cases, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { cases, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 import * as laws from "./laws.ts";
 
 export const addZero = prove(laws.addZero, (x) =>

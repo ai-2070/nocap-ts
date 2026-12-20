@@ -130,7 +130,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     }
     const head = e.k === "call" ? e.fn : e;
     if (head.k === "id" && API_NAMES.has(head.name) && !scope.has(head.name))
-      return reject("L0304", head.at, `\`${head.name}\` is not imported`, "proof forms come from tsproof", [`add \`${head.name}\` to this file's import from tsproof`]);
+      return reject("L0304", head.at, `\`${head.name}\` is not imported`, "proof forms come from nocap-ts", [`add \`${head.name}\` to this file's import from nocap-ts`]);
     return reject("L0301", e.at, "this is not a proof", "a proof is built only from the proof forms", [`the forms are ${FORMS}`]);
   };
 
