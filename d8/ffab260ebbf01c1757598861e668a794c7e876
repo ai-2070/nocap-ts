@@ -1,0 +1,32 @@
+lib/compare.ts
+  s_ce77cafc86cdfb::t_5630dafe30e71a 1-189
+README.md
+  s_ce77cafc86cdfb::t_24392dbb36b5d5 121-124
+skills/nocap-ts/SKILL.md
+  s_ce77cafc86cdfb::t_24392dbb36b5d5 78-80
+tests/lib-compare.test.ts
+  s_ce77cafc86cdfb::t_5630dafe30e71a 1-87
+tests/node/node.test.ts
+  s_ce77cafc86cdfb::t_24392dbb36b5d5 95,99-100,105-106,110-125
+  s_ce77cafc86cdfb::t_55b57b4a4395f4 126-127
+package.json
+  s_ce77cafc86cdfb::t_24392dbb36b5d5 56-61
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_24392dbb36b5d5 276-293
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d8ffab260ebbf01c1757598861e668a794c7e876",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
