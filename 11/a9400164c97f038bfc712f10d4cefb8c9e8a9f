@@ -1,0 +1,38 @@
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_768cd61d164cd0 2178-2201,2211-2212,2298-2318,2366,2368-2370,2372
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_d1236dcf82ee68 93-97
+tests/invalid/missing-kinds.ts
+  s_76e9218a6ba5d3::t_67dc1791b8f0e5 1-5
+tests/invalid/missing-nan.ts
+  s_76e9218a6ba5d3::t_444f6f84c2756d 1,3-4
+  s_76e9218a6ba5d3::t_67dc1791b8f0e5 2,5
+tests/valid/missing.ts
+  s_76e9218a6ba5d3::t_15d22a175d71dd 1-11,13
+  s_76e9218a6ba5d3::t_270ab82dd11d58 12
+tests/refute/ordinary.test.ts
+  s_76e9218a6ba5d3::t_15d22a175d71dd 49,87-90,225
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_eadbbed6b73ecc 4
+tests/invalid/missing-null-order.ts
+  s_76e9218a6ba5d3::t_67dc1791b8f0e5 1-5
+tests/invalid/missing-order.ts
+  s_76e9218a6ba5d3::t_67dc1791b8f0e5 1-2,5
+  s_76e9218a6ba5d3::t_81f6ac937d8164 3-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11a9400164c97f038bfc712f10d4cefb8c9e8a9f",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
