@@ -1,0 +1,25 @@
+tests/invalid/forged-effect.ts
+  s_efa46d69d44194::t_04cab053a97a2a 1-10
+tests/syntax/unions.test.ts
+  s_efa46d69d44194::t_04cab053a97a2a 54-83
+tests/invalid/tag-collision.ts
+  s_efa46d69d44194::t_04cab053a97a2a 1-9
+tests/invalid/downcast.ts
+  s_efa46d69d44194::t_04cab053a97a2a 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6fa9421287344a50447913c31634ebe53fc20cd9",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
