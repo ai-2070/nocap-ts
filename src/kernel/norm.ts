@@ -7,7 +7,7 @@
 // Evaluation is bounded by fuel, never by time, so the result depends on the
 // input alone.
 
-import { FALSE, TRUE, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
+import { FALSE, TRUE, containsKey, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
 
 /** Steps allowed for checking one law. Part of the calculus. */
 export const FUEL = 2_000_000;
@@ -30,14 +30,49 @@ export const mkAnd = (a: Term, b: Term): Term => ({ k: "if", cond: a, then: b, e
 export const conjuncts = (t: Term): readonly Term[] =>
   t.k === "if" && t.else.k === "bool" && !t.else.v ? [...conjuncts(t.cond), ...conjuncts(t.then)] : [t];
 
+/**
+ * What a true fact lets evaluation replace: an equation with a value on one
+ * side rewrites the other side to it; any other fact rewrites to `true`.
+ */
+export const rulesFromFact = (fact: Term): readonly (readonly [string, Term])[] => {
+  const out: (readonly [string, Term])[] = [];
+  for (const c of conjuncts(fact)) {
+    if (c.k === "prim" && c.op === "eq") {
+      const [l, r] = c.args as [Term, Term];
+      if (isValue(r) && !isValue(l) && !containsKey(r, termKey(l))) out.push([termKey(l), r]);
+      else if (isValue(l) && !isValue(r) && !containsKey(l, termKey(r))) out.push([termKey(r), l]);
+      else out.push([termKey(c), TRUE]);
+    } else if (c.k === "prim" && c.op === "not") out.push([termKey(c.args[0]!), FALSE]);
+    else if (c.k !== "bool") out.push([termKey(c), TRUE]);
+  }
+  return out;
+};
+
+/** What a false condition lets evaluation replace. */
+const rulesFromFalse = (c: Term): readonly (readonly [string, Term])[] =>
+  c.k === "prim" && c.op === "not" ? rulesFromFact(c.args[0]!) : [[termKey(c), FALSE]];
+
 export type Normalizer = {
   readonly norm: (t: Term, env?: ReadonlyMap<string, Term>) => Term;
   /** Why a folded call did not unfold: the condition that was not decided. */
   readonly blockerOf: (call: Term) => Term | null;
 };
 
-export const normalizer = (prog: Program, rules: Rules, budget: Budget): Normalizer => {
+export const normalizer = (prog: Program, initial: Rules, budget: Budget): Normalizer => {
   let fresh = 0;
+  let rules = initial;
+  /** Runs `run` with extra rules in force: inside a branch, its condition is known. */
+  const assuming = (extra: readonly (readonly [string, Term])[], run: () => Term): Term => {
+    const saved = rules;
+    const next = new Map(saved);
+    for (const [key, to] of extra) next.set(key, to);
+    rules = next;
+    try {
+      return run();
+    } finally {
+      rules = saved;
+    }
+  };
   const freshName = (name: string): string => `${name.split("'")[0]}'${++fresh}`;
 
   const rule = (t: Term): Term => (rules.size === 0 ? t : (rules.get(termKey(t)) ?? t));
@@ -162,8 +197,8 @@ export const normalizer = (prog: Program, rules: Rules, budget: Budget): Normali
         const c = norm(t.cond, env, unfolding);
         if (c.k === "bool") return norm(c.v ? t.then : t.else, env, unfolding);
         if (unfolding) throw new Stuck(c);
-        const a = norm(t.then, env, false);
-        const b = norm(t.else, env, false);
+        const a = assuming(rulesFromFact(c), () => norm(t.then, env, false));
+        const b = assuming(rulesFromFalse(c), () => norm(t.else, env, false));
         if (termKey(a) === termKey(b)) return a;
         if (a.k === "bool" && b.k === "bool") return a.v ? c : not(c);
         return rule({ k: "if", cond: c, then: a, else: b });
@@ -189,7 +224,9 @@ export const normalizer = (prog: Program, rules: Rules, budget: Budget): Normali
             inner.set(name, v(renamed));
             return [field, renamed] as const;
           });
-          return { tag: arm.tag, binders, body: norm(arm.body, inner, false) };
+          const shape: Term = { k: "ctor", tag: arm.tag, fields: sortFields(binders.map(([field, name]) => [field, v(name)] as const)) };
+          const known = binders.length === arm.binders.length && !isValue(s) ? [[termKey(s), shape] as const] : [];
+          return { tag: arm.tag, binders, body: assuming(known, () => norm(arm.body, inner, false)) };
         });
         return rule({ k: "match", scrut: s, arms });
       }

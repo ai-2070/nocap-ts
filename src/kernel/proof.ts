@@ -3,7 +3,7 @@
 // checked, never run.
 
 import { KernelFail, failure, type Failure, type Note } from "./fail.ts";
-import { OutOfFuel, conjuncts, normalizer, rootBlocker, type Budget, type Normalizer, type Rules } from "./norm.ts";
+import { OutOfFuel, conjuncts, normalizer, rootBlocker, rulesFromFact, type Budget, type Normalizer, type Rules } from "./norm.ts";
 import { show, showType, shortName } from "./show.ts";
 import { decreasing, type SelfCall } from "./terminate.ts";
 import {
@@ -12,7 +12,6 @@ import {
   LIST,
   NIL,
   TRUE,
-  containsKey,
   dataOf,
   isValue,
   prim,
@@ -27,7 +26,7 @@ import {
   type Term,
   type Type,
 } from "./term.ts";
-import { assignable, check as checkType, ctorFields, synth, type TypeEnv } from "./types.ts";
+import { check as checkType, ctorFields, synth, type TypeEnv } from "./types.ts";
 
 export type FactRef =
   | { readonly k: "hyp"; readonly name: string; readonly at?: Span }
@@ -38,6 +37,8 @@ export type ProofArm = {
   /** Field name paired with the variable name the proof chose for it. */
   readonly binders: readonly (readonly [string, string])[];
   readonly hyp?: string;
+  /** A plain name given where the fields pattern goes: always an error, reported with the right pattern. */
+  readonly whole?: string;
   readonly body: Proof;
   readonly at?: Span;
 };
@@ -94,18 +95,6 @@ const typeEnv = (E: ProofEnv, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.v
 
 // ---- hypotheses as rewrite rules ------------------------------------------
 
-const addRules = (rules: Map<string, Term>, fact: Term): void => {
-  for (const c of conjuncts(fact)) {
-    if (c.k === "prim" && c.op === "eq") {
-      const [l, r] = c.args as [Term, Term];
-      if (isValue(r) && !isValue(l) && !containsKey(r, termKey(l))) rules.set(termKey(l), r);
-      else if (isValue(l) && !isValue(r) && !containsKey(l, termKey(r))) rules.set(termKey(r), l);
-      else rules.set(termKey(c), TRUE);
-    } else if (c.k === "prim" && c.op === "not") rules.set(termKey(c.args[0]!), FALSE);
-    else if (c.k !== "bool") rules.set(termKey(c), TRUE);
-  }
-};
-
 export type RuleSet = {
   readonly rules: Rules;
   /** True when the hypotheses contradict each other. */
@@ -126,7 +115,7 @@ export const rulesOf = (E: ProofEnv, ctx: Ctx, exclude = -1): RuleSet => {
       if (!t.v) absurd = true;
       return;
     }
-    if (i !== exclude) addRules(rules, t);
+    if (i !== exclude) for (const [key, to] of rulesFromFact(t)) rules.set(key, to);
   });
   return { rules, absurd, facts };
 };
@@ -365,6 +354,12 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
           label: "no case split is needed",
           help: ["remove the `cases` and keep only the body of the matching arm"],
         });
+      for (const arm of p.arms)
+        if (!splits.some((x) => x.label === arm.tag))
+          throw proofFail("P0503", arm.at ?? p.at, `\`${arm.tag}\` is not a case of \`${showType(type)}\``, ctx, {
+            label: `the cases are ${splits.map((x) => `\`${x.label}\``).join(", ")}`,
+            help: ["remove this arm"],
+          });
       for (const split of splits) {
         if (p.arms.filter((a) => a.tag === split.label).length !== 1)
           throw proofFail("P0502", p.at, p.arms.some((a) => a.tag === split.label) ? `the case \`${split.label}\` appears twice` : `the case \`${split.label}\` is missing`, ctx, {
@@ -373,10 +368,15 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
           });
       }
       for (const arm of p.arms) {
-        const split = splits.find((x) => x.label === arm.tag);
-        if (!split)
-          throw proofFail("P0503", arm.at ?? p.at, `\`${arm.tag}\` is not a case of \`${showType(type)}\``, ctx, {
-            label: `the cases are ${splits.map((x) => `\`${x.label}\``).join(", ")}`,
+        const split = splits.find((x) => x.label === arm.tag)!;
+        if (arm.whole !== undefined)
+          throw proofFail("P0509", arm.at ?? p.at, `\`${arm.whole}\` stands where the fields of the case \`${arm.tag}\` go`, ctx, {
+            label: "the first parameter of an arm is a pattern over the case's fields",
+            help: [
+              split.fields.length
+                ? `name the fields: \`${arm.tag}: ({ ${split.fields.map((f) => (split.fields.length === 1 ? `${f.name}: ${arm.whole}` : f.name)).join(", ")} }) => ...\``
+                : `this case has no fields: write \`${arm.tag}: () => ...\`${isVar ? "" : `, or \`${arm.tag}: ({}, ${arm.whole}) => ...\` to name the hypothesis`}`,
+            ],
           });
         for (const [field] of arm.binders)
           if (!split.fields.some((f) => f.name === field))

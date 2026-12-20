@@ -1,0 +1,133 @@
+# tsproof guide
+
+tsproof checks proofs of laws about pure TypeScript functions. A law is a
+boolean function that must return `true` for every argument. A proof is a term
+the verifier checks; it is never run. This guide is the whole language.
+
+    tsproof check laws.ts proofs.ts          # JSON report, exit 0 only if every law is proved
+    tsproof check laws.ts proofs.ts --text   # the same report as text
+
+## Files
+
+- Code: ordinary modules. Only what laws mention has to be in the subset.
+- `laws.ts`: `export const name = law((x: T): boolean => ...)`. Humans own it.
+- `proofs.ts`: `export const name = prove(laws.name, (x) => proof)`. One per law.
+  Helper lemmas are laws too; declare them next to their proofs.
+
+Import the surface from `tsproof` (in this repository: `lib/tsproof.ts`), and
+other modules by relative path. Every file reached by a relative import is
+loaded.
+
+## The verifiable subset
+
+Types: `bigint`, `boolean`, `string`, `readonly T[]`, function types, and
+named types declared as
+
+    type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
+    type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
+    type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+
+Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
+with every parameter and the return type annotated, and `const c: T = ...`.
+Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
+
+Expressions: literals (`1n`, `"s"`, `true`), `+ - *` and `< <= > >=` on bigint,
+`=== !==` on bigint, boolean and string, `&& || !`, `c ? a : b`, calls, arrow
+functions with annotated parameters, `{ tag: "succ", pred: n }`, `[]`,
+`[x, ...rest]`.
+
+Statements in a block body: `const x: T = e;`, `if (c) ... else ...`,
+`switch (x.tag) { case "a": return ...; }`, `return e;`. Every path returns.
+
+Taking data apart:
+
+- Tagged union: test `x.tag === "succ"` (or `switch (x.tag)`), then read
+  `x.pred` in that branch. `x` must be a parameter, a `const` with a type
+  annotation, or a field of one.
+- Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
+  other branch. Nothing else about arrays is supported; use the prelude
+  (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
+
+From tsproof: `eq(a, b)` is structural equality on any data, `implies(a, b)`,
+`concat(a, b)` joins strings.
+
+Not in the subset: `number`, `let`, assignment, loops, classes, `this`, `throw`,
+`async`, methods, `/ % **`, template strings, `any`, `as`, `!`, `null`,
+`undefined`, and every global (`console`, `Math`, `Date`, ...). The error says
+what to write instead.
+
+Recursion must be structural: every recursive call passes, in one fixed
+parameter, a field read out of that parameter (`x.pred`, `xs.slice(1)`). There
+is no mutual recursion and no recursion on a bigint.
+
+## Goals and evaluation
+
+The goal is the law's body with the proof's variables in it. It is proved when
+it evaluates to `true`. Evaluation unfolds a call only when every condition on
+its path is decided: `add(succ(p), y)` becomes `succ(add(p, y))`, but
+`add(x, y)` stays as it is until `x` is split. So the usual move is to split
+whatever a stuck call is waiting on.
+
+Goals are printed compactly: `succ(p)` is `{ tag: "succ", pred: p }`, `[h, ...t]`
+is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
+
+## Proof forms
+
+    refl                                   the goal evaluates to true
+    cases(v, { ... })                      split on a boolean, tagged union or array
+    rewrite(fact, proof)                   replace the fact's left side by its right side in the goal
+    rewriteBack(fact, proof)               the other direction
+    have(claim, proof, (h) => proof)       prove a claim, then use it as the fact h
+    absurd                                 the facts in scope contradict each other
+    hole()                                 a gap: reports the goal here, leaves the law open
+
+`cases` arms, one per case, each an arrow function returning a proof:
+
+    cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
+    cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
+    cases(x <= y, { true: (h) => p1, false: (h) => p2 })             // a term: h is the new fact
+    cases(f(x), { zero: ({}, h) => p1, succ: ({ pred }, h) => p2 })  // h: f(x) === succ(pred)
+
+The first parameter is a pattern over the case's fields; `{ pred: p }` renames.
+Facts from `cases` and `have` are used by evaluation automatically.
+
+A fact is a hypothesis `h`, or a law called with arguments: `laws.addZero(p)`.
+If the fact is an equation, `rewrite` uses it left to right. A fact with a
+premise, `implies(p, q)`, can be used once `p` is known: `have(p, ..., (h) => ...)`.
+
+Induction is a law used inside its own proof, on a variable that `cases`
+took out of one of the proof's parameters:
+
+    export const addZero = prove(laws.addZero, (x) =>
+      cases(x, {
+        zero: () => refl,
+        succ: ({ pred }) => rewrite(laws.addZero(pred), refl),
+      }),
+    );
+
+A proof may use any other law; the law is proved only if those are, and they
+may not rely on each other in a circle.
+
+## Working loop
+
+1. Write `prove(laws.name, (x) => hole())` and run the check.
+2. Read the `P0001` diagnostic: it shows the goal, the variables in scope and
+   the facts. Replace the hole with one step and more holes.
+3. Repeat until the law is `proved`. `help:` lines are safe to apply as written.
+
+## Report
+
+Each law gets a verdict: `proved`, `open` (no proof, or a hole), `invalid-proof`,
+or `unsupported` (the statement or something it mentions is outside the
+subset). `ok` is true only when every law is
+proved. `claim` is a hash of the calculus, the statement with every definition
+it mentions, and the axioms used; it does not change when code is reformatted
+or renamed, and it changes when any rule or definition does.
+
+## Error codes
+
+- `S....` outside the subset: syntax, types, effects.
+- `T....` type errors and termination (`T03..`).
+- `L....` laws and proof files: missing proof, not a proof, not a law.
+- `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
+  facts, `P04..` induction, `P05..` cases, `P06..` absurd.

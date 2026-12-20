@@ -52,7 +52,7 @@ export type Decl =
   | { readonly k: "type"; readonly name: string; readonly tparams: readonly string[]; readonly type: TypeExpr; readonly exported: boolean; readonly at: Span }
   | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; readonly at: Span; readonly nameAt: Span }
   /** A declaration outside the subset. It can be skipped unless a law mentions it. */
-  | { readonly k: "bad"; readonly name?: string; readonly diag: Diagnostic; readonly at: Span };
+  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly diag: Diagnostic; readonly at: Span };
 
 export type Module = { readonly file: string; readonly decls: readonly Decl[] };
 

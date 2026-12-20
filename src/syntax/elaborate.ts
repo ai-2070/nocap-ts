@@ -83,7 +83,7 @@ export type Local = { readonly type?: Type; readonly narrowed?: string };
 export type Scope = ReadonlyMap<string, Local>;
 
 export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string };
-export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span };
+export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span; readonly span: Span };
 
 export type Elaborated = {
   readonly prog: Program;
@@ -710,6 +710,11 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
   for (const m of modules) {
     const E = elab(m.file);
     for (const d of m.decls) {
+      if (d.k === "bad" && d.callee !== undefined) {
+        const b = scopes.get(m.file)!.values.get(d.callee);
+        if (b?.k === "api" && b.name === "prove") badProofs.push({ file: m.file, diag: d.diag });
+        if (b?.k === "api" && b.name === "law" && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag });
+      }
       if (d.k !== "const") continue;
       const key = keyOf(m.file, d.name);
       const apiCall = d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
@@ -733,7 +738,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
           const [law, body] = d.init.args;
           if (d.init.args.length !== 2 || !law || !body)
             reject("L0120", d.init.at, "`prove` takes a law and its proof", undefined, ["write `prove(laws.name, (x) => ...)`"]);
-          proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt });
+          proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt, span: d.at });
           continue;
         }
         if (d.init.k === "arrow") {

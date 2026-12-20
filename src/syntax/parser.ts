@@ -683,7 +683,10 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
     };
   } catch (e) {
     if (!(e instanceof Reject)) throw e;
-    return { k: "bad", ...(name ? { name } : {}), diag: e.diag, at: whole };
+    // `const name = callee(...`: remember the callee, so a law or proof that fails to parse is reported as one.
+    const eq = chunk.findIndex((t) => t.kind === "punct" && t.text === "=");
+    const callee = eq >= 0 && chunk[eq + 1]?.kind === "id" && chunk[eq + 2]?.text === "(" ? chunk[eq + 1]!.text : undefined;
+    return { k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), diag: e.diag, at: whole };
   }
 };
 
