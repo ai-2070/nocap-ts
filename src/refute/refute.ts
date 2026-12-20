@@ -37,6 +37,8 @@ const INTS: readonly bigint[] = [0n, 1n, 2n, -1n, 3n, -2n];
 const STRINGS: readonly string[] = ["", "a", "b", "ab"];
 /** Small values first, then the ones where floats stop behaving like numbers. */
 const NUMBERS: readonly number[] = [0, 1, -1, 0.5, 0.1, 0.2, 0.3, -0, NaN, Infinity];
+/** Where whole numbers stop being exact. Tried along with the literals: what the code names says more. */
+const LARGE: readonly number[] = [Number.MAX_SAFE_INTEGER, 2 ** 53];
 
 const product = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
   let out: T[][] = [[]];
@@ -131,7 +133,7 @@ export const valuesOf = (prog: Program, type: Type, depth: number, cap: number =
       if (literals) return mixed(literals.strings, STRINGS).slice(0, cap).map((v) => ({ k: "str", v }) as Term);
       return STRINGS.slice(0, Math.min(cap, depth + 1)).map((v) => ({ k: "str", v }) as Term);
     case "num":
-      if (literals) return mixed(literals.numbers, NUMBERS).slice(0, cap).map((v) => ({ k: "num", v }) as Term);
+      if (literals) return [...mixed(literals.numbers, NUMBERS), ...LARGE].slice(0, cap).map((v) => ({ k: "num", v }) as Term);
       return NUMBERS.slice(0, Math.min(cap, depth <= 0 ? 4 : NUMBERS.length)).map((v) => ({ k: "num", v }) as Term);
     case "never":
     case "tvar":

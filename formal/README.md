@@ -48,8 +48,10 @@ To know what the theorem claims, read the definitions it is stated with:
   core term a source file means.
 - **That `Ev` is JavaScript.** The differential tests compare the two. Running
   out of stack or memory is not modelled. Arithmetic on numbers is Lean's
-  (`Num.lean`): the theorem needs only that evaluation and the normalizer use
-  the same one, and `conformance.ts` compares it with JavaScript's.
+  (`Num.lean`), and for most of it the theorem needs only that evaluation and the
+  normalizer use the same one. Sums, differences and comparisons of whole numbers up to
+  2^53 are computed on integers there, and proved exact, which `arith` rests on. That all of
+  it is what JavaScript computes is compared by `conformance.ts`, not proved.
 - Claims, receipts and hashes, and everything that only explains or searches.
 
 ## Where the model differs on purpose

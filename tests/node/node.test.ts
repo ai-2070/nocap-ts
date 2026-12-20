@@ -48,7 +48,7 @@ afterAll(async () => {
 });
 
 onNode("Node gives the same report as Bun, byte for byte", async () => {
-  const examples = ["nat", "sort", "number", "retry"].map((e) => [`examples/${e}/laws.ts`, `examples/${e}/proofs.ts`]);
+  const examples = ["nat", "sort", "number", "retry", "review"].map((e) => [`examples/${e}/laws.ts`, `examples/${e}/proofs.ts`]);
   const corpus = [...new Glob("tests/{valid,invalid}/*.ts").scanSync(repo)].sort().map((f) => [f]);
   expect(corpus.length).toBeGreaterThan(30);
   for (const files of [...examples, ...corpus, ["examples/nat/laws.ts"]])

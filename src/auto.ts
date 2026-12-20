@@ -8,10 +8,13 @@
 
 import { decideArith } from "./kernel/arith.ts";
 import { checkLawProof } from "./kernel/check.ts";
-import { FUEL, normalizer, type Normalizer } from "./kernel/norm.ts";
+import { FUEL, conjuncts, normalizer, type Normalizer } from "./kernel/norm.ts";
 import { rootBlocker, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type Proof, type ProofEnv, type ProofFailure } from "./kernel/proof.ts";
 import { LIST, dataOf, isValue, type LawDecl, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
 import { hasFn, synth } from "./kernel/types.ts";
+
+/** What `arith` can decide. */
+const COMPARES: ReadonlySet<string> = new Set(["lt", "le", "flt", "fle", "feq", "fsafe"]);
 
 /** How many splits one `auto` makes, and how many of them inside each other. */
 const MAX_SPLITS = 2_000;
@@ -92,7 +95,15 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
     if (decideArith(facts, g)) return { k: "arith", ...place };
     const split = (): Proof | null => {
       if (inside >= limits.inside || splits++ >= MAX_SPLITS) return null;
-      const waiting = [...blockers(normalizer(input.prog, rules, budget, here.vars), g)].reverse();
+      const n = normalizer(input.prog, rules, budget, here.vars);
+      const inGoal = [...blockers(n, g)].reverse();
+      const recursive = (t: Term): boolean => isRecursive(input.prog, synth(typeEnv(E, here), t));
+      // With nothing left to split in the goal, a fact that is a call may say more once it is opened.
+      const waiting = inGoal.length ? inGoal : facts.flatMap(conjuncts).flatMap((t) => {
+        const call = t.k === "prim" && t.op === "not" ? t.args[0]! : t;
+        const root = call.k === "app" ? rootBlocker(n, call) : null;
+        return root && !recursive(root) ? [root] : [];
+      }).slice(0, 1);
       // What is left of a list has been taken apart once already: then the condition about it is
       // split as a whole, which is enough when it only chooses between two texts, say.
       const again = waiting.length > 0 && waiting[0]!.k === "var" && parts.has(waiting[0]!.name) && isRecursive(input.prog, here.vars.get(waiting[0]!.name) ?? { k: "never" });
@@ -103,10 +114,22 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
       const blocker = (again ? waiting.slice(1).find((t) => t.k !== "var" && splitting(t) !== null) : undefined) ?? waiting[0];
       const cases = blocker && splitting(blocker);
       if (!cases) return null;
+      // A comparison that the facts decide already has only one case. Said as a fact, evaluation uses it.
+      if (blocker.k === "prim" && COMPARES.has(blocker.op))
+        for (const claim of [blocker, { k: "prim", op: "not", args: [blocker] } as Term]) {
+          if (!decideArith(facts, claim)) continue;
+          let hyp = "_a";
+          while (here.vars.has(hyp) || here.hyps.some((h) => h.name === hyp)) hyp += "'";
+          const step = (then: Proof): Proof => ({ k: "have", claim, by: { k: "arith", ...place }, hyp, then, ...place });
+          const [rest, ...others] = left(here, step({ k: "hole", ...place })) ?? [];
+          if (!rest || others.length) break;
+          const then = close(rest, inside + 1);
+          return then && step(then);
+        }
       const tree = (bodies: readonly Proof[]): Proof => ({ k: "cases", scrut: blocker, arms: cases.map((c, i) => ({ tag: c.label, binders: [], body: bodies[i]! })), ...place });
       const goals = left(here, tree(cases.map(() => ({ k: "hole", ...place }))));
       if (goals === null) return null;
-      if (isRecursive(input.prog, synth(typeEnv(E, here), blocker))) for (const next of goals) for (const name of next.ctx!.vars.keys()) if (!here.vars.has(name)) parts.add(name);
+      if (recursive(blocker)) for (const next of goals) for (const name of next.ctx!.vars.keys()) if (!here.vars.has(name)) parts.add(name);
       const bodies: Proof[] = [];
       for (const next of goals) {
         const body = close(next, inside + 1);

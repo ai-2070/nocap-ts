@@ -18,6 +18,8 @@ export type Type =
 export type NumOp =
   | "fadd" | "fsub" | "fmul" | "fdiv" | "fmod" | "fneg"
   | "flt" | "fle" | "feq"
+  /** Are both whole numbers that a float holds exactly, and their neighbours too: `Number.isSafeInteger`? */
+  | "fsafe"
   | "ffloor" | "fceil" | "ftrunc" | "fround" | "fabs" | "fsign" | "fsqrt" | "fmin" | "fmax";
 
 export type PrimOp = "add" | "sub" | "mul" | "neg" | "lt" | "le" | "eq" | "eqPrim" | "not" | "concat" | NumOp;

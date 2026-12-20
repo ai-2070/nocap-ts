@@ -115,13 +115,17 @@ effects it asks for as values; the shell performs them.
   against the ECMAScript specification through a summarizing reader, not word
   for word. A proof that rests on such a computation is as good as that
   assumption and as the engine's conformance.
+- **Sums of whole numbers are taken to be exact up to 2^53.** `arith` relies on it. In the
+  Lean model that is a theorem about the model's own `+`, `-` and comparisons; that they are
+  JavaScript's is compared on many values, not proved.
 - **Which operation an operator stands for is chosen by the front end** from
   the types in sight, and checked by the kernel. A wrong choice is a type
   error, not a wrong proof.
 
 ## Known limits
 
-- Nothing symbolic is provable about `number` beyond case analysis.
+- About a `number`, only sums, differences and comparisons of safe integers are provable beyond
+  case analysis.
 - A type means exactly the fields it declares. TypeScript also accepts a value
   with more fields, if it is not written as a literal in place. A law says
   nothing about such a value: `eq`, for one, compares all the fields there are.

@@ -208,7 +208,8 @@ The explainer, the counterexample search and the renderer are not trusted: they
 cannot turn a law into `proved`. The full account is in
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-Known limits: nothing symbolic is provable about `number` beyond case analysis,
+Known limits: about `number`, only sums and comparisons of safe integers are provable beyond
+case analysis,
 recursion must shrink one parameter on every call, laws may not prove each
 other in a circle, and there is no foreign code. A function that
 overflows the stack at run time is outside what a law says. `tests/invalid` and

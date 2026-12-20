@@ -23,7 +23,8 @@ import { decideArith } from "../src/kernel/arith.ts";
 import { groupOf } from "../src/kernel/terminate.ts";
 import { OutOfFuel, normalizer } from "../src/kernel/norm.ts";
 import type { Proof } from "../src/kernel/proof.ts";
-import { replaceAll, sortFields, subst, tInt, type Ctor, type DataDecl, type LawDecl, type PrimOp, type Program, type Term, type Type } from "../src/kernel/term.ts";
+import { show } from "../src/kernel/show.ts";
+import { replaceAll, sortFields, subst, tInt, type Ctor, type DataDecl, type LawDecl, type NumOp, type PrimOp, type Program, type Term, type Type } from "../src/kernel/term.ts";
 import { Reject } from "../src/syntax/ast.ts";
 import { elaborate, resolutionKey } from "../src/syntax/elaborate.ts";
 import { importsOf, parseModule } from "../src/syntax/parser.ts";
@@ -147,7 +148,7 @@ const attacks = (): Case[] => {
 };
 
 const cases: Case[] = [
-  ...["examples/nat/proofs.ts", "examples/sort/proofs.ts", "examples/number/proofs.ts", "examples/retry/proofs.ts", ...["tests/valid", "tests/invalid"].flatMap((d) => [...new Glob(`${d}/*.ts`).scanSync(root)].sort())].map((f) => read(f, load(join(root, f)))),
+  ...["examples/nat/proofs.ts", "examples/sort/proofs.ts", "examples/number/proofs.ts", "examples/retry/proofs.ts", "examples/review/proofs.ts", ...["tests/valid", "tests/invalid"].flatMap((d) => [...new Glob(`${d}/*.ts`).scanSync(root)].sort())].map((f) => read(f, load(join(root, f)))),
   ...attacks(),
 ];
 
@@ -184,7 +185,7 @@ const replace = <T>(x: T, target: unknown, by: unknown): T => {
   return x;
 };
 
-const OPS = [["add", "sub", "mul"], ["lt", "le"], ["eq", "eqPrim", "feq"], ["flt", "fle"], ["fadd", "fsub", "fmul", "fdiv", "fmod", "fmin", "fmax"], ["fneg", "ffloor", "fceil", "ftrunc", "fround", "fabs", "fsign", "fsqrt"]] as const;
+const OPS = [["add", "sub", "mul"], ["lt", "le"], ["eq", "eqPrim", "feq"], ["flt", "fle", "fsafe"], ["fadd", "fsub", "fmul", "fdiv", "fmod", "fmin", "fmax"], ["fneg", "ffloor", "fceil", "ftrunc", "fround", "fabs", "fsign", "fsqrt"]] as const;
 
 /** A small change to one subterm. Often ill typed, often false: both kernels must say so. */
 const changeTerm = <T>(x: T, pool: readonly Term[]): T => {
@@ -393,6 +394,58 @@ for (let n = 0; n < COUNT / 2; n++) {
   questions.push({ from: `arith #${n}`, kind: yes ? "arith yes" : "arith no", ask: { q: "arith", prog: { datas: [], defs: [] }, facts: facts.map(termOut), goal: termOut(goal) }, expected: yes });
 }
 
+// The same about numbers, where what is whole and how large it is decides what can be read.
+const LIMITS = [2 ** 53, 2 ** 53 - 1, 2 ** 53 - 2, 2 ** 52, 1 - 2 ** 53, -(2 ** 53), 0.5, NaN, -0, 1e300];
+const nvar = (): Term => ({ k: "var", name: pick(["n", "m", "k"]) });
+const numLit = (): Term => ({ k: "num", v: rand(5) === 0 ? pick(LIMITS) : rand(9) - 4 });
+const num = (op: NumOp, ...args: Term[]): Term => ({ k: "prim", op, args });
+const numLinear = (depth: number): Term => (depth === 0 ? (rand(3) === 0 ? numLit() : nvar()) : rand(8) === 0 ? num(pick(["fmul", "fmin"] as const), numLinear(0), numLinear(0)) : num(pick(["fadd", "fadd", "fsub"] as const), numLinear(depth - 1), numLinear(0)));
+const safe = (t: Term): Term => num("fsafe", t, rand(6) === 0 ? nvar() : t);
+const numCompare = (): Term => {
+  const c = num(pick(["flt", "fle", "fle", "feq"] as const), numLinear(rand(2)), numLinear(rand(2)));
+  return rand(4) === 0 ? { k: "prim", op: "not", args: [c] } : c;
+};
+/** True when the facts are and nothing rounds, or close to it. */
+const numNearly = (facts: readonly Term[]): Term => {
+  const bounds = facts.filter((f) => f.k === "prim" && (f.op === "flt" || f.op === "fle")) as (Term & { k: "prim" })[];
+  if (bounds.length === 0) return numCompare();
+  const a = pick(bounds);
+  const step: Term = { k: "num", v: rand(3) };
+  switch (rand(4)) {
+    case 0:
+      return num(a.op as NumOp, num("fadd", a.args[0]!, step), num("fadd", a.args[1]!, step));
+    case 1:
+      return num("fle", num("fadd", a.args[0]!, { k: "num", v: a.op === "flt" ? 1 : rand(2) }), a.args[1]!);
+    case 2:
+      return safe(num(pick(["fadd", "fsub"] as const), pick(a.args), step));
+    default:
+      return num("fle", num("fsub", a.args[0]!, step), a.args[1]!);
+  }
+};
+for (let n = 0; n < COUNT / 2; n++) {
+  const bound = (): Term => (rand(2) ? num(pick(["flt", "fle"] as const), nvar(), rand(2) ? { k: "num", v: pick([...LIMITS, 3, 10, 1000]) } : nvar()) : numCompare());
+  const facts: Term[] = [...["n", "m", "k"].filter(() => rand(5) > 0).map((name) => safe({ k: "var", name })), ...Array.from({ length: rand(4) }, bound)];
+  // The order in which facts are read matters.
+  if (rand(3) === 0) facts.reverse();
+  // `n === m` does not make them the same value: one can be `0` and the other `-0`.
+  const twin = rand(12) === 0 ? (["n", "m"].map((name) => ({ k: "var", name })) as [Term, Term]) : null;
+  if (twin) facts.push(safe(twin[0]), safe(twin[1]), ...(rand(2) ? [num("feq", ...twin)] : [num("fle", ...twin), num("fle", twin[1], twin[0])]));
+  const simple = (): Term => (rand(3) ? numNearly(facts) : rand(4) === 0 ? safe(numLinear(1)) : numCompare());
+  const goal: Term = rand(4) === 0 ? { k: "if", cond: simple(), then: simple(), else: pick([TRUE, FALSE]) } : twin ? { k: "prim", op: "eq", args: twin } : simple();
+  const yes = decideArith(facts, goal);
+  // A "yes" has to be right for the numbers themselves, too.
+  if (yes)
+    for (let i = 0; i < 40; i++) {
+      const at = new Map(["n", "m", "k"].map((x) => [x, { k: "num", v: twin ? pick([0, -0]) : rand(3) ? pick(LIMITS) + rand(3) - 1 : rand(9) - 4 } as Term] as const));
+      const holds = (t: Term): boolean => {
+        const r = normalizer({ datas: new Map(), defs: new Map() }, new Map(), { fuel: 1000 }).norm(t, at);
+        return r.k === "bool" && r.v;
+      };
+      if (facts.every(holds) && !holds(goal)) throw new Error(`arith is wrong about numbers: ${facts.map((f) => show(f)).join("; ")} does not give ${show(goal)} for ${[...at].map(([x, v]) => `${x} = ${show(v)}`).join(", ")}`);
+    }
+  questions.push({ from: `number arith #${n}`, kind: yes ? "number arith yes" : "number arith no", ask: { q: "arith", prog: { datas: [], defs: [] }, facts: facts.map(termOut), goal: termOut(goal) }, expected: yes });
+}
+
 // Random functions that call themselves and each other, well typed, to ask which groups terminate.
 // `Tree` has one case, so its fields are read without a split.
 const tTree: Type = { k: "data", name: "Tree", args: [] };
@@ -563,11 +616,14 @@ for (let n = 0; n < COUNT / 10; n++) {
 }
 
 // Arithmetic on numbers: edge cases, small numbers with ties, and any 64 bits at all.
-const EDGES = [0, -0, 1, -1, 0.5, -0.5, 1.5, 2.5, -2.5, 0.49999999999999994, 5e-324, -5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 2 ** 52 + 0.5, 2 ** 53, 2 ** 53 + 2, NaN, Infinity, -Infinity];
+const EDGES = [0, -0, 1, -1, 0.5, -0.5, 1.5, 2.5, -2.5, 0.49999999999999994, 5e-324, -5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 2 ** 52 + 0.5, 2 ** 53, 2 ** 53 - 1, 1 - 2 ** 53, -(2 ** 53), 2 ** 53 + 2, 2 ** 52, NaN, Infinity, -Infinity];
 const double = (): number => {
-  switch (rand(4)) {
+  switch (rand(5)) {
     case 0:
       return pick(EDGES);
+    // Whole numbers of every size that a float holds exactly, and their neighbours.
+    case 4:
+      return (rand(2) ? 1 : -1) * (Math.floor(rand(2 ** 32) * 2 ** (rand(23) - 2)) + rand(2));
     case 1:
       return (rand(41) - 20) / pick([1, 2, 4, 10]);
     case 2:

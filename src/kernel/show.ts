@@ -60,7 +60,7 @@ const isBool = (t: Term, value: boolean): boolean => t.k === "bool" && t.v === v
  * not `===`, so there it is printed as written.
  */
 export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new Set()): string => {
-  const isNumber = (t: Term): boolean => t.k === "num" || (t.k === "var" && numbers.has(t.name)) || (t.k === "prim" && /^f/.test(t.op) && !["flt", "fle", "feq"].includes(t.op));
+  const isNumber = (t: Term): boolean => t.k === "num" || (t.k === "var" && numbers.has(t.name)) || (t.k === "prim" && /^f/.test(t.op) && !["flt", "fle", "feq", "fsafe"].includes(t.op));
 
   const paren = (s: string, own: P, min: P): string => (own < min ? `(${s})` : s);
 
@@ -166,6 +166,10 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
             return bin("<=", P.Cmp);
           case "feq":
             return bin("===", P.Eq);
+          case "fsafe": {
+            const one = (x: Term): string => `Number.isSafeInteger(${go(x, P.Cond)})`;
+            return one(a!) === one(b!) ? one(a!) : paren(`${one(a!)} && ${one(b!)}`, P.And, min);
+          }
           case "fneg":
             return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
           case "ffloor":

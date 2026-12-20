@@ -179,9 +179,17 @@ the callee's. Passing the parameter on unchanged does not count.
 - Concrete values are computed as JavaScript computes them: `0.1 + 0.2 !== 0.3`
   evaluates to `true`.
 - Nothing is simplified on a symbolic number. `x + 0`, `x * 1` and `x - x` stay
-  as written, `arith` does not read numbers, and `not(x < 0)` does not give
-  `0 <= x`, because of `NaN`. Laws about numbers are proved by `cases` on the
-  comparisons the code makes, until evaluation finishes.
+  as written, and `not(x < 0)` does not give `0 <= x`, because of `NaN`. Laws about
+  numbers are proved by `cases` on the comparisons the code makes, until evaluation
+  finishes, unless the numbers are whole:
+- `arith` reads counters. Where a fact says `Number.isSafeInteger(n)`, `n` is a quantity
+  like a bigint, and so are `+` and `-` of such numbers as long as the facts keep the
+  result between -2^53 and 2^53, where floats are exact. From
+  `Number.isSafeInteger(n) && Number.isSafeInteger(max) && n < max` follow `n + 1 <= max` and
+  `Number.isSafeInteger(n + 1)`. Nothing follows for `n + 1` without an upper limit: at 2^53,
+  `n + 1 === n`. `Number.isInteger` is not enough, and products are not read. So a law about a
+  count says in its premise that it is a safe integer. See
+  [`examples/review`](../examples/review).
 - `===` on numbers is the IEEE comparison: `NaN === NaN` is `false` and
   `0 === -0` is `true`. `eq(a, b)` is "the same value": `eq(NaN, NaN)` holds and
   `eq(0, -0)` does not. Use `eq` when a law means "equal".
@@ -246,7 +254,7 @@ A fact is a hypothesis `h`, or a law called with arguments: `laws.addZero(p)`.
 If the fact is an equation, `rewrite` uses it left to right. A fact with a
 premise, `implies(p, q)`, can be used once `p` is known: `have(p, ..., (h) => ...)`.
 
-`arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in
+On bigints, `arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in
 the goal and in the facts in scope; everything else is an opaque quantity. A
 comparison that is hidden inside a folded call is not visible to it. State it
 first, and evaluation will then use it:

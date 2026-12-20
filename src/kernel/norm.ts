@@ -132,6 +132,8 @@ const numeric = (op: PrimOp, x: number, y: number | undefined): Term | undefined
       return x <= y ? TRUE : FALSE;
     case "feq":
       return x === y ? TRUE : FALSE;
+    case "fsafe":
+      return Number.isSafeInteger(x) && Number.isSafeInteger(y) ? TRUE : FALSE;
     default:
       return undefined;
   }

@@ -1696,7 +1696,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         // `x - x` is 0, but for `NaN` and the infinities, where it is `NaN`.
         const finite = same({ k: "prim", op: "fsub", args: [n, n] }, { k: "num", v: 0 });
         const whole = both(finite, same({ k: "prim", op: "ffloor", args: [n] }, n));
-        const body = name === "isNaN" ? ({ k: "prim", op: "not", args: [same(n, n)] } as Term) : name === "isFinite" ? finite : name === "isInteger" ? whole : both(whole, { k: "prim", op: "fle", args: [{ k: "prim", op: "fabs", args: [n] }, { k: "num", v: Number.MAX_SAFE_INTEGER }] });
+        const body = name === "isNaN" ? ({ k: "prim", op: "not", args: [same(n, n)] } as Term) : name === "isFinite" ? finite : name === "isInteger" ? whole : ({ k: "prim", op: "fsafe", args: [n, n] } as Term);
         return { k: "let", name: "'n", type: tNum, value: t, body, at: e.at };
       }
       const parser = Object.hasOwn(PARSERS, name) && (name !== "Number" || !inNumber) ? PARSERS[name]! : null;

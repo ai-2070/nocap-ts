@@ -29,7 +29,7 @@ const scan = (glob: string): string[] => [...new Glob(glob).scanSync(".")].sort(
 const keysOf = (files: ReadonlyMap<string, string>): ReadonlySet<string> => checkKnowing(files, NONE).searched;
 
 test("the report is the same whatever was searched before", () => {
-  const sets = [...scan("tests/{valid,invalid}/*.ts").map((p) => [p]), ...["nat", "number", "retry", "sort"].map((d) => scan(`examples/${d}/{laws,proofs}.ts`))];
+  const sets = [...scan("tests/{valid,invalid}/*.ts").map((p) => [p]), ...["nat", "number", "retry", "review", "sort"].map((d) => scan(`examples/${d}/{laws,proofs}.ts`))];
   expect(sets.length).toBeGreaterThan(20);
   let hits = 0;
   for (const entries of sets) {

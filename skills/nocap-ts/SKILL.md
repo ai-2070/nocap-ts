@@ -56,7 +56,9 @@ When the request is as short as "add proof, nocap":
 - Do not add an `axiom(...)` to get a law through. An axiom is a statement
   nobody checked; every law that rests on it says so in the report. Use one
   only when asked to, and say that you did.
-- For `number`, prove by `cases` on the comparisons the code makes. No algebra
+- For a count of type `number`, put `Number.isSafeInteger(n)` in the premise: then `arith`
+  and `auto` read `+`, `-` and comparisons, as long as a limit in the facts keeps sums
+  below 2^53. For any other `number`, prove by `cases` on the comparisons. No algebra
   applies, and `NaN`, `-0` and `Infinity` are values every law must survive.
   Use `eq(a, b)`, not `===`, when a law means "equal".
 
