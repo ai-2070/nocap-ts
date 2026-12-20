@@ -1,0 +1,31 @@
+docs/GUIDE.md
+  s_efa46d69d44194::t_b12c3bb76ce6bc 17-21,144
+package.json
+  s_efa46d69d44194::t_fe8c85ce5221b4 13-16
+src/calculus-id.ts
+  s_efa46d69d44194::t_29ffdfc9565381 4
+src/check.ts
+  s_efa46d69d44194::t_fd6fad547e964b 14,79-83,85-88
+src/main.ts
+  s_efa46d69d44194::t_29185b3bf0c87f 5,9,18-19,35-57,59,69,71-78,88,105-106
+src/syntax/elaborate.ts
+  s_efa46d69d44194::t_e649a7b45c0634 130-140,142-146,162,195,719
+tests/check/packages.test.ts
+  s_efa46d69d44194::t_8352518b25373e 1-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "67b22265936e23b816e2d6aceacc8fe9768cb863",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
