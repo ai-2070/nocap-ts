@@ -18,28 +18,18 @@
 
 ## Install
 
-With Bun 1.5 or later, from npm:
+Give your agent the skill ([how `skills` works](https://github.com/vercel-labs/skills)):
 
-    bun add -d nocap-ts
-    bunx nocap-ts check laws.ts proofs.ts --text
+    npx skills add ai-2070/ts-proof
 
-Or download a standalone binary, which needs no Bun, from
-[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
-or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
-are not notarized; if macOS blocks one you downloaded in a browser, run
-`xattr -d com.apple.quarantine nocap-ts`.
+Then just tell it:
 
-Law and proof files import from `"nocap-ts"`. The verifier understands that import
-by itself; add the package too if you want your editor to type-check them.
-
-The list functions in the [prelude](prelude/list.ts) are ordinary code to be
-verified. Import them from the package:
-
-```ts
-import { append, length } from "nocap-ts/prelude/list.ts";
+```
+add proof, nocap
 ```
 
-The binaries do not include the prelude, so add the package to use it.
+That's it. The skill tells your agent how to set up and run nocap-ts. You need
+[Bun](https://bun.sh) 1.5 or later.
 
 ## What it does
 
@@ -76,7 +66,32 @@ There are no runtime dependencies.
 
 ## Use
 
-From a source checkout:
+### Without the skill
+
+With Bun 1.5 or later, from npm:
+
+    bun add -d nocap-ts
+    bunx nocap-ts check laws.ts proofs.ts --text
+
+Or download a standalone binary, which needs no Bun, from
+[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
+or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
+are not notarized; if macOS blocks one you downloaded in a browser, run
+`xattr -d com.apple.quarantine nocap-ts`.
+
+Law and proof files import from `"nocap-ts"`. The verifier understands that import
+by itself; add the package too if you want your editor to type-check them.
+
+The list functions in the [prelude](prelude/list.ts) are ordinary code to be
+verified. Import them from the package:
+
+```ts
+import { append, length } from "nocap-ts/prelude/list.ts";
+```
+
+The binaries do not include the prelude, so add the package to use it.
+
+### From a source checkout
 
     bun install                      # type definitions only
     bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]

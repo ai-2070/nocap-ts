@@ -1,6 +1,6 @@
 ---
 name: nocap-ts
-description: Prove laws about pure TypeScript functions with nocap-ts, and keep them proved. Use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `nocap-ts check` reports a law as open, invalid-proof, refuted or unsupported.
+description: Prove laws about pure TypeScript functions with nocap-ts, and keep them proved. Use when the user says "nocap" or "no cap", or asks to add a proof, such as "add proof, nocap". Also use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `nocap-ts check` reports a law as open, invalid-proof, refuted or unsupported.
 ---
 
 # nocap-ts
@@ -8,9 +8,31 @@ description: Prove laws about pure TypeScript functions with nocap-ts, and keep 
 nocap-ts checks proofs that a boolean TypeScript function (a law) returns `true`
 for every input. Proofs are data in a `.ts` file; the verifier never runs them.
 
+## Setup
+
+If the project does not have nocap-ts yet, add it. It needs Bun 1.5 or later.
+
+    bun add -d nocap-ts
+
+Then run it as `bunx nocap-ts`. The commands below are written as `nocap-ts`.
+Law and proof files import from `"nocap-ts"`.
+
+## Guide
+
 Read the full language first. It is short and it is the only reference:
 
     nocap-ts guide
+
+## Asked to add a proof
+
+When the request is as short as "add proof, nocap":
+
+1. Find the code it is about, usually what just changed. Ask if that is unclear.
+2. If no law covers the code, add one to `laws.ts` that says what the code is
+   for, not how it works.
+3. Prove it with the loop below. Tests passing is not a proof.
+4. In your reply, quote each law you added and say what it does not cover. The
+   human has to agree that it is what they meant.
 
 ## Rules
 
