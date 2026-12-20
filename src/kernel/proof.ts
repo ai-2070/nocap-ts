@@ -1,0 +1,474 @@
+// The proof checker. A goal is a boolean term that must evaluate to `true`
+// for every value of the variables in scope. Proofs are data: they are
+// checked, never run.
+
+import { KernelFail, failure, type Failure, type Note } from "./fail.ts";
+import { OutOfFuel, conjuncts, normalizer, rootBlocker, type Budget, type Normalizer, type Rules } from "./norm.ts";
+import { show, showType, shortName } from "./show.ts";
+import { decreasing, type SelfCall } from "./terminate.ts";
+import {
+  CONS,
+  FALSE,
+  LIST,
+  NIL,
+  TRUE,
+  containsKey,
+  dataOf,
+  isValue,
+  prim,
+  replaceAll,
+  subst,
+  tBool,
+  termKey,
+  v,
+  type LawDecl,
+  type Program,
+  type Span,
+  type Term,
+  type Type,
+} from "./term.ts";
+import { assignable, check as checkType, ctorFields, synth, type TypeEnv } from "./types.ts";
+
+export type FactRef =
+  | { readonly k: "hyp"; readonly name: string; readonly at?: Span }
+  | { readonly k: "law"; readonly name: string; readonly args: readonly Term[]; readonly at?: Span };
+
+export type ProofArm = {
+  readonly tag: string;
+  /** Field name paired with the variable name the proof chose for it. */
+  readonly binders: readonly (readonly [string, string])[];
+  readonly hyp?: string;
+  readonly body: Proof;
+  readonly at?: Span;
+};
+
+export type Proof =
+  | { readonly k: "refl"; readonly at?: Span }
+  | { readonly k: "hole"; readonly at?: Span }
+  | { readonly k: "absurd"; readonly at?: Span }
+  | { readonly k: "arith"; readonly at?: Span }
+  | { readonly k: "rewrite"; readonly fact: FactRef; readonly back: boolean; readonly then: Proof; readonly at?: Span }
+  | { readonly k: "cases"; readonly scrut: Term; readonly arms: readonly ProofArm[]; readonly at?: Span }
+  | { readonly k: "have"; readonly claim: Term; readonly by: Proof; readonly hyp: string; readonly then: Proof; readonly at?: Span };
+
+export type Hyp = { readonly name: string; readonly term: Term };
+
+export type Ctx = {
+  readonly vars: ReadonlyMap<string, Type>;
+  readonly hyps: readonly Hyp[];
+  readonly goal: Term;
+  /** Per law parameter: the variables that still stand for it. */
+  readonly same: readonly ReadonlySet<string>[];
+  /** Per law parameter: the variables that are structurally smaller than it. */
+  readonly smaller: readonly ReadonlySet<string>[];
+};
+
+export type ProofEnv = {
+  readonly prog: Program;
+  readonly laws: ReadonlyMap<string, LawDecl>;
+  readonly self: string;
+  readonly budget: Budget;
+  /** Open goals found so far. */
+  readonly holes: ProofFailure[];
+  readonly selfUses: SelfCall[];
+  readonly deps: Set<string>;
+  /** Extra decision procedure for `arith`, installed by the kernel. */
+  readonly arith?: (n: Normalizer, facts: readonly Term[], goal: Term) => boolean;
+};
+
+/** A failure that also carries the proof state, for the explainer. */
+export type ProofFailure = Failure & { readonly ctx?: Ctx; readonly residual?: Term };
+
+const proofFail = (
+  code: string,
+  at: Span | undefined,
+  title: string,
+  ctx: Ctx | undefined,
+  rest: { label?: string; notes?: readonly Note[]; help?: readonly string[]; residual?: Term } = {},
+): KernelFail => {
+  const f: ProofFailure = { ...failure(code, at, title, rest), ...(ctx ? { ctx } : {}), ...(rest.residual ? { residual: rest.residual } : {}) };
+  return new KernelFail(f);
+};
+
+const typeEnv = (E: ProofEnv, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.vars, tvars: new Set() });
+
+// ---- hypotheses as rewrite rules ------------------------------------------
+
+const addRules = (rules: Map<string, Term>, fact: Term): void => {
+  for (const c of conjuncts(fact)) {
+    if (c.k === "prim" && c.op === "eq") {
+      const [l, r] = c.args as [Term, Term];
+      if (isValue(r) && !isValue(l) && !containsKey(r, termKey(l))) rules.set(termKey(l), r);
+      else if (isValue(l) && !isValue(r) && !containsKey(l, termKey(r))) rules.set(termKey(r), l);
+      else rules.set(termKey(c), TRUE);
+    } else if (c.k === "prim" && c.op === "not") rules.set(termKey(c.args[0]!), FALSE);
+    else if (c.k !== "bool") rules.set(termKey(c), TRUE);
+  }
+};
+
+export type RuleSet = {
+  readonly rules: Rules;
+  /** True when the hypotheses contradict each other. */
+  readonly absurd: boolean;
+  /** Each hypothesis as it reads under the ones before it. */
+  readonly facts: readonly Term[];
+};
+
+/** Turns the hypotheses into rewrite rules, optionally leaving one out. */
+export const rulesOf = (E: ProofEnv, ctx: Ctx, exclude = -1): RuleSet => {
+  const rules = new Map<string, Term>();
+  const facts: Term[] = [];
+  let absurd = false;
+  ctx.hyps.forEach((hyp, i) => {
+    const t = normalizer(E.prog, rules, E.budget).norm(hyp.term);
+    facts.push(t);
+    if (t.k === "bool") {
+      if (!t.v) absurd = true;
+      return;
+    }
+    if (i !== exclude) addRules(rules, t);
+  });
+  return { rules, absurd, facts };
+};
+
+// ---- notes ----------------------------------------------------------------
+
+export const scopeNotes = (ctx: Ctx, facts?: readonly Term[]): Note[] => {
+  const notes: Note[] = [];
+  if (ctx.vars.size) notes.push({ label: "in scope", text: [...ctx.vars].map(([n, t]) => `${n}: ${showType(t)}`).join(", ") });
+  ctx.hyps.forEach((h, i) => notes.push({ label: "fact", text: `${h.name}: ${show(facts?.[i] ?? h.term)}` }));
+  return notes;
+};
+
+const differences = (residual: Term): Note[] =>
+  conjuncts(residual).map((c) =>
+    c.k === "prim" && c.op === "eq"
+      ? { label: "differ", text: `${show(c.args[0]!)}  vs  ${show(c.args[1]!)}` }
+      : { label: "undecided", text: show(c) },
+  );
+
+// ---- the rules ------------------------------------------------------------
+
+const resolveFact = (E: ProofEnv, ctx: Ctx, ref: FactRef): { fact: Term; rules: Rules; text: string } => {
+  if (ref.k === "hyp") {
+    const index = ctx.hyps.findIndex((h) => h.name === ref.name);
+    if (index < 0)
+      throw proofFail("P0301", ref.at, `unknown fact \`${ref.name}\``, ctx, {
+        label: "not a hypothesis in scope",
+        notes: scopeNotes(ctx),
+        help: ["facts come from the `h` parameter of a `cases` arm or a `have`, or from calling a law such as `laws.name(args)`"],
+      });
+    const { rules } = rulesOf(E, ctx, index);
+    return { fact: normalizer(E.prog, rules, E.budget).norm(ctx.hyps[index]!.term), rules: rulesOf(E, ctx).rules, text: ref.name };
+  }
+  const law = E.laws.get(ref.name);
+  if (!law) throw proofFail("P0302", ref.at, `unknown law \`${shortName(ref.name)}\``, ctx, { label: "no such law" });
+  if (law.params.length !== ref.args.length)
+    throw proofFail("P0303", ref.at, `law \`${shortName(ref.name)}\` takes ${law.params.length} argument(s), found ${ref.args.length}`, ctx, {
+      notes: [{ label: "law", text: `${shortName(law.name)}(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")})` }],
+    });
+  const tenv = typeEnv(E, ctx);
+  ref.args.forEach((a, i) => checkType(tenv, a, law.params[i]!.type));
+  const { rules } = rulesOf(E, ctx);
+  const n = normalizer(E.prog, rules, E.budget);
+  const env = new Map<string, Term>();
+  law.params.forEach((p, i) => env.set(p.name, n.norm(ref.args[i]!)));
+  if (ref.name === E.self) {
+    const candidates: number[] = [];
+    ref.args.forEach((a, i) => {
+      if (a.k === "var" && ctx.smaller[i]?.has(a.name)) candidates.push(i);
+    });
+    E.selfUses.push({ at: ref.at, args: ref.args, candidates });
+  } else E.deps.add(ref.name);
+  return { fact: n.norm(law.body, env), rules, text: `${shortName(ref.name)}(${ref.args.map((a) => show(a)).join(", ")})` };
+};
+
+const freshField = (ctx: Ctx, taken: ReadonlySet<string>, base: string): string => {
+  if (!ctx.vars.has(base) && !taken.has(base)) return base;
+  for (let i = 1; ; i++) {
+    const name = `${base}'${i}`;
+    if (!ctx.vars.has(name) && !taken.has(name)) return name;
+  }
+};
+
+type Split = { readonly tag: string; readonly label: string; readonly fields: readonly { name: string; type: Type }[] };
+
+const splitsOf = (E: ProofEnv, type: Type): readonly Split[] | null => {
+  if (type.k === "bool")
+    return [
+      { tag: "true", label: "true", fields: [] },
+      { tag: "false", label: "false", fields: [] },
+    ];
+  if (type.k !== "data") return null;
+  const decl = dataOf(E.prog, type.name);
+  if (!decl) return null;
+  return decl.ctors.map((c) => ({
+    tag: c.tag,
+    label: type.name === LIST ? (c.tag === NIL ? "nil" : "cons") : c.tag,
+    fields: ctorFields(decl, c, type.args),
+  }));
+};
+
+const skeleton = (splits: readonly Split[], withHyp: boolean): string =>
+  `{ ${splits
+    .map((s) => {
+      const fields = s.fields.length ? `{ ${s.fields.map((f) => f.name).join(", ")} }` : "";
+      const params = [fields, withHyp ? "h" : ""].filter(Boolean).join(", ");
+      return `${s.label}: (${params}) => hole()`;
+    })
+    .join(", ")} }`;
+
+export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
+  switch (p.k) {
+    case "hole": {
+      const { rules, facts } = rulesOf(E, ctx);
+      const g = normalizer(E.prog, rules, E.budget).norm(ctx.goal);
+      E.holes.push({
+        ...failure("P0001", p.at, "open goal", {
+          label: "this hole is not proved yet",
+          notes: [{ label: "goal", text: show(g) }, ...scopeNotes(ctx, facts)],
+        }),
+        ctx,
+        residual: g,
+      });
+      return;
+    }
+
+    case "refl": {
+      const { rules, absurd, facts } = rulesOf(E, ctx);
+      const n = normalizer(E.prog, rules, E.budget);
+      const g = n.norm(ctx.goal);
+      if (g.k === "bool" && g.v) return;
+      const notes: Note[] = [{ label: "goal", text: show(ctx.goal) }];
+      if (g.k === "bool")
+        throw proofFail("P0202", p.at, "the goal evaluates to `false` here", ctx, {
+          label: "nothing can prove this case",
+          notes: [...notes, ...scopeNotes(ctx, facts)],
+          help: absurd
+            ? ["the hypotheses contradict each other: close this case with `absurd`"]
+            : ["the law is false for these values, or an earlier `rewrite` went the wrong way; recheck the statement and the definitions"],
+          residual: g,
+        });
+      if (ctx.goal.k === "prim" && (ctx.goal.op === "eq" || ctx.goal.op === "eqPrim")) {
+        notes.push({ label: "left", text: show(n.norm(ctx.goal.args[0]!)) }, { label: "right", text: show(n.norm(ctx.goal.args[1]!)) });
+        throw proofFail("P0201", p.at, "`refl` needs both sides to be identical after evaluation", ctx, {
+          label: "sides differ",
+          notes: [...notes, ...differences(g), ...scopeNotes(ctx, facts)],
+          residual: g,
+        });
+      }
+      throw proofFail("P0203", p.at, "`refl` needs the goal to evaluate to `true`", ctx, {
+        label: "evaluation stops before reaching `true`",
+        notes: [...notes, { label: "evaluates to", text: show(g) }, ...scopeNotes(ctx, facts)],
+        residual: g,
+      });
+    }
+
+    case "absurd": {
+      const { absurd, facts } = rulesOf(E, ctx);
+      if (absurd) return;
+      throw proofFail("P0601", p.at, "`absurd` needs hypotheses that contradict each other", ctx, {
+        label: "no fact in scope evaluates to `false`",
+        notes: scopeNotes(ctx, facts),
+      });
+    }
+
+    case "arith": {
+      const { rules, facts } = rulesOf(E, ctx);
+      const n = normalizer(E.prog, rules, E.budget);
+      const g = n.norm(ctx.goal);
+      if (g.k === "bool" && g.v) return;
+      if (E.arith && E.arith(n, facts, g)) return;
+      throw proofFail("P0701", p.at, "`arith` could not prove the goal", ctx, {
+        label: "not a consequence of linear integer arithmetic over the facts in scope",
+        notes: [{ label: "goal", text: show(g) }, ...scopeNotes(ctx, facts)],
+        help: ["`arith` handles `+`, `-`, `<`, `<=` and `===` on bigint, and multiplication by a literal", "split on the conditions it needs with `cases` first"],
+        residual: g,
+      });
+    }
+
+    case "rewrite": {
+      const { fact, rules, text } = resolveFact(E, ctx, p.fact);
+      const at = p.fact.at ?? p.at;
+      if (fact.k === "bool" && fact.v)
+        throw proofFail("P0311", at, "this fact is already `true` by evaluation", ctx, {
+          label: "rewriting with it changes nothing",
+          notes: [{ label: "fact", text }],
+          help: ["remove this `rewrite`"],
+        });
+      if (fact.k === "bool")
+        throw proofFail("P0313", at, "this fact evaluates to `false`", ctx, {
+          label: p.fact.k === "law" ? "the law does not hold for these arguments" : "this hypothesis cannot hold",
+          notes: [{ label: "fact", text }],
+          help: p.fact.k === "hyp" ? ["close this case with `absurd`"] : [],
+        });
+      const n = normalizer(E.prog, rules, E.budget);
+      let goal = n.norm(ctx.goal);
+      const before = goal;
+      let count = 0;
+      for (const c of conjuncts(fact)) {
+        let from: Term;
+        let to: Term;
+        if (c.k === "prim" && c.op === "eq") [from, to] = p.back ? [c.args[1]!, c.args[0]!] : [c.args[0]!, c.args[1]!];
+        else if (c.k === "prim" && c.op === "not") [from, to] = [c.args[0]!, FALSE];
+        else if (c.k === "if" && c.else.k === "bool" && c.else.v)
+          throw proofFail("P0320", at, "this fact has a premise that is not established", ctx, {
+            label: "the premise must be known before the fact can be used",
+            notes: [
+              { label: "fact", text: show(c) },
+              { label: "premise", text: show(c.cond) },
+            ],
+            help: [`prove the premise first: \`have(${show(c.cond, true)}, hole(), (h) => ...)\`, then use the fact inside`],
+          });
+        else [from, to] = [c, TRUE];
+        const r = replaceAll(goal, termKey(from), to);
+        goal = r.term;
+        count += r.count;
+      }
+      if (count === 0)
+        throw proofFail("P0312", at, "this rewrite does not change the goal", ctx, {
+          label: p.back ? "the right side of the fact does not occur in the goal" : "the left side of the fact does not occur in the goal",
+          notes: [
+            { label: "fact", text: show(fact) },
+            { label: "goal", text: show(before) },
+          ],
+          help: [p.back ? "use `rewrite` to go left to right" : "use `rewriteBack` to go right to left"],
+          residual: before,
+        });
+      checkProof(E, { ...ctx, goal }, p.then);
+      return;
+    }
+
+    case "have": {
+      checkType(typeEnv(E, ctx), p.claim, tBool);
+      if (ctx.hyps.some((h) => h.name === p.hyp) || ctx.vars.has(p.hyp))
+        throw proofFail("P0507", p.at, `the name \`${p.hyp}\` is already in scope`, ctx, { label: "choose another name for this fact" });
+      checkProof(E, { ...ctx, goal: p.claim }, p.by);
+      checkProof(E, { ...ctx, hyps: [...ctx.hyps, { name: p.hyp, term: p.claim }] }, p.then);
+      return;
+    }
+
+    case "cases": {
+      const type = synth(typeEnv(E, ctx), p.scrut);
+      const splits = splitsOf(E, type);
+      const at = p.scrut.at ?? p.at;
+      if (!splits)
+        throw proofFail("P0501", at, `cannot split on a value of type \`${showType(type)}\``, ctx, {
+          label: "only booleans, tagged unions and arrays have cases",
+          help: type.k === "int" ? ["split on a comparison instead, such as `cases(x <= 0n, { true: (h) => ..., false: (h) => ... })`"] : [],
+        });
+      const { rules } = rulesOf(E, ctx);
+      const s = normalizer(E.prog, rules, E.budget).norm(p.scrut);
+      const isVar = s.k === "var" && ctx.vars.has(s.name);
+      if (isValue(s))
+        throw proofFail("P0504", at, `this already evaluates to \`${show(s)}\``, ctx, {
+          label: "no case split is needed",
+          help: ["remove the `cases` and keep only the body of the matching arm"],
+        });
+      for (const split of splits) {
+        if (p.arms.filter((a) => a.tag === split.label).length !== 1)
+          throw proofFail("P0502", p.at, p.arms.some((a) => a.tag === split.label) ? `the case \`${split.label}\` appears twice` : `the case \`${split.label}\` is missing`, ctx, {
+            label: `a value of type \`${showType(type)}\` has ${splits.length} case(s)`,
+            help: [`cover every case: \`cases(${show(p.scrut, true)}, ${skeleton(splits, !isVar)})\``],
+          });
+      }
+      for (const arm of p.arms) {
+        const split = splits.find((x) => x.label === arm.tag);
+        if (!split)
+          throw proofFail("P0503", arm.at ?? p.at, `\`${arm.tag}\` is not a case of \`${showType(type)}\``, ctx, {
+            label: `the cases are ${splits.map((x) => `\`${x.label}\``).join(", ")}`,
+          });
+        for (const [field] of arm.binders)
+          if (!split.fields.some((f) => f.name === field))
+            throw proofFail("P0508", arm.at ?? p.at, `the case \`${arm.tag}\` has no field \`${field}\``, ctx, {
+              label: split.fields.length ? `its fields are ${split.fields.map((f) => `\`${f.name}\``).join(", ")}` : "it has no fields",
+            });
+        const taken = new Set<string>();
+        const vars = new Map(ctx.vars);
+        if (isVar) vars.delete((s as { name: string }).name);
+        const names = split.fields.map((f) => {
+          const chosen = arm.binders.find(([field]) => field === f.name)?.[1];
+          if (chosen !== undefined && (ctx.vars.has(chosen) || taken.has(chosen) || ctx.hyps.some((h) => h.name === chosen)))
+            throw proofFail("P0506", arm.at ?? p.at, `the name \`${chosen}\` is already in scope`, ctx, {
+              label: "choose a fresh name",
+              help: [`rename it in the pattern: \`{ ${f.name}: ${chosen}2 }\``],
+            });
+          const name = chosen ?? freshField(ctx, taken, f.name);
+          taken.add(name);
+          vars.set(name, f.type);
+          return name;
+        });
+        const value: Term =
+          type.k === "bool" ? (split.tag === "true" ? TRUE : FALSE) : { k: "ctor", tag: split.tag, fields: split.fields.map((f, i) => [f.name, v(names[i]!)] as const) };
+
+        if (isVar) {
+          if (arm.hyp !== undefined)
+            throw proofFail("P0505", arm.at ?? p.at, "splitting a variable introduces no hypothesis", ctx, {
+              label: `\`${(s as { name: string }).name}\` is replaced by the case itself, so there is nothing for \`${arm.hyp}\` to name`,
+              help: [`remove the \`${arm.hyp}\` parameter from this arm`],
+            });
+          const name = (s as { name: string }).name;
+          const map = new Map([[name, value]]);
+          const grow = ctx.same.map((set, i) => set.has(name) || ctx.smaller[i]!.has(name));
+          checkProof(
+            E,
+            {
+              vars,
+              hyps: ctx.hyps.map((h) => ({ name: h.name, term: subst(h.term, map) })),
+              goal: subst(ctx.goal, map),
+              same: ctx.same,
+              smaller: ctx.smaller.map((set, i) => (grow[i] ? new Set([...set, ...names]) : set)),
+            },
+            arm.body,
+          );
+          continue;
+        }
+
+        const hypName = arm.hyp ?? freshField(ctx, new Set([...taken, ...ctx.hyps.map((h) => h.name)]), "_h");
+        if (ctx.hyps.some((h) => h.name === hypName) || vars.has(hypName))
+          throw proofFail("P0507", arm.at ?? p.at, `the name \`${hypName}\` is already in scope`, ctx, { label: "choose another name for this fact" });
+        const term: Term = type.k === "bool" ? (split.tag === "true" ? s : prim("not", s)) : prim("eq", s, value);
+        checkProof(E, { ...ctx, vars, hyps: [...ctx.hyps, { name: hypName, term }] }, arm.body);
+      }
+      return;
+    }
+  }
+};
+
+// ---- entry point ----------------------------------------------------------
+
+export type ProofResult = {
+  readonly errors: readonly ProofFailure[];
+  readonly holes: readonly ProofFailure[];
+  /** Other laws this proof relies on. */
+  readonly deps: readonly string[];
+};
+
+/** The context a proof of `law` starts in, with the proof's own parameter names. */
+export const initialCtx = (law: LawDecl, names: readonly string[]): Ctx => {
+  const map = new Map(law.params.map((p, i) => [p.name, v(names[i]!)] as const));
+  return {
+    vars: new Map(law.params.map((p, i) => [names[i]!, p.type] as const)),
+    hyps: [],
+    goal: subst(law.body, map),
+    same: names.map((n) => new Set([n])),
+    smaller: names.map(() => new Set<string>()),
+  };
+};
+
+export const runProof = (E: ProofEnv, ctx: Ctx, proof: Proof): ProofFailure | null => {
+  try {
+    checkProof(E, ctx, proof);
+    return null;
+  } catch (e) {
+    if (e instanceof KernelFail) return e.failure;
+    if (e instanceof OutOfFuel)
+      return failure("P0900", proof.at, "evaluation ran out of fuel", {
+        label: "this proof needs more evaluation steps than the kernel allows",
+        help: ["split the law into smaller lemmas"],
+      });
+    throw e;
+  }
+};
+
+export { rootBlocker };

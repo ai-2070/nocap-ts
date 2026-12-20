@@ -1,0 +1,24 @@
+{
+  "name": "tsproof",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "bin": {
+    "tsproof": "src/main.ts"
+  },
+  "exports": {
+    ".": "./lib/tsproof.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "bun check",
+    "calculus-id": "bun scripts/gen-calculus-id.ts",
+    "build": "bun build --compile src/main.ts --outfile dist/tsproof"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
+}
