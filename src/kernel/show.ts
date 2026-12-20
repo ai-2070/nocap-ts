@@ -47,7 +47,13 @@ const enum P {
 
 const isBool = (t: Term, value: boolean): boolean => t.k === "bool" && t.v === value;
 
-export const show = (term: Term, ts = false): string => {
+/**
+ * `numbers` names variables that are known to be numbers. On numbers `eq` is
+ * not `===`, so there it is printed as written.
+ */
+export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new Set()): string => {
+  const isNumber = (t: Term): boolean => t.k === "num" || (t.k === "var" && numbers.has(t.name)) || (t.k === "prim" && /^f/.test(t.op) && !["flt", "fle", "feq"].includes(t.op));
+
   const paren = (s: string, own: P, min: P): string => (own < min ? `(${s})` : s);
 
   const list = (t: Term): string | null => {
@@ -113,7 +119,7 @@ export const show = (term: Term, ts = false): string => {
           case "eqPrim":
             return bin("===", P.Eq);
           case "eq":
-            return ts ? `eq(${go(a!, P.Cond)}, ${go(b!, P.Cond)})` : bin("===", P.Eq);
+            return ts || isNumber(a!) || isNumber(b!) ? `eq(${go(a!, P.Cond)}, ${go(b!, P.Cond)})` : bin("===", P.Eq);
           case "neg":
             return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
           case "not":

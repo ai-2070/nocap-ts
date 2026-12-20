@@ -276,7 +276,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     splice: "build a new array with a recursive function",
     map: "call a recursive function such as `map(f, xs)` from the prelude",
     filter: "call a recursive function such as `filter(f, xs)` from the prelude",
-    reduce: "call a recursive function such as `foldl(f, init, xs)` from the prelude",
+    reduce: "call a recursive function such as `foldr(f, init, xs)` from the prelude",
     concat: "call `append(xs, ys)` from the prelude",
     includes: "write membership as a recursive function over the array",
   };

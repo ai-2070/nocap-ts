@@ -121,7 +121,7 @@ its path is decided: `add(succ(p), y)` becomes `succ(add(p, y))`, but
 whatever a stuck call is waiting on.
 
 Goals are printed compactly: `succ(p)` is `{ tag: "succ", pred: p }`, `[h, ...t]`
-is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
+is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, and `implies(a, b)` is as written.
 
 ## Proof forms
 

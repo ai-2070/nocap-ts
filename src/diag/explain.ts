@@ -17,8 +17,8 @@ export type ExplainInput = {
   readonly law: LawDecl;
   readonly names: readonly string[];
   readonly proof: Proof;
-  /** How the proof file refers to a law, such as `laws.addZero`. */
-  readonly lawName: (key: string) => string;
+  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, or the law relies on this one. */
+  readonly lawName: (key: string) => string | null;
 };
 
 /** Evaluation steps one trial may use, and how many trials one failure gets. */
@@ -157,6 +157,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   for (const h of ctx.hyps) if (isIdent(h.name) && !h.name.startsWith("_")) facts.push({ fact: { k: "hyp", name: h.name }, text: h.name });
   const ordered = [law, ...[...laws.values()].filter((l) => l.name !== law.name)];
   for (const other of ordered) {
+    const name = input.lawName(other.name);
+    if (name === null) continue;
     const self = other.name === law.name;
     const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type)));
     const lists = self
@@ -165,7 +167,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
       : [choices];
     for (const list of lists)
       for (const args of product(list, MAX_INSTANCES))
-        facts.push({ fact: { k: "law", name: other.name, args }, text: `${input.lawName(other.name)}(${args.map((a) => show(a, true)).join(", ")})` });
+        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.map((a) => show(a, true)).join(", ")})` });
   }
 
   const steps: Step[] = facts.flatMap(({ fact, text }) => [

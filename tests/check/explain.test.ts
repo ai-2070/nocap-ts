@@ -62,6 +62,33 @@ test("a rewrite in the wrong direction is told to flip", () => {
   expect(d.help).toEqual(["verified: the fact applies in the other direction; use `rewrite` here"]);
 });
 
+test("a law is not suggested where it cannot be used", () => {
+  // `main` is proved with `addZero`, so a proof of `addZero` cannot use it.
+  const laws = `${LAWS}export const main = law((x: Nat): boolean => eq(add(x, zero), x));\n`;
+  const circle = proofs(`export const z = prove(laws.addZero, (x) => hole());
+export const m = prove(laws.main, (x) => rewrite(laws.addZero(x), refl));`);
+  // `helper` would do, but the proof file has no name for it.
+  const helper = `import { cases, eq, law, prove, refl, rewrite } from "./nocap-ts.ts";
+import { add, zero, type Nat } from "./nat.ts";
+export const helper = law((x: Nat): boolean => eq(add(x, zero), x));
+export const h = prove(helper, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => rewrite(helper(pred), refl) }));
+`;
+  const hints = (files: Record<string, string>): string => check(project(files)).verdicts.find((x) => x.law === "addZero")!.diagnostics.flatMap((d) => d.help).join("\n");
+  const own = "verified: evaluation is waiting on `x`";
+  expect(hints({ "laws.ts": laws, "proofs.ts": circle })).toContain(own);
+  expect(hints({ "proofs.ts": proofs("export const z = prove(laws.addZero, (x) => hole());"), "helper.ts": helper })).toContain(own);
+  expect(hints({ "proofs.ts": `import { helper } from "./helper.ts";\n${proofs("export const z = prove(laws.addZero, (x) => hole());")}`, "helper.ts": helper })).toContain("rewrite(helper(x), refl)");
+});
+
+test("a law without a proof is told how to start, with a name that is in scope", () => {
+  const lemma = `import { law, prove, refl } from "./nocap-ts.ts";\nexport const lemma = law((b: boolean): boolean => b || !b);\n`;
+  const r = check(project({ "proofs.ts": proofs(""), "lemma.ts": lemma }));
+  expect(r.verdicts.map((x) => x.diagnostics[0]!.help[0])).toEqual([
+    "start with: `export const addZeroProof = prove(laws.addZero, (x) => hole());`",
+    "start with: `export const lemmaProof = prove(lemma, (b) => hole());`",
+  ]);
+});
+
 test("nothing is suggested when nothing was verified", () => {
   const laws = LAWS.replace("eq(add(x, zero), x)", "eq(add(x, zero), zero)");
   const help = helpFor("export const p = prove(laws.addZero, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));", laws);

@@ -122,3 +122,9 @@ test("false laws about numbers are refuted with the value that breaks them", () 
   expect(run("(x: number): boolean => eq(x * 0, 0)")).toEqual(["refuted", { x: "-1" }]);
   expect(run("(x: number): boolean => eq(x, x)")).toEqual(["open", undefined]);
 });
+
+test("a statement tells `eq` on numbers from `===`", () => {
+  const laws = 'import { eq, law } from "./nocap-ts.ts";\nexport const target = law((x: number, y: number, b: bigint): boolean => (x === y) === eq(x, y) && eq(x + 1, 0) && eq(b, 1n));\n';
+  const r = check(new Map([["l.ts", laws], ["nocap-ts.ts", readFileSync("lib/nocap-ts.ts", "utf8")]]));
+  expect(r.verdicts[0]!.statement).toBe("(x: number, y: number, b: bigint) => x === y === eq(x, y) && (eq(x + 1, 0) && b === 1n)");
+});

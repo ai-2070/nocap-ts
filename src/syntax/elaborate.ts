@@ -86,7 +86,7 @@ const METHOD_HELP: Record<string, string> = {
   reverse: "write `reverse` as a recursive function over the array",
   map: "call a recursive function such as `map(f, xs)` from the prelude",
   filter: "call a recursive function such as `filter(f, xs)` from the prelude",
-  reduce: "call a recursive function such as `foldl(f, init, xs)` from the prelude",
+  reduce: "call a recursive function such as `foldr(f, init, xs)` from the prelude",
   concat: "call `append(xs, ys)` from the prelude",
   includes: "write membership as a recursive function over the array",
   slice: "only `xs.slice(1)` is supported, after `xs.length === 0` has been ruled out",
