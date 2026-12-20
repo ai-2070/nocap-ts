@@ -4,7 +4,7 @@
 // kernel has accepted the whole proof with that step in place. A suggestion
 // marked "verified" is therefore safe to apply as written.
 
-import { checkLawProof, type ProofHooks } from "../kernel/check.ts";
+import { checkLawProof } from "../kernel/check.ts";
 import { normalizer, rootBlocker } from "../kernel/norm.ts";
 import { rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
 import { show } from "../kernel/show.ts";
@@ -19,7 +19,6 @@ export type ExplainInput = {
   readonly proof: Proof;
   /** How the proof file refers to a law, such as `laws.addZero`. */
   readonly lawName: (key: string) => string;
-  readonly hooks: ProofHooks;
 };
 
 /** Evaluation steps one trial may use, and how many trials one failure gets. */
@@ -92,7 +91,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   const { prog, laws, law } = input;
   let trials = 0;
 
-  const env = (): ProofEnv => ({ prog, laws, self: law.name, budget: { fuel: TRIAL_FUEL }, holes: [], selfUses: [], deps: new Set(), ...input.hooks });
+  const env = (): ProofEnv => ({ prog, laws, self: law.name, budget: { fuel: TRIAL_FUEL }, holes: [], selfUses: [], deps: new Set() });
 
   /** Does `proof` check in the failing step's own context? */
   const local = (proof: Proof, allowHoles = false): boolean => {
@@ -115,7 +114,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     );
     let result: ProofResult;
     try {
-      result = checkLawProof(prog, laws, law, input.names, whole, undefined, input.hooks);
+      result = checkLawProof(prog, laws, law, input.names, whole, undefined);
     } catch {
       return false;
     }

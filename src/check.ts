@@ -176,7 +176,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
         }
         return short;
       };
-      const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName, hooks: {} }, checkLawProof(E.prog, laws, law, names, term, source.at));
+      const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName }, checkLawProof(E.prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       prelims.push({ ...base, decl: law, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {

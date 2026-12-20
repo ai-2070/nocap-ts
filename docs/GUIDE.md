@@ -78,6 +78,7 @@ is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
     rewrite(fact, proof)                   replace the fact's left side by its right side in the goal
     rewriteBack(fact, proof)               the other direction
     have(claim, proof, (h) => proof)       prove a claim, then use it as the fact h
+    arith                                  the goal follows from the facts by linear integer arithmetic
     absurd                                 the facts in scope contradict each other
     hole()                                 a gap: reports the goal here, leaves the law open
 
@@ -94,6 +95,19 @@ Facts from `cases` and `have` are used by evaluation automatically.
 A fact is a hypothesis `h`, or a law called with arguments: `laws.addZero(p)`.
 If the fact is an equation, `rewrite` uses it left to right. A fact with a
 premise, `implies(p, q)`, can be used once `p` is known: `have(p, ..., (h) => ...)`.
+
+`arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in
+the goal and in the facts in scope; everything else is an opaque quantity. A
+comparison that is hidden inside a folded call is not visible to it. State it
+first, and evaluation will then use it:
+
+    have(head <= x, arith, (h) => refl)
+
+The induction hypothesis for a variable you are about to split can be stated
+with `have` before the split, so that it is split along with the variable:
+
+    have(implies(isSorted(tail), isSorted(insert(x, tail))), rewrite(laws.insertSorted(x, tail), refl), (ih) =>
+      cases(tail, { ... }))
 
 Induction is a law used inside its own proof, on a variable that `cases`
 took out of one of the proof's parameters:
@@ -138,4 +152,4 @@ or renamed, and it changes when any rule or definition does.
 - `L....` laws and proof files: missing proof, not a proof, not a law.
 - `R0001` the law is false: a counterexample is given.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
-  facts, `P04..` induction, `P05..` cases, `P06..` absurd.
+  facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith.

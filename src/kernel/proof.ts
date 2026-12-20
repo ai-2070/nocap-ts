@@ -2,8 +2,9 @@
 // for every value of the variables in scope. Proofs are data: they are
 // checked, never run.
 
+import { decideArith } from "./arith.ts";
 import { KernelFail, failure, type Failure, type Note } from "./fail.ts";
-import { OutOfFuel, conjuncts, normalizer, rootBlocker, rulesFromFact, type Budget, type Normalizer, type Rules } from "./norm.ts";
+import { OutOfFuel, conjuncts, normalizer, rootBlocker, rulesFromFact, type Budget, type Rules } from "./norm.ts";
 import { show, showType, shortName } from "./show.ts";
 import { decreasing, type SelfCall } from "./terminate.ts";
 import {
@@ -73,8 +74,6 @@ export type ProofEnv = {
   readonly holes: ProofFailure[];
   readonly selfUses: SelfCall[];
   readonly deps: Set<string>;
-  /** Extra decision procedure for `arith`, installed by the kernel. */
-  readonly arith?: (n: Normalizer, facts: readonly Term[], goal: Term) => boolean;
 };
 
 /** A failure that also carries the proof state, for the explainer. */
@@ -99,25 +98,43 @@ export type RuleSet = {
   readonly rules: Rules;
   /** True when the hypotheses contradict each other. */
   readonly absurd: boolean;
-  /** Each hypothesis as it reads under the ones before it. */
+  /** Each hypothesis as it reads given all the others. */
   readonly facts: readonly Term[];
 };
 
-/** Turns the hypotheses into rewrite rules, optionally leaving one out. */
-export const rulesOf = (E: ProofEnv, ctx: Ctx, exclude = -1): RuleSet => {
-  const rules = new Map<string, Term>();
-  const facts: Term[] = [];
-  let absurd = false;
-  ctx.hyps.forEach((hyp, i) => {
-    const t = normalizer(E.prog, rules, E.budget).norm(hyp.term);
-    facts.push(t);
-    if (t.k === "bool") {
-      if (!t.v) absurd = true;
-      return;
-    }
-    if (i !== exclude) for (const [key, to] of rulesFromFact(t)) rules.set(key, to);
-  });
-  return { rules, absurd, facts };
+/** How many times the hypotheses are re-read in the light of each other. */
+const SWEEPS = 3;
+
+/**
+ * Turns the hypotheses into rewrite rules. Each hypothesis is evaluated under
+ * the rules of all the others, one at a time, so that a later fact can
+ * simplify an earlier one. Every rule comes from a true fact evaluated under
+ * rules that come from true facts, so every rule is true.
+ */
+export const rulesOf = (E: ProofEnv, ctx: Ctx): RuleSet => {
+  const facts: Term[] = ctx.hyps.map((h) => h.term);
+  const keys: string[] = facts.map(() => "");
+  const rulesWithout = (skip: number): Map<string, Term> => {
+    const rules = new Map<string, Term>();
+    facts.forEach((t, j) => {
+      if (j !== skip && keys[j] !== "") for (const [key, to] of rulesFromFact(t)) rules.set(key, to);
+    });
+    return rules;
+  };
+  for (let sweep = 0; sweep < SWEEPS; sweep++) {
+    let changed = false;
+    ctx.hyps.forEach((hyp, i) => {
+      const t = normalizer(E.prog, rulesWithout(i), E.budget).norm(hyp.term);
+      const key = termKey(t);
+      if (key !== keys[i]) {
+        facts[i] = t;
+        keys[i] = key;
+        changed = true;
+      }
+    });
+    if (!changed) break;
+  }
+  return { rules: rulesWithout(-1), absurd: facts.some((t) => t.k === "bool" && !t.v), facts };
 };
 
 // ---- notes ----------------------------------------------------------------
@@ -147,8 +164,8 @@ const resolveFact = (E: ProofEnv, ctx: Ctx, ref: FactRef): { fact: Term; rules: 
         notes: scopeNotes(ctx),
         help: ["facts come from the `h` parameter of a `cases` arm or a `have`, or from calling a law such as `laws.name(args)`"],
       });
-    const { rules } = rulesOf(E, ctx, index);
-    return { fact: normalizer(E.prog, rules, E.budget).norm(ctx.hyps[index]!.term), rules: rulesOf(E, ctx).rules, text: ref.name };
+    const { rules, facts } = rulesOf(E, ctx);
+    return { fact: facts[index]!, rules, text: ref.name };
   }
   const law = E.laws.get(ref.name);
   if (!law) throw proofFail("P0302", ref.at, `unknown law \`${shortName(ref.name)}\``, ctx, { label: "no such law" });
@@ -267,11 +284,11 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
       const n = normalizer(E.prog, rules, E.budget);
       const g = n.norm(ctx.goal);
       if (g.k === "bool" && g.v) return;
-      if (E.arith && E.arith(n, facts, g)) return;
+      if (decideArith(facts, g)) return;
       throw proofFail("P0701", p.at, "`arith` could not prove the goal", ctx, {
         label: "not a consequence of linear integer arithmetic over the facts in scope",
         notes: [{ label: "goal", text: show(g) }, ...scopeNotes(ctx, facts)],
-        help: ["`arith` handles `+`, `-`, `<`, `<=` and `===` on bigint, and multiplication by a literal", "split on the conditions it needs with `cases` first"],
+        help: ["`arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in the goal and in the facts in scope", "a comparison hidden inside a call is not visible to it: state it with `have(a <= b, arith, (h) => ...)`"],
         residual: g,
       });
     }
@@ -300,7 +317,14 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
         let to: Term;
         if (c.k === "prim" && c.op === "eq") [from, to] = p.back ? [c.args[1]!, c.args[0]!] : [c.args[0]!, c.args[1]!];
         else if (c.k === "prim" && c.op === "not") [from, to] = [c.args[0]!, FALSE];
-        else if (c.k === "if" && c.else.k === "bool" && c.else.v)
+        else if (c.k === "if" && c.else.k === "bool" && c.else.v) {
+          // An implication can be used whole, where the goal contains it as it stands.
+          const whole = replaceAll(goal, termKey(c), TRUE);
+          if (whole.count > 0) {
+            goal = whole.term;
+            count += whole.count;
+            continue;
+          }
           throw proofFail("P0320", at, "this fact has a premise that is not established", ctx, {
             label: "the premise must be known before the fact can be used",
             notes: [
@@ -309,7 +333,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
             ],
             help: [`prove the premise first: \`have(${show(c.cond, true)}, hole(), (h) => ...)\`, then use the fact inside`],
           });
-        else [from, to] = [c, TRUE];
+        } else [from, to] = [c, TRUE];
         const r = replaceAll(goal, termKey(from), to);
         goal = r.term;
         count += r.count;

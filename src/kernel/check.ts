@@ -61,8 +61,6 @@ export const checkStatement = (prog: Program, broken: ReadonlyMap<string, Failur
   return guard(() => checkLawStatement(prog, law));
 };
 
-export type ProofHooks = Pick<ProofEnv, "arith">;
-
 /**
  * Checks `proof` against `law`. `names` are the names the proof gives to the
  * law's parameters. Other laws are taken as true here; the caller decides
@@ -75,7 +73,6 @@ export const checkLawProof = (
   names: readonly string[],
   proof: Proof,
   at: Span | undefined,
-  hooks: ProofHooks = {},
 ): ProofResult => {
   if (names.length !== law.params.length)
     return {
@@ -92,7 +89,7 @@ export const checkLawProof = (
     return { errors: [failure("P0102", at, "the proof gives two parameters the same name")], holes: [], deps: [] };
 
   const budget: Budget = { fuel: FUEL };
-  const E: ProofEnv = { prog, laws, self: law.name, budget, holes: [], selfUses: [], deps: new Set(), ...hooks };
+  const E: ProofEnv = { prog, laws, self: law.name, budget, holes: [], selfUses: [], deps: new Set() };
   const error = runProof(E, initialCtx(law, names), proof);
   const errors: ProofFailure[] = error ? [error] : [];
 

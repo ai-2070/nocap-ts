@@ -4,7 +4,7 @@
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
 import type { LawDecl } from "../kernel/term.ts";
 import { reject, type Expr } from "./ast.ts";
-import { bind, type ProofSource, type Scope, type World } from "./elaborate.ts";
+import { API_NAMES, bind, type ProofSource, type Scope, type World } from "./elaborate.ts";
 
 const FORMS = "`refl`, `arith`, `absurd`, `hole()`, `rewrite(fact, proof)`, `rewriteBack(fact, proof)`, `cases(value, { ... })`, `have(claim, proof, (h) => proof)`";
 
@@ -22,6 +22,8 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     return p.name;
   });
   if (Array.isArray(src.body.body)) return reject("L0301", src.body.at, "a proof is one expression, not a block", "there are no statements in a proof", ["write `(x) => cases(x, { ... })`"]);
+
+  let unnamed = 0;
 
   const fact = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): FactRef => {
     if (e.k === "id" && hyps.has(e.name)) return { k: "hyp", name: e.name, at: e.at };
@@ -59,9 +61,10 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
         case "have": {
           arity(3, "have(claim, proof, (h) => proof)");
           const then = e.args[2]!;
-          if (then.k !== "arrow" || then.params.length !== 1 || then.params[0]!.pattern || Array.isArray(then.body))
+          if (then.k !== "arrow" || then.params.length > 1 || then.params[0]?.pattern || Array.isArray(then.body))
             return reject("L0303", then.at, "the third argument of `have` names the new fact and continues the proof", undefined, ["write `(h) => proof`"]);
-          const hyp = then.params[0]!.name;
+          // An unnamed fact still takes part in evaluation; it only cannot be referred to.
+          const hyp = then.params[0]?.name ?? `_have${++unnamed}`;
           return {
             k: "have",
             claim: world.expr(file, e.args[0]!, scope),
@@ -109,6 +112,9 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
           break;
       }
     }
+    const head = e.k === "call" ? e.fn : e;
+    if (head.k === "id" && API_NAMES.has(head.name) && !scope.has(head.name))
+      return reject("L0304", head.at, `\`${head.name}\` is not imported`, "proof forms come from tsproof", [`add \`${head.name}\` to this file's import from tsproof`]);
     return reject("L0301", e.at, "this is not a proof", "a proof is built only from the proof forms", [`the forms are ${FORMS}`]);
   };
 
