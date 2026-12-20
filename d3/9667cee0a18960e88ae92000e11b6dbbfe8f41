@@ -1,0 +1,25 @@
+.github/workflows/release.yml
+  s_3fb2c21081db3e::t_b1b20957c4c5cc 4-6,61,76-89,94-99,115,142,162-186
+  s_3fb2c21081db3e::t_b08fa8f7853635 1-3,7-60,62-75,90-93,100-114,116-141,143-161
+README.md
+  s_3fb2c21081db3e::t_8903b396dd25f3 98-99,102
+  s_3fb2c21081db3e::t_b1b20957c4c5cc 100-101
+package.json
+  s_3fb2c21081db3e::t_b1b20957c4c5cc 4,6-9,14-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d39667cee0a18960e88ae92000e11b6dbbfe8f41",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
