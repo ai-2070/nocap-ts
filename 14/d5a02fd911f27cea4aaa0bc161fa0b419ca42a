@@ -1,0 +1,45 @@
+tests/check/doctor.test.ts
+  s_ce77cafc86cdfb::t_50d9382cbaeedd 1-103
+src/diag/problems.ts
+  s_ce77cafc86cdfb::t_50d9382cbaeedd 123-130
+  s_ce77cafc86cdfb::t_e8ffd2ca644884 1-122,131-158
+src/doctor.ts
+  s_ce77cafc86cdfb::t_d0b42f8aeb70b9 1-52,54-104
+  s_ce77cafc86cdfb::t_50d9382cbaeedd 53
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_50d9382cbaeedd 4
+src/main.ts
+  s_ce77cafc86cdfb::t_d0b42f8aeb70b9 14,37-38,42,92-93,98-99,103,106-107,109-111,119,122,145,149-152,211-216,236,239,241,248-255
+  s_ce77cafc86cdfb::t_a0c967b2d289d9 256
+src/syntax/parser.ts
+  s_ce77cafc86cdfb::t_e8ffd2ca644884 424,461-462
+src/syntax/elaborate.ts
+  s_ce77cafc86cdfb::t_50d9382cbaeedd 131-132,1232-1244,1262
+  s_ce77cafc86cdfb::t_e8ffd2ca644884 135,1060,1095,1148
+src/check.ts
+  s_ce77cafc86cdfb::t_e8ffd2ca644884 9,90-92,171-176,192,242
+AGENTS.md
+  s_ce77cafc86cdfb::t_99eca31ef64beb 35
+README.md
+  s_ce77cafc86cdfb::t_d31ccc2e0f3b46 114-120
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_54d698ae311b03 16-17
+skills/nocap-ts/SKILL.md
+  s_ce77cafc86cdfb::t_1e4e0af7fd295f 33-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14d5a02fd911f27cea4aaa0bc161fa0b419ca42a",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
