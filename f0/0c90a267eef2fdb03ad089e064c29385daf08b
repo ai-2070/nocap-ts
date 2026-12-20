@@ -1,0 +1,25 @@
+README.md
+  s_3fb2c21081db3e::t_ba79fd5036ab9c 97-109
+package.json
+  s_3fb2c21081db3e::t_428c7c745b9f21 5
+LICENSE-MIT
+  s_3fb2c21081db3e::t_f70c72cc2604c8 1-21
+LICENSE-APACHE
+  s_3fb2c21081db3e::t_f70c72cc2604c8 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f00c90a267eef2fdb03ad089e064c29385daf08b",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
