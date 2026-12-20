@@ -53,6 +53,23 @@ export const b = (n: Nat): boolean => (n.tag === "zero" ? false : a(n.pred));
   expect(failures(`export const k: bigint = h(0n);\nexport const h = (n: bigint): bigint => k + n;\n`).k).toStartWith("T0304");
 });
 
+test("groups that only differ after many calls have different hashes", () => {
+  // Each call reads one element. The two versions first answer differently for [false, false, true, false].
+  const group = (next: string): string => `export const f0 = (w: readonly boolean[]): boolean => w.length === 0 ? true : w[0] ? f0(w.slice(1)) : f2(w.slice(1));
+export const f1 = (w: readonly boolean[]): boolean => w.length === 0 ? false : w[0] ? ${next}(w.slice(1)) : f0(w.slice(1));
+export const f2 = (w: readonly boolean[]): boolean => w.length === 0 ? false : w[0] ? f0(w.slice(1)) : f1(w.slice(1));
+`;
+  const hash = (next: string): string => hasher(fromText({ "m.ts": group(next) }).prog).defHash("m.ts:f0");
+  expect(hash("f1")).not.toBe(hash("f2"));
+  expect(hash("f1")).toBe(hash("f1"));
+});
+
+test("a long chain of functions is hashed and checked quickly", () => {
+  const e = fromText({ "m.ts": Array.from({ length: 1500 }, (_, i) => `export const f${i} = (x: bigint): bigint => ${i ? `f${i - 1}(x)` : "x"};`).join("\n") });
+  expect(hasher(e.prog).defHash("m.ts:f1499")).toMatch(/^[0-9a-f]{64}$/);
+  expect([...checkProgram(e.prog)]).toEqual([]);
+}, 20_000);
+
 test("the hash of a recursive group does not depend on which member is reached first", () => {
   const e = fromText({ "m.ts": NAT + EVEN_ODD });
   const first = hasher(e.prog);

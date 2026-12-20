@@ -32,5 +32,6 @@ test("a report made under another calculus is refused", () => {
   expect(r.ok).toBe(false);
   expect(r.diagnostics.map((d) => d.code)).toEqual(["K0001"]);
   expect(against(check(project()), "not json").diagnostics.map((d) => d.code)).toEqual(["K0003"]);
+  expect(against(check(project()), saved.replace(/"claim":"[^"]*"/, '"claim":{"toString":null}')).diagnostics.map((d) => d.code)).toEqual(["K0003"]);
   expect(NAT.length).toBeGreaterThan(0);
 });
