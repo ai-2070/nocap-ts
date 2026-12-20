@@ -1,0 +1,26 @@
+skills/nocap-ts/SKILL.md
+  s_3fb2c21081db3e::t_8cf721ea021497 11-21
+  s_3fb2c21081db3e::t_c6c0c6740bf61a 26-27,29-30,32,35
+  s_3fb2c21081db3e::t_b0248c62b3d506 3,28,31,33-34
+  s_3fb2c21081db3e::t_5152c88138364f 36
+README.md
+  s_3fb2c21081db3e::t_f377520d1d5365 25
+  s_3fb2c21081db3e::t_b0248c62b3d506 28
+  s_3fb2c21081db3e::t_8cf721ea021497 21,23,27,31-32,69-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ddcbd0f33da41abc4b92ac367d58cad36ef1554d",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
