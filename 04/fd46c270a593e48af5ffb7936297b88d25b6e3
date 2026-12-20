@@ -1,0 +1,57 @@
+src/syntax/elaborate.ts
+  s_d5467bb4c3d888::t_8dcd40a953621d 137-138,147-152,300-301,343-345,660-667,669,676-678,680,687,698-699
+src/kernel/term.ts
+  s_d5467bb4c3d888::t_7bf7304d9d8a9f 358-382
+  s_d5467bb4c3d888::t_079edb02377a01 172-177
+  s_d5467bb4c3d888::t_5879cafa0e86d4 129,131,138-139,147,150,158,236-240,243-244,246,248,256-267,278,281-283,286,288,290,294,297-299,304-306,310
+  s_d5467bb4c3d888::t_23a3dd9f80864b 313-318,320-322,338,346,348,355-356
+  s_d5467bb4c3d888::t_1f3ba57ad933d7 357
+docs/GUIDE.md
+  s_d5467bb4c3d888::t_fbc17b76149ba2 41,52-53
+src/check.ts
+  s_d5467bb4c3d888::t_7bf7304d9d8a9f 10,12,66-84,90,142,144,199,211
+src/kernel/norm.ts
+  s_d5467bb4c3d888::t_23a3dd9f80864b 10,42-43
+  s_d5467bb4c3d888::t_5879cafa0e86d4 61-65,80-86
+src/diag/explain.ts
+  s_d5467bb4c3d888::t_5879cafa0e86d4 193
+src/kernel/check.ts
+  s_d5467bb4c3d888::t_7bf7304d9d8a9f 37-53,68,70,82
+src/calculus-id.ts
+  s_d5467bb4c3d888::t_7ed7e0b7e6b224 4
+src/syntax/parser.ts
+  s_d5467bb4c3d888::t_8dcd40a953621d 478
+src/kernel/types.ts
+  s_d5467bb4c3d888::t_cbfb3656001e2b 32-33,150-154,225,323,400,447,468,478
+  s_d5467bb4c3d888::t_079edb02377a01 155
+  s_d5467bb4c3d888::t_7ed7e0b7e6b224 454-455
+  s_d5467bb4c3d888::t_7640d4a84641cc 470
+  s_d5467bb4c3d888::t_7bf7304d9d8a9f 12-13,149,156-173,175,200,226,282,438-444,449,451,469,471,479
+src/syntax/lexer.ts
+  s_d5467bb4c3d888::t_8dcd40a953621d 27-30,78,81,83,87
+tests/check/soundness.test.ts
+  s_d5467bb4c3d888::t_1ade3c15c76653 1-6,9-121,124,126,172
+  s_d5467bb4c3d888::t_fbc17b76149ba2 7-8,122-123,125,127-171
+src/kernel/proof.ts
+  s_d5467bb4c3d888::t_079edb02377a01 30,392-395
+  s_d5467bb4c3d888::t_cbfb3656001e2b 93
+  s_d5467bb4c3d888::t_5879cafa0e86d4 127,179,238,252,291,318,385
+  s_d5467bb4c3d888::t_23a3dd9f80864b 334,349
+  s_d5467bb4c3d888::t_ba46d1f2d93ed9 396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04fd46c270a593e48af5ffb7936297b88d25b6e3",
+  "prompts": {},
+  "sessions": {
+    "s_d5467bb4c3d888": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6b8ccd5c-ef49-4ab9-805e-b1441f83990b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
