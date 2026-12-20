@@ -53,3 +53,17 @@
 - Tag namespaces: a convention (`"library/name"`) plus the collision error at the union. No declared-prefix rule.
 - Package imports (milestone 8) are part of this work.
 - Interpreters: `log` only. `http` ships as a pure library with a fake-`fetch` test.
+
+## Outcome
+
+All eight milestones are built on `LZL0/effects-as-values`, one commit each.
+
+Where the build differs from this plan:
+
+- `run` reads a step's result through `stateOf` and `effectsOf` rather than its fields, so that it unfolds one event at a time even when the step is not yet decided. Proofs about runs depend on this.
+- A value of a union that has been narrowed to a member's case can be passed as the member. The plan did not ask for it; dispatching on a tag and handing the effect to a library function needs it.
+- The kernel checks that a union really has every case of each union it claims to contain, instead of trusting the front end.
+- The counterexample search was reworked to enumerate sequences, since a bug in a program shows up as a run of events.
+- "A model used without being listed" is covered by tests of the listing, not by a file in `tests/invalid`: the corpus can only say that a law is not proved.
+- The shell delivers only events that a handler emits before it finishes.
+- Re-exports are not followed: a name is imported from the module that declares it.

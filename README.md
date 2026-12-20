@@ -51,7 +51,8 @@ Each law gets one verdict:
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
   `bigint`, `boolean`, `string`, readonly arrays and tagged unions. Anything else
-  in a file is skipped unless a law mentions it. See [`docs/GUIDE.md`](docs/GUIDE.md).
+  in a file is skipped unless a law mentions it. Modules are loaded by relative
+  path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
   proof forms split cases, rewrite with facts, use induction and call a linear
   arithmetic procedure. There is no solver and no search in the kernel.
@@ -113,4 +114,4 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
     bun check         # type-check everything, including the example proofs
     bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts or prelude
 
-The plan this was built from is in [`docs/plans/0001-verifier-foundation.md`](docs/plans/0001-verifier-foundation.md).
+The plans this was built from are in [`docs/plans/`](docs/plans).
