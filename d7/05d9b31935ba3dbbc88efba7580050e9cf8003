@@ -1,0 +1,21 @@
+tests/check/searched.test.ts
+  s_76e9218a6ba5d3::t_518575f661036c 31,46
+tests/check/fix.test.ts
+  s_76e9218a6ba5d3::t_518575f661036c 106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d705d9b31935ba3dbbc88efba7580050e9cf8003",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
