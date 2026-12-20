@@ -16,8 +16,11 @@ counterexample is a concrete input on which the statement evaluates to `false`.
 ## What is trusted
 
 - **The kernel** (`src/kernel/`): evaluation, type checking, termination, the
-  proof rules and the arithmetic procedure. It has not been audited or proved
-  sound. Review has found soundness bugs in it before; expect more.
+  proof rules and the arithmetic procedure. A Lean model of most
+  of it is proved sound in [`formal/`](../formal/README.md); `number`, unions
+  made of unions, mutual recursion, and recursion and induction on bigint are
+  not covered. It has not been audited, and review has found soundness bugs in
+  it before; expect more in the parts that are not covered.
 - **The front end** (`src/syntax/`): proofs are about the core terms it
   produces. If it misreads TypeScript, a law is proved about the wrong
   program. A test compares the core interpreter with Bun on the examples and

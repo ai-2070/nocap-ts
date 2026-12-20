@@ -1,0 +1,181 @@
+/-
+Runs the verified model on cases written by `conformance.ts`, so that its
+answers can be compared with those of the TypeScript kernel. One JSON object
+per line in, one per line out. Nothing here is part of the proof.
+-/
+import Lean.Data.Json
+import TsProof.Check
+open Lean (Json toJson)
+open TsProof
+
+abbrev P := Except String
+
+partial def ty (j : Json) : P Ty := do
+  match ← (← j.getObjVal? "k").getStr? with
+  | "int" => pure .int
+  | "bool" => pure .bool
+  | "str" => pure .str
+  | "never" => pure .never
+  | "tvar" => pure (.tvar (← (← j.getObjVal? "name").getStr?))
+  | "data" => pure (.data (← (← j.getObjVal? "name").getStr?) (← (← (← j.getObjVal? "args").getArr?).toList.mapM ty))
+  | "fn" => pure (.fn (← (← (← j.getObjVal? "params").getArr?).toList.mapM ty) (← ty (← j.getObjVal? "result")))
+  | k => throw s!"type {k}"
+
+def str (j : Json) (f : String) : P String := do (← j.getObjVal? f).getStr?
+def arr (j : Json) (f : String) : P (List Json) := do pure (← (← j.getObjVal? f).getArr?).toList
+def pair (j : Json) : P (Json × Json) := do match (← j.getArr?).toList with
+  | [a, b] => pure (a, b)
+  | _ => throw "pair"
+def strs (j : Json) : P (String × String) := do let (a, b) ← pair j; pure (← a.getStr?, ← b.getStr?)
+def params (js : List Json) : P (List (String × Ty)) := js.mapM fun j => do pure (← str j "name", ← ty (← j.getObjVal? "type"))
+
+def op : String → P Op
+  | "add" => pure .add | "sub" => pure .sub | "mul" => pure .mul | "neg" => pure .neg | "lt" => pure .lt | "le" => pure .le
+  | "eq" => pure .eq | "eqPrim" => pure .eqPrim | "not" => pure .not | "concat" => pure .concat
+  | o => throw s!"op {o}"
+
+partial def term (j : Json) : P Term := do
+  let sub := fun f => do term (← j.getObjVal? f)
+  match ← str j "k" with
+  | "var" => pure (.var (← str j "name"))
+  | "ref" => pure (.ref (← str j "name"))
+  | "int" => match (← str j "v").toInt? with
+    | some i => pure (.int i)
+    | none => throw "int"
+  | "bool" => pure (.bool (← (← j.getObjVal? "v").getBool?))
+  | "str" => pure (.str (← (← arr j "v").mapM fun n => do pure (UInt16.ofNat (← n.getNat?))))
+  | "ctor" =>
+    let fs ← (← arr j "fields").mapM pair
+    pure (.ctor (← str j "tag") (← fs.mapM fun f => f.1.getStr?) (← fs.mapM fun f => term f.2))
+  | "lam" => pure (.lam (← params (← arr j "params")) (← sub "body"))
+  | "app" => pure (.app (← sub "fn") (← (← arr j "args").mapM term))
+  | "prim" => pure (.prim (← op (← str j "op")) (← (← arr j "args").mapM term))
+  | "if" => pure (.ite (← sub "cond") (← sub "then") (← sub "else"))
+  | "match" =>
+    let arms ← arr j "arms"
+    pure (.mtch (← sub "scrut") (← arms.mapM fun a => do pure (← str a "tag", ← (← arr a "binders").mapM strs)) (← arms.mapM fun a => do term (← a.getObjVal? "body")))
+  | "let" =>
+    let t ← match j.getObjVal? "type" with
+      | .ok t => some <$> ty t
+      | .error _ => pure none
+    pure (.lett (← str j "name") t (← sub "value") (← sub "body"))
+  | k => throw s!"term {k}"
+
+partial def proof (j : Json) : P Proof := do
+  match ← str j "k" with
+  | "refl" => pure .refl
+  | "hole" => pure .hole
+  | "absurd" => pure .absurd
+  | "arith" => pure .arith
+  | "rewrite" =>
+    let f ← j.getObjVal? "fact"
+    let fact ← if (← str f "k") == "hyp" then pure (Fact.hyp (← str f "name")) else pure (Fact.law (← str f "name") (← (← arr f "args").mapM term))
+    pure (.rewrite fact (← (← j.getObjVal? "back").getBool?) (← proof (← j.getObjVal? "then")))
+  | "have" => pure (.have_ (← term (← j.getObjVal? "claim")) (← proof (← j.getObjVal? "by")) (← str j "hyp") (← proof (← j.getObjVal? "then")))
+  | "cases" =>
+    let arms ← arr j "arms"
+    pure (.cases (← term (← j.getObjVal? "scrut")) (← arms.mapM fun a => do
+      let hyp := match a.getObjVal? "hyp" with
+        | .ok h => h.getStr?.toOption
+        | .error _ => none
+      pure ⟨← str a "tag", ← (← arr a "binders").mapM strs, hyp⟩) (← arms.mapM fun a => do proof (← a.getObjVal? "body")))
+  | k => throw s!"proof {k}"
+
+def prog (j : Json) : P Prog := do
+  let datas ← (← arr j "datas").mapM fun d => do
+    let ctors ← (← arr d "ctors").mapM fun c => do pure (Ctor.mk (← str c "tag") (← params (← arr c "fields")))
+    pure (Data.mk (← str d "name") (← (← arr d "tparams").mapM (·.getStr?)) ctors)
+  let defs ← (← arr j "defs").mapM fun d => do
+    let ps ← match d.getObjVal? "params" with
+      | .ok .null | .error _ => pure none
+      | .ok ps => some <$> params (← ps.getArr?).toList
+    pure (Def.mk (← str d "name") (← (← arr d "tparams").mapM (·.getStr?)) ps (← ty (← d.getObjVal? "result")) (← term (← d.getObjVal? "body")))
+  pure ⟨datas, defs⟩
+
+def law (j : Json) : P Law := do pure ⟨← str j "name", ← params (← arr j "params"), ← term (← j.getObjVal? "body")⟩
+
+def quote (s : String) : String := (toJson s).compress
+
+partial def tyKey : Ty → String
+  | .int => "int" | .bool => "bool" | .str => "str" | .never => "never"
+  | .tvar n => "'" ++ quote n
+  | .data n as => s!"({quote n}{String.join (as.map fun a => " " ++ tyKey a)})"
+  | .fn ps r => s!"(fn [{" ".intercalate (ps.map tyKey)}] {tyKey r})"
+
+/-- `termKey`, which numbers binders from the outside in. `d` is how many there are. -/
+partial def tsKey (d : Nat) : C → String
+  | .fv x => "v:" ++ quote x
+  | .bv i => s!"#{d - 1 - i}"
+  | .ref f => "r:" ++ quote f
+  | .int i => s!"i{i}"
+  | .bool b => if b then "T" else "F"
+  | .str s => "s" ++ quote (String.ofList (s.map fun c => Char.ofNat c.toNat))
+  | .ctor t ns as => s!"(c {quote t}{String.join ((ns.zip as).map fun p => s!" {quote p.1}={tsKey d p.2}")})"
+  | .lam ts b => s!"(lam [{" ".intercalate (ts.map tyKey)}] {tsKey (d + ts.length) b})"
+  | .app f as => s!"(app {tsKey d f}{String.join (as.map fun a => " " ++ tsKey d a)})"
+  | .prim o as => s!"({(toString (repr o)).replace "TsProof.Op." ""}{String.join (as.map fun a => " " ++ tsKey d a)})"
+  | .ite c a b => s!"(if {tsKey d c} {tsKey d a} {tsKey d b})"
+  | .mtch s hdr bs => s!"(match {tsKey d s} {" ".intercalate ((hdr.zip bs).map fun p => s!"(arm {quote p.1.1} [{" ".intercalate (p.1.2.map quote)}] {tsKey (d + p.1.2.length) p.2})")})"
+  | .lett v b => s!"(let {tsKey d v} {tsKey (d + 1) b})"
+
+/-- The kernel's order: atoms sorted by their printed keys. -/
+def order (ls : List Lin) : List C :=
+  let atoms : List C := ls.foldl (fun acc l => l.m.foldl (fun acc p => if acc.any p.1.beq then acc else acc ++ [p.1]) acc) []
+  ((atoms.map fun a => (tsKey 0 a, a)).mergeSort fun a b => decide (a.1 ≤ b.1)).map (·.2)
+
+/-- A printed nameless term. Only used to compare normal forms. -/
+partial def showC : C → String
+  | .fv x => s!"v:{x}"
+  | .bv i => s!"#{i}"
+  | .ref f => s!"r:{f}"
+  | .int i => s!"i{i}"
+  | .bool b => if b then "T" else "F"
+  | .str s => s!"s{s.map (·.toNat)}"
+  | .ctor t ns as => s!"(c {t}{String.join ((ns.zip as).map fun p => s!" {p.1}={showC p.2}")})"
+  | .lam ts b => s!"(lam {ts.length} {showC b})"
+  | .app f as => s!"(app {showC f}{String.join (as.map fun a => " " ++ showC a)})"
+  | .prim o as => s!"({(toString (repr o)).replace "TsProof.Op." ""}{String.join (as.map fun a => " " ++ showC a)})"
+  | .ite c a b => s!"(if {showC c} {showC a} {showC b})"
+  | .mtch s hdr bs => s!"(match {showC s}{String.join ((hdr.zip bs).map fun p => s!" (arm {p.1.1} {p.1.2} {showC p.2})")})"
+  | .lett v b => s!"(let {showC v} {showC b})"
+
+def answer (j : Json) : P Json := do
+  let p ← prog (← j.getObjVal? "prog")
+  match ← str j "q" with
+  | "prog" => pure (toJson (checkProg p))
+  | "law" => pure (toJson (checkLaw p (← law (← j.getObjVal? "law"))))
+  | "norm" =>
+    let t ← term (← j.getObjVal? "term")
+    let scope ← (← arr j "scope").mapM (·.getStr?)
+    let fuel ← (← j.getObjVal? "fuel").getNat?
+    pure (match nfS p scope [] t [] ⟨fuel, 0⟩ with
+      | some (u, st) => Json.arr #[toJson (showC (key u)), toJson st.fuel, toJson st.fresh]
+      | none => .null)
+  | "arith" => pure (toJson (decideArith order (← (← arr j "facts").mapM term) (← term (← j.getObjVal? "goal"))))
+  | "subst" =>
+    let m ← (← arr j "map").mapM fun e => do let (a, b) ← pair e; pure (← a.getStr?, ← term b)
+    pure (match subst (← term (← j.getObjVal? "term")) m with
+      | some t => toJson (showC (key t))
+      | none => .null)
+  | "replace" =>
+    let r := replaceAll (← term (← j.getObjVal? "term")) (← term (← j.getObjVal? "src")) (← term (← j.getObjVal? "dst"))
+    pure (Json.arr #[toJson (showC (key r.1)), toJson r.2])
+  | "proof" =>
+    let laws ← (← arr j "laws").mapM law
+    let l ← law (← j.getObjVal? "law")
+    let names ← (← arr j "names").mapM (·.getStr?)
+    pure (match checkLawProof p laws order l names (← proof (← j.getObjVal? "proof")) with
+      | some deps => toJson deps
+      | none => .null)
+  | q => throw s!"question {q}"
+
+partial def loop (h out : IO.FS.Stream) : IO Unit := do
+  let line ← h.getLine
+  if line.isEmpty then return
+  let r := match Json.parse line >>= answer with
+    | .ok r => r
+    | .error e => Json.mkObj [("error", toJson e)]
+  out.putStrLn r.compress
+  loop h out
+
+def main : IO Unit := do loop (← IO.getStdin) (← IO.getStdout)

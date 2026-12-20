@@ -158,7 +158,10 @@ the world does: see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 A `proved` verdict is as good as these parts:
 
 - The kernel in [`src/kernel/`](src/kernel): evaluation, type checking,
-  termination and the proof rules.
+  termination and the proof rules. A Lean model of most of it is proved sound in
+  [`formal/`](formal/README.md), and the TypeScript is compared with that model.
+  The model does not have `number`, unions made of unions, mutual recursion, or
+  recursion and induction on bigint: nothing is proved about those.
 - The front end in [`src/syntax/`](src/syntax): proofs are about the core terms
   it produces. A test runs the examples and the prelude in both the core
   interpreter and Bun and compares results, but the match with JavaScript is
@@ -173,8 +176,9 @@ cannot turn a law into `proved`. The full account is in
 Known limits: nothing symbolic is provable about `number` beyond case analysis,
 recursion must shrink one parameter on every call, laws may not prove each
 other in a circle, and there is no foreign code and no cache. A function that overflows the stack at run
-time is outside what a law says. The kernel has not been audited or proved
-sound; `tests/invalid` holds proofs it must keep rejecting.
+time is outside what a law says. Only part of the kernel is proved sound (see
+above); `tests/invalid` and `tests/check/soundness.test.ts` hold proofs it must
+keep rejecting.
 
 ## Development
 
@@ -182,6 +186,10 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
     bun check         # type-check everything, including the example proofs
     bun lint          # CI fails on errors, not warnings
     bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts or prelude
+
+After changing the kernel, change the model in `formal/TsProof` to match, then:
+
+    cd formal && lake build && lake build conform && bun conformance.ts
 
 To release, set the version in `package.json`, then push the tag `v<version>`.
 [`release.yml`](.github/workflows/release.yml) builds the binaries, publishes the
