@@ -1,0 +1,45 @@
+src/kernel/arith.ts
+  s_efa46d69d44194::t_3a8e391dd46919 1-159
+src/kernel/check.ts
+  s_efa46d69d44194::t_3a8e391dd46919 92
+examples/sort/laws.ts
+  s_efa46d69d44194::t_fccdca9b455984 1-18
+src/calculus-id.ts
+  s_efa46d69d44194::t_52783c9fb9cadf 4
+tests/check/sort.test.ts
+  s_efa46d69d44194::t_52783c9fb9cadf 29,38-42
+  s_efa46d69d44194::t_bf80361feecfc9 1-28,30-37,43-47
+  s_efa46d69d44194::t_f520784ba01496 48-49
+src/diag/explain.ts
+  s_efa46d69d44194::t_3a8e391dd46919 7,94,117
+src/kernel/proof.ts
+  s_efa46d69d44194::t_5ac049e1a7a04c 101,105-137,167-168
+  s_efa46d69d44194::t_3a8e391dd46919 5,7,287,291,320-327,336
+tests/kernel/arith.test.ts
+  s_efa46d69d44194::t_bf80361feecfc9 1-53
+docs/GUIDE.md
+  s_efa46d69d44194::t_52783c9fb9cadf 81,99-111,155
+examples/sort/proofs.ts
+  s_efa46d69d44194::t_fccdca9b455984 1-62
+src/check.ts
+  s_efa46d69d44194::t_3a8e391dd46919 179
+src/syntax/proofs.ts
+  s_efa46d69d44194::t_52783c9fb9cadf 7,115-117
+  s_efa46d69d44194::t_e22f6896f388be 26-27,64,66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aedc0572dd2ac39e560345a18456944b54f8f250",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
