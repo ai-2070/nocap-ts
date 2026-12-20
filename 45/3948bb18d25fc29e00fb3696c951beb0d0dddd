@@ -28,6 +28,7 @@ formal/conformance.ts
   s_d5467bb4c3d888::t_5dc58c48726d0f 468,508,511,576-579
   s_d5467bb4c3d888::t_20c8eee450397b 12,390-402,405-415,417-419,421-463,480,482-486,557-558,635
   s_d5467bb4c3d888::t_63eaa3631384fe 11,25,403-404,416,420,487-507,509,513-556
+  s_d5467bb4c3d888::t_806caf6dae9e56 94,103,106
 formal/TsProof/Ops.lean
   s_d5467bb4c3d888::t_4ebce909fcb43e 64,98,102,106,214,217,228,231,372,417-418,456-457,565,581-582,662-669,673,678-679
 tests/kernel/terminate.test.ts
@@ -91,6 +92,8 @@ formal/TsProof/Free.lean
   s_d5467bb4c3d888::t_e5cb18f7ff7e1a 11,38,72
 src/kernel/terminate.ts
   s_d5467bb4c3d888::t_e5cb18f7ff7e1a 148-150
+src/calculus-id.ts
+  s_d5467bb4c3d888::t_806caf6dae9e56 4
 ---
 {
   "schema_version": "authorship/3.0.0",
