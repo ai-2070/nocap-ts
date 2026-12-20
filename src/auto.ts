@@ -8,16 +8,64 @@
 
 import { decideArith } from "./kernel/arith.ts";
 import { checkLawProof } from "./kernel/check.ts";
-import { FUEL, normalizer } from "./kernel/norm.ts";
+import { FUEL, normalizer, type Normalizer } from "./kernel/norm.ts";
 import { rootBlocker, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type Proof, type ProofEnv, type ProofFailure } from "./kernel/proof.ts";
-import type { LawDecl, Program, Span, Term } from "./kernel/term.ts";
-import { synth } from "./kernel/types.ts";
+import { LIST, dataOf, isValue, type LawDecl, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
+import { hasFn, synth } from "./kernel/types.ts";
 
 /** How many splits one `auto` makes, and how many of them inside each other. */
 const MAX_SPLITS = 2_000;
 const MAX_INSIDE = 32;
 /** Evaluation steps for one `auto`: half of what the kernel gives the whole proof, which then goes over the result once more. */
 const MAX_STEPS = FUEL / 2;
+
+/**
+ * What evaluation is waiting for, from the condition that stops it to what that
+ * condition itself waits for. The last one is what `rootBlocker` gives.
+ */
+const blockers = (n: Normalizer, goal: Term): readonly Term[] => {
+  const root = rootBlocker(n, goal);
+  if (!root) return [];
+  const calls: Term[] = [goal];
+  const out: Term[] = [];
+  // The folded calls on the way down, each with the condition that keeps it folded.
+  for (let steps = 0; calls.length && steps < 200; steps++) {
+    const t = calls.shift()!;
+    const b = t.k === "app" ? n.blockerOf(t) : null;
+    if (b) {
+      out.push(b);
+      calls.length = 0;
+      calls.push(b);
+      continue;
+    }
+    if (t.k === "app" || t.k === "prim") calls.push(...t.args);
+    else if (t.k === "if") {
+      if (!isValue(t.cond)) out.push(t.cond);
+      calls.push(t.cond);
+    } else if (t.k === "match") calls.push(t.scrut);
+    else if (t.k === "ctor") calls.push(...t.fields.map(([, f]) => f));
+  }
+  return [...out, root];
+};
+
+/** Can a value of this type hold another one of it, so that taking it apart need not end? */
+const isRecursive = (prog: Program, t: Type): boolean => {
+  if (t.k !== "data") return false;
+  if (t.name === LIST) return true;
+  const seen = new Set<string>();
+  const fieldsOf = (name: string): readonly Type[] => (name === LIST ? [] : (dataOf(prog, name)?.ctors ?? []).flatMap((c) => c.fields.map((f) => f.type)));
+  const stack: Type[] = [...fieldsOf(t.name)];
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (next.k !== "data") continue;
+    if (next.name === t.name) return true;
+    stack.push(...next.args);
+    if (seen.has(next.name)) continue;
+    seen.add(next.name);
+    stack.push(...fieldsOf(next.name));
+  }
+  return false;
+};
 
 export type Found = { readonly proof: Proof } | { readonly proof: null; /** The first goal that did not close. */ readonly stuck: ProofFailure | null };
 
@@ -26,6 +74,8 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
   const place = at ? { at } : {};
   const budget = { fuel: limits.steps };
   let splits = 0;
+  /** What came out of taking apart a list, or another value that holds more of its own type. */
+  const parts = new Set<string>();
   let stuck: ProofFailure | null = null;
   /** What the kernel says is left to prove once `proof` is in place, or null when it rejects it. */
   const left = (inside: Ctx, proof: Proof): readonly ProofFailure[] | null => {
@@ -42,12 +92,21 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
     if (decideArith(facts, g)) return { k: "arith", ...place };
     const split = (): Proof | null => {
       if (inside >= limits.inside || splits++ >= MAX_SPLITS) return null;
-      const blocker: Term | null = rootBlocker(normalizer(input.prog, rules, budget, here.vars), g);
-      const cases = blocker && splitsOf(E, synth(typeEnv(E, here), blocker));
+      const waiting = [...blockers(normalizer(input.prog, rules, budget, here.vars), g)].reverse();
+      // What is left of a list has been taken apart once already: then the condition about it is
+      // split as a whole, which is enough when it only chooses between two texts, say.
+      const again = waiting.length > 0 && waiting[0]!.k === "var" && parts.has(waiting[0]!.name) && isRecursive(input.prog, here.vars.get(waiting[0]!.name) ?? { k: "never" });
+      const splitting = (t: Term) => {
+        const type = synth(typeEnv(E, here), t);
+        return hasFn(type) && t.k !== "var" ? null : splitsOf(E, type);
+      };
+      const blocker = (again ? waiting.slice(1).find((t) => t.k !== "var" && splitting(t) !== null) : undefined) ?? waiting[0];
+      const cases = blocker && splitting(blocker);
       if (!cases) return null;
       const tree = (bodies: readonly Proof[]): Proof => ({ k: "cases", scrut: blocker, arms: cases.map((c, i) => ({ tag: c.label, binders: [], body: bodies[i]! })), ...place });
       const goals = left(here, tree(cases.map(() => ({ k: "hole", ...place }))));
       if (goals === null) return null;
+      if (isRecursive(input.prog, synth(typeEnv(E, here), blocker))) for (const next of goals) for (const name of next.ctx!.vars.keys()) if (!here.vars.has(name)) parts.add(name);
       const bodies: Proof[] = [];
       for (const next of goals) {
         const body = close(next, inside + 1);

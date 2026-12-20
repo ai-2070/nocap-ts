@@ -23,6 +23,7 @@ import {
   caseTag,
   childrenOf,
   isLiteralTag,
+  isOpaque,
   isSome,
   literalTag,
   plainTag,
@@ -40,20 +41,18 @@ import {
   type Type,
 } from "../kernel/term.ts";
 import { KernelFail } from "../kernel/fail.ts";
-import { showType } from "../kernel/show.ts";
+import { shortName, showType } from "../kernel/show.ts";
+import type { Proof } from "../kernel/proof.ts";
 import { ctorFields, hasFn, synth } from "../kernel/types.ts";
 import { hasApiName } from "./api.ts";
 import { ARRAYS, ARRAY_SOURCE } from "./arrays.ts";
-import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type FieldExpr, type Module, type PatternField, type Stmt, type TypeExpr } from "./ast.ts";
+import { EFFECTS, MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type FieldExpr, type Module, type PatternField, type Stmt, type TypeExpr } from "./ast.ts";
+import { lift, type FnType, type Lifted } from "./lift.ts";
 import { parseModule } from "./parser.ts";
+import { BIGINT_TEXT, NUMBER_TEXT, PARSERS, STRING_LENGTH, STRING_LESS, TO_FIXED, isStringMethod, regexMethod, stringMethod, type Opaque } from "./strings.ts";
 
-export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "auto", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+export const API_NAMES = new Set(["law", "axiom", "prove", "model", "opaque", "refl", "auto", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
-export const EFFECTS = new Set([
-  "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
-  "setImmediate", "queueMicrotask", "performance", "crypto", "localStorage", "sessionStorage", "navigator", "XMLHttpRequest",
-  "WebSocket", "Deno", "alert", "prompt", "Worker", "Promise",
-]);
 
 /** The functions of `Math` whose result the language specifies exactly, with their operation and number of arguments. */
 const MATH_FUNCTIONS: Record<string, readonly [NumOp, number]> = {
@@ -69,7 +68,10 @@ const MATH_FUNCTIONS: Record<string, readonly [NumOp, number]> = {
 };
 
 /** The types that TypeScript brings along and the verifier reads, with the number of their arguments. */
-const UTILITIES: Record<string, number> = { Readonly: 1, Partial: 1, Required: 1, Pick: 2, Omit: 2, Record: 2 };
+const UTILITIES: Record<string, number> = { NonNullable: 1, Exclude: 2, Extract: 2, Readonly: 1, Partial: 1, Required: 1, Pick: 2, Omit: 2, Record: 2 };
+
+/** Those that are not about object types alone. */
+const OF_ANY = new Set(["Readonly", "NonNullable", "Exclude", "Extract"]);
 
 /** How many cases joining types with `&` may give. */
 const MAX_CASES = 200;
@@ -169,8 +171,13 @@ export type Elaborated = {
   readonly unreadable: readonly Diagnostic[];
   /** Definitions declared with `model(...)`: descriptions of the world, assumed rather than run. */
   readonly models: ReadonlySet<string>;
+  /** The functions declared with `opaque(...)`, by the name that they have as a parameter. */
+  readonly opaques: ReadonlyMap<string, OpaqueSource>;
   readonly world: World;
 };
+
+/** A function that is taken to be pure, to always return and never to throw, without being read. */
+export type OpaqueSource = { readonly short: string; readonly file: string; readonly text: string; readonly at: Span };
 
 export type World = {
   readonly scopes: ReadonlyMap<string, ModuleScope>;
@@ -179,8 +186,12 @@ export type World = {
   readonly expr: (file: string, e: Expr, sc: Scope, want?: Type) => Term;
   /** The type of an expression, when it can be told from what is in sight. */
   readonly typeOf: (file: string, e: Expr, sc: Scope) => Type | undefined;
-  /** The types of a law's parameters. */
+  /** A proof over definitions and laws as the kernel has them, with their opaque functions as parameters. */
+  readonly lifted: (law: LawDecl, proof: Proof) => Proof;
+  /** The types of a law's parameters, also of those that stand for opaque functions. */
   readonly lawParams: (key: string) => readonly Type[];
+  /** Is this parameter of a law one that stands for an opaque function? */
+  readonly hidden: (key: string, index: number) => boolean;
   /** The global name of the law an expression refers to, if any. */
   readonly lawRef: (file: string, e: Expr) => string | null;
   readonly api: (file: string, e: Expr) => string | null;
@@ -315,6 +326,31 @@ const methodsIn = (e: unknown): readonly string[] => {
   return [...(node.k === "member" && node.name !== undefined ? [node.name] : []), ...Object.values(e).flatMap(methodsIn)];
 };
 
+/** The smallest value of a type that is found in so many steps, if there is one. */
+const someValue = (prog: Program, t: Type, steps: number): Term | null => {
+  switch (t.k) {
+    case "bool":
+      return FALSE;
+    case "int":
+      return { k: "int", v: 0n };
+    case "num":
+      return { k: "num", v: 0 };
+    case "str":
+      return { k: "str", v: "" };
+    case "data": {
+      if (t.name === LIST) return { k: "ctor", tag: NIL, fields: [] };
+      const decl = prog.datas.get(t.name);
+      for (const ctor of steps > 0 ? (decl?.ctors ?? []) : []) {
+        const fields = ctorFields(decl!, ctor, t.args).map((f) => [f.name, someValue(prog, f.type, steps - 1)] as const);
+        if (fields.every((f): f is readonly [string, Term] => f[1] !== null)) return { k: "let", name: "'some", type: t, value: { k: "ctor", tag: ctor.tag, fields }, body: { k: "var", name: "'some" } };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+};
+
 let arrayProgram: Program | undefined;
 /** The definitions of the array methods, read once. They are the same for every program. */
 const arrays = (): Program => (arrayProgram ??= elaborate([parseModule(ARRAYS, ARRAY_SOURCE)]).prog);
@@ -326,6 +362,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const scopes = new Map<string, ModuleScope>();
   const rejected = new Map<string, Diagnostic>();
   const rejectedTypes = new Map<string, Diagnostic>();
+  /** The types of the opaque functions that are used, by name. */
+  const opaqueTypes = new Map<string, FnType>();
+  /** The functions of the program that are opaque, by their global name. */
+  const declaredOpaque = new Map<string, OpaqueSource>();
+  const opaqueName = (ref: string): string | null => (isOpaque(ref) ? ref : declaredOpaque.has(ref) ? `@${ref}` : null);
   const datas = new Map<string, DataDecl>();
   const defs = new Map<string, Def>();
 
@@ -418,8 +459,113 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
   /** `Readonly<T>` holds the same values as `T`. Only `isMutable` asks whether they can be changed. */
   const bare = (file: string, t: TypeExpr): TypeExpr => {
+    if (t.k === "schema")
+      try {
+        return bare(file, schemaType(file, t));
+      } catch (e) {
+        // `resolveType` finds the same again, and says so.
+        if (!(e instanceof Reject)) throw e;
+        return t;
+      }
     const u = utility(file, t);
     return u?.name === "Readonly" ? bare(file, u.args[0]!) : t;
+  };
+
+  /**
+   * The type of the values that a schema of zod gives. Read are the builders
+   * below; what only checks a value, such as `min`, leaves its type as it is.
+   */
+  const schemaType = (file: string, te: TypeExpr & { k: "schema" }): TypeExpr => {
+    const no = (at: Span, what: string): never => reject("S0125", at, `this part of the schema is outside the verifiable subset`, what, ["declare the type by hand, and check that the schema agrees: `satisfies z.ZodType<T>`"]);
+    const isZod = (where: string, name: string): boolean => {
+      const b = scopes.get(where)!.values.get(name) ?? scopes.get(where)!.types.get(name);
+      return b?.k === "foreign" && /^zod(\/v[34])?$/.test(b.spec);
+    };
+    if (!isZod(file, te.lib)) return reject("S0125", te.at, "qualified type names are outside the verifiable subset", `\`${te.lib}\` is not zod`);
+    const named = (name: string): TypeExpr => ({ k: "name", name, args: [], at: te.at });
+    const strings = (values: readonly string[]): TypeExpr => ({ k: "union", members: values.map((value) => ({ k: "strlit", value, at: te.at })), at: te.at });
+    type Read = { readonly type: TypeExpr; readonly optional: boolean };
+    const plainly = (type: TypeExpr): Read => ({ type, optional: false });
+    const maybe = (r: Read, which: string): TypeExpr => ({ k: "union", members: [r.type, named(which)], at: te.at });
+    const read = (where: string, e: Expr, depth: number): Read => {
+      if (depth > 60) return no(e.at, "it is nested too deeply, or made of itself");
+      const on = (x: Expr): Read => read(where, x, depth + 1);
+      if (e.k === "id") {
+        const from = constant(where, e.name);
+        return from ? read(from.file, from.init, depth + 1) : no(e.at, `\`${e.name}\` is not a constant that can be read`);
+      }
+      if (e.k !== "call" || e.fn.k !== "member") return no(e.at, "it is not a builder of zod");
+      const { name, obj } = e.fn;
+      const [first, second] = e.args;
+      const texts = (x: Expr | undefined): readonly string[] => {
+        const list = x?.k === "id" ? constant(where, x.name)?.init : x?.k === "as" ? x.e : x;
+        return list?.k === "array" && list.items.length > 0 && list.items.every((i) => !i.spread && i.e.k === "str") ? list.items.map((i) => (i.e as Expr & { k: "str" }).v) : no(e.at, "the strings are not written out");
+      };
+      const fields = (x: Expr | undefined): FieldExpr[] =>
+        x?.k === "object" && !x.props.some((p) => p.spread) ? x.props.map((p) => ({ name: p.name, ...on(p.value), readonly: false, from: where, at: te.at })) : no(e.at, "the fields are not written out");
+      if (obj.k === "id" && isZod(where, obj.name)) {
+        switch (name) {
+          case "string":
+          case "number":
+          case "boolean":
+          case "bigint":
+            return plainly(named(name));
+          case "email":
+          case "url":
+          case "uuid":
+            return plainly(named("string"));
+          case "int":
+            return plainly(named("number"));
+          case "enum":
+            return plainly(strings(texts(first)));
+          case "literal":
+            return first?.k === "str" ? plainly({ k: "strlit", value: first.v, at: te.at }) : first?.k === "bool" ? plainly({ k: "boollit", value: first.v, at: te.at }) : no(e.at, "only a string or a boolean is read as a literal");
+          case "array":
+            return first ? plainly({ k: "array", elem: whole(on(first)), readonly: false, at: te.at }) : no(e.at, "an array of what?");
+          case "object":
+          case "strictObject":
+            return plainly({ k: "object", fields: fields(first), at: te.at });
+          case "union":
+          case "discriminatedUnion": {
+            const list = name === "union" ? first : second;
+            return list?.k === "array" && !list.items.some((i) => i.spread) ? plainly({ k: "union", members: list.items.map((i) => whole(on(i.e))), at: te.at }) : no(e.at, "the members are not written out");
+          }
+          default:
+            return no(e.at, `\`z.${name}\` is not read`);
+        }
+      }
+      const inner = on(obj);
+      const object = inner.type.k === "object" ? inner.type : null;
+      switch (name) {
+        case "optional":
+          return { type: inner.type, optional: true };
+        case "nullable":
+          return { ...inner, type: maybe(inner, "null") };
+        case "nullish":
+          return { type: maybe(inner, "null"), optional: true };
+        case "default":
+          return { type: inner.type, optional: te.input };
+        case "extend":
+          return object ? plainly({ ...object, fields: [...object.fields.filter((f) => !fields(first).some((g) => g.name === f.name)), ...fields(first)] }) : no(e.at, "only an object is extended");
+        case "partial":
+          return object && e.args.length === 0 ? plainly({ ...object, fields: object.fields.map((f) => ({ ...f, optional: true })) }) : no(e.at, "`partial` is read without arguments");
+        case "pick":
+        case "omit": {
+          const named = first?.k === "object" ? first.props.map((p) => p.name) : no(e.at, "the fields are not written out");
+          return object ? plainly({ ...object, fields: object.fields.filter((f) => named.includes(f.name) === (name === "pick")) }) : no(e.at, "only an object has fields to choose from");
+        }
+        // These say which values there are, and not what type they have.
+        case "min": case "max": case "length": case "nonempty": case "regex": case "email": case "url": case "uuid": case "describe": case "meta": case "int": case "positive":
+        case "nonnegative": case "negative": case "gt": case "gte": case "lt": case "lte": case "finite": case "safe": case "trim": case "toLowerCase": case "startsWith": case "endsWith":
+        case "includes": case "strict": case "refine": case "superRefine": case "readonly": case "multipleOf": case "datetime": case "date":
+          return name === "nonempty" && inner.type.k === "array" ? no(e.at, "the type of an array that is not empty is not read") : inner;
+        default:
+          return no(e.at, `\`.${name}()\` is not read`);
+      }
+    };
+    const whole = (r: Read): TypeExpr => (r.optional ? maybe(r, "undefined") : r.type);
+    const from = constant(file, te.name);
+    return from ? whole(read(from.file, from.init, 0)) : no(te.at, `\`${te.name}\` is not a constant that can be read`);
   };
 
   /** Does an alias declare data: an object type, or a union of object types and of other such unions? */
@@ -427,11 +573,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const t = bare(file, written);
     if (t.k === "object") return true;
     // What these are made of is looked at when the type is built, with a reason when it cannot be.
-    if (t.k === "both" || (utility(file, t) && t.k === "name" && t.name !== "Readonly")) return true;
+    if (t.k === "both" || (utility(file, t) && t.k === "name" && !OF_ANY.has(t.name))) return true;
     if (t.k !== "union") return false;
     return t.members.every((written) => {
       const m = bare(file, written);
-      if (m.k === "object" || m.k === "both" || utility(file, m)) return true;
+      if (m.k === "object" || m.k === "both" || (utility(file, m) && m.k === "name" && !OF_ANY.has(m.name))) return true;
       if (m.k !== "name") return false;
       // A type parameter hides an alias of the same name. `buildData` says why it cannot be a member.
       if (tparams.includes(m.name)) return true;
@@ -488,6 +634,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       case "name": {
         const u = utility(file, t);
+        if (u && OF_ANY.has(u.name)) return null;
         if (u) {
           if (u.name === "Record") {
             const keys = stringsOf(resolveType(file, u.args[0]!, new Set()));
@@ -540,6 +687,27 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   /** What a field holds if its type is one string or one boolean. Only such a field can tell cases apart. */
   const literalIn = (f: FieldExpr | undefined): string | boolean | undefined => (f && !f.optional && (f.type.k === "strlit" || f.type.k === "boollit") ? f.type.value : undefined);
 
+  /** The strings that a field can hold, or the one boolean, when its type lists them. A field with several stands for a case for each. */
+  const literalsIn = (f: FieldExpr | undefined): readonly (string | boolean)[] | undefined => {
+    const one = literalIn(f);
+    if (one !== undefined) return [one];
+    if (!f || f.optional) return undefined;
+    if (f.type.k === "union") return f.type.members.every((m) => m.k === "strlit") ? f.type.members.map((m) => (m as TypeExpr & { k: "strlit" }).value) : undefined;
+    if (f.type.k !== "name" && f.type.k !== "indexed") return undefined;
+    try {
+      return stringsOf(resolveType(f.from ?? "", f.type, new Set())) ?? undefined;
+    } catch (e) {
+      if (!(e instanceof Reject)) throw e;
+      return undefined;
+    }
+  };
+  /** One object type for each string that the field can hold. */
+  const oneEach = (s: Shape, told: string | null): readonly Shape[] => {
+    const values = told === null ? undefined : literalsIn(fieldsIn(s).find((f) => f.name === told));
+    if (!values || values.length < 2) return [s];
+    return values.map((value) => ({ ...s, object: { ...s.object, fields: s.object.fields.map((f) => (f.name === told ? { ...f, type: { k: "strlit", value: value as string, at: f.at } as const } : f)) } }));
+  };
+
   /**
    * The field that tells the cases of a union apart: one that holds another
    * literal in each. `tag` goes first, then the order in which they are written.
@@ -547,9 +715,14 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const discriminantOf = (shapes: readonly Shape[], prefer: ReadonlySet<string>): string | null => {
     const objects = [...new Map(shapes.map((s) => [s.object, s] as const)).values()];
     const fits = (objects[0]?.object.fields ?? []).map((f) => f.name).filter((name) => {
-      const values = objects.map((s) => literalIn(s.object.fields.find((f) => f.name === name)));
-      return values.every((x) => x !== undefined) && new Set(values).size === values.length;
+      const values = objects.map((s) => literalsIn(fieldsIn(s).find((f) => f.name === name)));
+      if (values.some((x) => x === undefined)) return false;
+      const all = values.flatMap((x) => x!);
+      return all.length <= MAX_CASES && new Set(all).size === all.length;
     });
+    // One with a single string in each case says it best.
+    const single = (name: string): number => (objects.every((s) => literalIn(s.object.fields.find((f) => f.name === name)) !== undefined) ? 0 : 1);
+    fits.sort((a, b) => single(a) - single(b));
     return fits.find((n) => prefer.has(n)) ?? (fits.includes("tag") ? "tag" : (fits[0] ?? null));
   };
 
@@ -659,6 +832,17 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     return { file: where, init, fixed };
   };
 
+  /** The function that `Parameters<typeof f>` and `ReturnType<typeof f>` are about, as it is written. */
+  const functionOf = (file: string, t: TypeExpr & { k: "name" }): { file: string; arrow: Expr & { k: "arrow" } } | null => {
+    const [of] = t.args;
+    const b = of?.k === "typeof" ? scopes.get(file)!.values.get(of.name) : undefined;
+    if (b?.k !== "def") return null;
+    const where = b.key.slice(0, b.key.lastIndexOf(":"));
+    const d = scopes.get(where)?.own.get(b.key.slice(where.length + 1));
+    const arrow = d?.k === "const" ? d.init : d?.k === "bad" ? d.header : undefined;
+    return arrow?.k === "arrow" && arrow.tparams.length === 0 ? { file: where, arrow } : null;
+  };
+
   /** `(typeof NAMES)[number]`, `(typeof ITEMS)[number]["key"]`, `keyof typeof TABLE` and `T["field"]`. */
   const resolveLookup = (file: string, te: TypeExpr & { k: "indexed" | "keyof" }, tvars: ReadonlySet<string>): Type => {
     const no = (why: string): never => reject("S0125", te.at, "this type is worked out in a way that is outside the verifiable subset", why, ["read are: `(typeof NAMES)[number]` for a constant with `as const`, `keyof` and `T[\"field\"]`"]);
@@ -675,6 +859,14 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       const shapes = shapesOf(file, te.of);
       return shapes?.length === 1 && shapes[0]!.object.fields.length ? literals(shapes[0]!.object.fields.map((f) => f.name)) : no("`keyof` is only read for an object type");
+    }
+    // `Parameters<typeof f>[0]`
+    const fn = te.of.k === "name" && te.of.name === "Parameters" && !scopes.get(file)!.types.has("Parameters") ? functionOf(file, te.of) : null;
+    if (fn) {
+      const p = fn.arrow.params[Number(te.index)];
+      if (te.index === null || !p?.type) return no("that parameter has no type of its own");
+      const type = resolveType(fn.file, p.type, new Set());
+      return p.optional || p.init ? orMissing("undefined", type, te.at) : type;
     }
     if (te.index === null) {
       const from = source(te.of);
@@ -708,6 +900,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         return { k: "fn", params: te.params.map(sub), result: sub(te.result) };
       case "strlit":
         return literals([te.value]);
+      case "schema":
+        return sub(schemaType(file, te));
       case "boollit":
         return reject("S0125", te.at, `\`${te.value}\` by itself is outside the verifiable subset`, "only as the type of the field that tells the cases of a union apart");
       case "typeof":
@@ -725,6 +919,17 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       case "name": {
         if (bound.has(te.name)) return bound.get(te.name)!;
         if (tvars.has(te.name)) return { k: "tvar", name: te.name };
+        if (utility(file, te) && OF_ANY.has(te.name)) {
+          const from = sub(te.args[0]!);
+          if (te.name === "NonNullable") {
+            let inner = from;
+            while (isMaybe(inner)) inner = inner.args[0]!;
+            return inner;
+          }
+          const [all, some] = [stringsOf(from), stringsOf(sub(te.args[1]!))];
+          const left = all && some ? all.filter((s) => some.includes(s) === (te.name === "Extract")) : [];
+          return left.length ? literals(left) : reject("S0125", te.at, `\`${te.name}\` is only read for unions of string literals`);
+        }
         if (utility(file, te)) {
           if (bound.size) return reject("S0125", te.at, "an object type inside a generic alias is outside the verifiable subset", undefined, ["declare it first, by name"]);
           return anonymous(casesOf(shapesOf(file, te)!, te.at, tvars));
@@ -754,6 +959,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "Array":
               if (te.args.length === 1) return tList(sub(te.args[0]!));
               return reject("S0125", te.at, `\`${te.name}\` takes one type argument`);
+            case "ReturnType": {
+              const fn = functionOf(file, te);
+              if (fn?.arrow.ret) return resolveType(fn.file, fn.arrow.ret, new Set());
+              return reject("S0125", te.at, "`ReturnType` is only read for `typeof` a function with a result type");
+            }
             default:
               return reject("S0201", te.at, `unknown type \`${te.name}\``, "not declared or imported in this module");
           }
@@ -783,6 +993,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       case "union":
       case "both":
         return t.members.some((m) => isMutable(file, m, seen, held));
+      case "schema":
+        return true;
       case "keyof":
         return false;
       case "indexed":
@@ -831,7 +1043,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   /** The cases of object types that are written in place. */
   const casesOf = (shapes: readonly Shape[], at: Span, tvars: ReadonlySet<string>): readonly Ctor[] => {
     const told = shapes.length > 1 ? (discriminantOf(shapes, new Set()) ?? untold(shapes[1]?.object.at ?? at)) : null;
-    return shapes.map((s) => ctorOf(s, told, tvars));
+    return shapes.flatMap((s) => oneEach(s, told)).map((s) => ctorOf(s, told, tvars));
   };
 
   // Members of a union are told apart by a field that the union decides on, so the unions are looked at first, large ones before small.
@@ -887,6 +1099,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     return out ?? undefined;
   };
   const signed = (key: string): Def | null => {
+    const type = isOpaque(key) ? opaqueTypes.get(key) : undefined;
+    if (type) return { name: key, tparams: [], params: type.params.map((t, i) => ({ name: `x${i}`, type: t })), result: type.result, body: TRUE };
+    if (declaredOpaque.has(key)) return opaqueSignature(key);
     const file = key.slice(0, key.lastIndexOf(":"));
     const d = scopes.get(file)?.own.get(key.slice(file.length + 1));
     if (!scopes.has(file)) return defs.get(key) ?? null;
@@ -898,6 +1113,21 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     return { name: key, tparams: arrow.tparams, params, result: arrow.ret ? resolveType(file, arrow.ret, tvars) : elab(file, tvars, true).inferred(arrow, inner, key), body: TRUE };
   };
   const signatureProgram: Program = { datas, defs: { get: signatureOf, has: (key: string) => signatureOf(key) !== undefined } as unknown as ReadonlyMap<string, Def> };
+
+  /** A function that is not read has to say what it takes and gives. */
+  const opaqueSignature = (key: string): Def => {
+    const { file, at, short } = declaredOpaque.get(key)!;
+    const d = scopes.get(file)!.own.get(short)!;
+    const fn = d.k === "const" ? (d.init.k === "arrow" ? d.init : undefined) : d.k === "bad" ? d.header : undefined;
+    const no = (why: string): never => reject("L0140", at, `\`${short}\` cannot be opaque`, why, [`declare it as \`const ${short} = (x: T): R => ...\`, with the types written out`]);
+    if (!fn) return no("it is not a function whose parameters and result can be read");
+    if (fn.tparams.length) return no("it has type parameters");
+    if (!fn.ret) return no("it has no result type");
+    const { params } = elab(file).paramsOf(fn, new Map());
+    const result = resolveType(file, fn.ret, new Set());
+    if ([...params.map((p) => p.type), result].some((t) => hasFn(t) || t.k === "fn")) return no("it takes or gives a function");
+    return { name: key, tparams: [], params, result, body: TRUE };
+  };
 
   /** The type of a constant without an annotation. One that other code could change in place needs `as const`. */
   const inferredConstant = (file: string, d: Decl & { k: "const" }): Type => {
@@ -1001,7 +1231,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (!shapes) return reject("S0125", member.at, "a union must list its cases as object types or as other tagged unions");
         for (const s of shapes) {
           if (told === null && members.length + shapes.length > 2 && literalIn(s.object.fields.find((f) => f.name === "tag")) === undefined) untold(s.object.at);
-          add(ctorOf(s, told, tvars), key, s.object.at);
+          for (const one of oneEach(s, told)) add(ctorOf(one, told, tvars), key, s.object.at);
         }
       }
       datas.set(key, { name: key, tparams: d.tparams, ctors, ...(includes.length ? { includes: [...new Set(includes)] } : {}), at: d.at });
@@ -1014,6 +1244,30 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   };
 
   for (const m of modules) for (const d of m.decls) if (d.k === "type" && isDataShape(m.file, d.type, d.tparams)) buildData(m.file, d);
+
+  // Functions that the program says not to look into. What speaks against that is said here.
+  const badOpaque: { file: string; diag: Diagnostic }[] = [];
+  for (const m of modules)
+    for (const d of m.api ? [] : m.decls) {
+      if (d.k !== "const" || d.init.k !== "call") continue;
+      const called = d.init.fn.k === "id" ? scopes.get(m.file)!.values.get(d.init.fn.name) : undefined;
+      const inNamespace = d.init.fn.k === "member" && d.init.fn.obj.k === "id" && scopes.get(m.file)!.values.get(d.init.fn.obj.name)?.k === "api-ns" && d.init.fn.name === "opaque";
+      if (!(called?.k === "api" && called.name === "opaque") && !inNamespace) continue;
+      for (const arg of d.init.args) {
+        const b = arg.k === "id" ? scopes.get(m.file)!.values.get(arg.name) : arg.k === "member" && arg.obj.k === "id" ? scopes.get(m.file)!.values.get(arg.obj.name) : undefined;
+        const key = b?.k === "def" ? b.key : b?.k === "ns" && arg.k === "member" ? keyOf(b.file, arg.name) : null;
+        const file = key?.slice(0, key.lastIndexOf(":")) ?? "";
+        const short = key?.slice(file.length + 1) ?? "";
+        const decl = scopes.get(file)?.own.get(short);
+        if (key === null || !decl || decl.k === "import" || decl.k === "type") {
+          badOpaque.push({ file: m.file, diag: { code: "L0140", title: "`opaque` takes functions of loaded modules, by name", at: arg.at, notes: [], help: ["write `export const assumed = opaque(name);`"] } });
+          continue;
+        }
+        if (decl.about.hazard)
+          badOpaque.push({ file: m.file, diag: { code: "L0140", title: `\`${short}\` cannot be opaque: it uses \`${decl.about.hazard.what}\``, at: decl.about.hazard.at, label: "an opaque function always returns, and only looks at its arguments", notes: [], help: ["pass what it needs in as an argument, or keep it out of what laws mention"] } });
+        else declaredOpaque.set(key, { short, file, text: decl.about.text, at: arg.at });
+      }
+    }
 
   const declOf = (type: Type | undefined): DataDecl | undefined => (type?.k === "data" ? (type.name === LIST ? LIST_DECL : datas.get(type.name)) : undefined);
 
@@ -1219,8 +1473,28 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
     };
 
+    /** `typeof x === "string"`: whether `x` is there, if that is its type. Null when this is no such test. */
+    const typeTest = (e: Expr, sc: Scope): Expr | null => {
+      if (e.k !== "binary" || (e.op !== "===" && e.op !== "!==") || e.l.k !== "unary" || e.l.op !== "typeof" || e.r.k !== "str") return null;
+      const subject = e.l.arg;
+      const type = typeAt(subject, sc) ?? typeOfExpr(subject, sc);
+      let inner = type;
+      let holdsNull = false;
+      while (isMaybe(inner)) {
+        holdsNull ||= inner.name === MISSING.null;
+        inner = inner.args[0]!;
+      }
+      const name = inner?.k === "str" || isLiteralType(inner) ? "string" : inner?.k === "num" ? "number" : inner?.k === "int" ? "bigint" : inner?.k === "bool" ? "boolean" : inner?.k === "data" ? "object" : undefined;
+      // `null` is an "object" too, and a missing value is "undefined".
+      if (!type || name !== e.r.v || (name === "object" && holdsNull)) return reject("S0119", e.l.at, "`typeof` is outside the verifiable subset", type ? "this test is not read for a value of this type" : "the type of the value is not known here", ["test for `null` or `undefined`"]);
+      const there: Expr = isMaybe(type) ? { k: "binary", op: "!=", l: subject, r: { k: "id", name: "null", at: e.at }, at: e.at, opAt: e.opAt } : { k: "bool", v: true, at: e.at };
+      return e.op === "===" ? there : { k: "unary", op: "!", arg: there, at: e.at };
+    };
+
     const cond = (e: Expr, sc: Scope, yes: (sc: Scope) => Term, no: (sc: Scope) => Term): Term => {
       piece(e.at);
+      const asked = typeTest(e, sc);
+      if (asked) return cond(asked, sc, yes, no);
       if (e.k === "binary" && (e.op === "==" || e.op === "!=")) return cond(loosely(e, sc), sc, yes, no);
       if (e.k === "bool") return e.v ? yes(sc) : no(sc);
       if (e.k === "unary" && e.op === "!") return cond(e.arg, sc, no, yes);
@@ -1328,7 +1602,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "unary":
           return e.op === "-" ? kindOf(e.arg, sc) : "unknown";
         case "binary":
-          if (e.op === "??" || e.op === "||") return kindOf(e.r, sc);
+          if (e.op === "??" || e.op === "||") return of(typeOfExpr(e, sc));
           if (e.op === "+" && (kindOf(e.l, sc) === "str" || kindOf(e.r, sc) === "str")) return "str";
           return ["+", "-", "*", "/", "%"].includes(e.op) ? first(kindOf(e.l, sc), kindOf(e.r, sc)) : "unknown";
         case "cond":
@@ -1369,6 +1643,84 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return { k: "match", scrut, arms: decl.ctors.map((c) => ({ tag: c.tag, binders: c.fields.map((f) => [f.name, `'${f.name}`] as const), body: { k: "var", name: `'${e.name}` } as Term })), at: e.at };
     };
 
+    /** A call of a function that is not looked into. */
+    const opaque = (o: Opaque, args: readonly Term[], at: Span): Term => {
+      opaqueTypes.set(o.name, o.type);
+      if (o.type.result.k === "data" && o.type.result.name === MISSING.undefined) declareMissing("undefined");
+      return { k: "app", fn: { k: "ref", name: o.name, at }, args, at };
+    };
+
+    /** The text of a regular expression, or of a constant that is one. */
+    const regexOf = (e: Expr, sc: Scope): string | null => {
+      if (e.k === "regex") return e.text;
+      const init = e.k === "id" && !sc.has(e.name) ? constant(file, e.name)?.init : undefined;
+      return init?.k === "regex" ? init.text : null;
+    };
+
+    /** A method of a string. Null when there is none of that name. */
+    const onString = (e: Expr & { k: "call" }, name: string, object: Term, sc: Scope): Term | null => {
+      if (!isStringMethod(name)) return null;
+      const [first, ...others] = e.args;
+      if (name === "concat") return first && others.length === 0 ? { k: "prim", op: "concat", args: [object, expr(first, sc, tStr)], at: e.at } : null;
+      const regex = first ? regexOf(first, sc) : null;
+      const o = regex === null ? stringMethod(name, e.args.length) : regexMethod(name, regex);
+      if (!o || (regex !== null && others.length !== o.type.params.length - 1)) return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, regex !== null ? "not every method can be given every regular expression" : "it takes another number of arguments here");
+      const args = regex === null ? e.args : others;
+      const last = args[args.length - 1];
+      if (name.startsWith("replace") && last?.k === "arrow") return reject("S0110", last.at, `\`${name}\` with a function is outside the verifiable subset`, "only a string is read as what to put in place");
+      return opaque(o, [object, ...args.map((a, i) => expr(a, sc, o.type.params[i + 1]))], e.at);
+    };
+
+    /** The functions of the language that turn text into numbers and back, and those that ask what a number is. */
+    const builtin = (e: Expr & { k: "call" }, sc: Scope): Term | null => {
+      const global = (x: Expr, name: string): boolean => x.k === "id" && x.name === name && !sc.has(name) && !scope.values.has(name);
+      const inNumber = e.fn.k === "member" && global(e.fn.obj, "Number");
+      const name = e.fn.k === "id" && global(e.fn, e.fn.name) ? e.fn.name : inNumber ? (e.fn as Expr & { k: "member" }).name : null;
+      const [first, second] = e.args;
+      if (name === null || !first) return null;
+      const arg = (): { t: Term; type: Type | undefined } => {
+        const t = expr(first, sc);
+        return { t, type: typeOf(t, sc) };
+      };
+      if (!inNumber && (name === "String" || name === "Boolean") && !second) {
+        const { t, type } = arg();
+        if (name === "String") return textOf(t, type, e.at);
+        return cond(first, sc, () => TRUE, () => FALSE);
+      }
+      if (inNumber && ["isNaN", "isFinite", "isInteger", "isSafeInteger"].includes(name) && !second) {
+        const { t, type } = arg();
+        if (type?.k !== "num") return reject("S0131", e.at, `\`Number.${name}\` is only read on numbers`);
+        const same = (a: Term, b: Term): Term => ({ k: "prim", op: "feq", args: [a, b], at: e.at });
+        const both = (a: Term, b: Term): Term => ({ k: "if", cond: a, then: b, else: FALSE, at: e.at });
+        const n: Term = { k: "var", name: "'n" };
+        // `x - x` is 0, but for `NaN` and the infinities, where it is `NaN`.
+        const finite = same({ k: "prim", op: "fsub", args: [n, n] }, { k: "num", v: 0 });
+        const whole = both(finite, same({ k: "prim", op: "ffloor", args: [n] }, n));
+        const body = name === "isNaN" ? ({ k: "prim", op: "not", args: [same(n, n)] } as Term) : name === "isFinite" ? finite : name === "isInteger" ? whole : both(whole, { k: "prim", op: "fle", args: [{ k: "prim", op: "fabs", args: [n] }, { k: "num", v: Number.MAX_SAFE_INTEGER }] });
+        return { k: "let", name: "'n", type: tNum, value: t, body, at: e.at };
+      }
+      const parser = Object.hasOwn(PARSERS, name) && (name !== "Number" || !inNumber) ? PARSERS[name]! : null;
+      if (!parser) return null;
+      const { t, type } = arg();
+      if (name === "Number" && type?.k === "num") return t;
+      if (type?.k !== "str" && !isLiteralType(type)) return reject("S0131", e.at, `\`${name}\` is only read on strings`);
+      if (name === "parseInt" ? !(second?.k === "num" && second.text === "10") : second !== undefined) return reject("S0131", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "parseInt" ? "write the base: `parseInt(text, 10)`" : undefined);
+      return opaque(parser, [convert(t, type, tStr), ...(name === "parseInt" ? [{ k: "num", v: 10 } as Term] : [])], e.at);
+    };
+
+    /**
+     * Whether a string is empty, asked by its length: \`s.length === 0\`, \`s.length > 0\`.
+     * That needs no opaque function. Gives the string, and whether the test is for an empty one.
+     */
+    const emptiness = (e: Expr, sc: Scope): { of: Term; empty: boolean } | null => {
+      if (e.k !== "binary" || e.l.k !== "member" || e.l.optional || e.l.name !== "length" || e.r.k !== "num") return null;
+      const test = `${e.op} ${e.r.text}`;
+      const empty = ["=== 0", "< 1", "<= 0"].includes(test);
+      if (!empty && !["!== 0", "> 0", ">= 1"].includes(test)) return null;
+      const type = typeOfExpr(e.l.obj, sc);
+      return type?.k === "str" || isLiteralType(type) ? { of: convert(expr(e.l.obj, sc), type, tStr), empty } : null;
+    };
+
     /** A call of one of the array methods. The definition becomes part of the program when it is first used. */
     const call = (name: string, args: readonly Term[], at: Span): Term => {
       useArray(name);
@@ -1388,6 +1740,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const only = decl?.ctors.length === 1 && type?.k === "data" && type.name !== LIST ? decl.ctors[0]! : undefined;
         if (type && toldOf(type) === e.name) return caseRead(whole, type, e.at);
         if (type?.k === "data" && type.name === LIST && e.name === "length") return call("length", [whole], e.at);
+        if ((type?.k === "str" || isLiteralType(type)) && e.name === "length") return opaque(STRING_LENGTH, [convert(whole, type, tStr)], e.at);
         const shared = type && only === undefined ? inEveryCase(whole, type, e) : null;
         if (shared) return shared;
         if (only && only.fields.some((f) => f.name === e.name))
@@ -1405,6 +1758,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       if (isMaybe(type))
         return reject("S0116", e.at, `\`${base}\` may be \`${plainTag(type.name)}\` here`, "its fields can be read once that is ruled out", [`test it first: \`${base} === ${plainTag(type.name)} ? ... : ... ${base}.${e.name} ...\``]);
+      if ((type.k === "str" || isLiteralType(type)) && e.name === "length") return opaque(STRING_LENGTH, [convert(valueAt(base, sc, e.obj.at), type, tStr)], e.at);
       const decl = declOf(type);
       if (!decl || type.k !== "data" || isLiteralType(type)) return reject("S0110", e.at, `this value has no property \`${e.name}\` in the verifiable subset`);
       if (e.name === toldOf(type)) return info.narrowed !== undefined ? caseValue(info.narrowed, e.at) : caseRead({ k: "var", name: varOf(base, sc) }, type, e.at);
@@ -1608,6 +1962,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         }
         case "str":
           return { k: "str", v: e.v, at: e.at };
+        case "regex":
+          return reject("S0113", e.at, "a regular expression as a value is outside the verifiable subset", "read are `/a/.test(text)`, and one given to `replace`, `split` or `search`");
         case "bool":
           return { k: "bool", v: e.v, at: e.at };
         case "id": {
@@ -1629,6 +1985,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return reject("S0201", e.at, `unknown name \`${e.name}\``, "not a parameter, a `const`, or a declaration of this module");
         }
         case "unary": {
+          if (e.op === "typeof") return reject("S0119", e.at, "`typeof` is outside the verifiable subset", "types are known statically here", ['read is a comparison such as `typeof x === "string"`']);
           if (e.op === "!") {
             const arg = expr(e.arg, sc);
             const type = typeOf(arg, sc);
@@ -1650,6 +2007,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const two = (): [Term, Term] => [expr(e.l, sc), expr(e.r, sc)];
           // Whether this is the number or the bigint operation: decided from the types that can be seen here.
           const numeric = (): boolean => kindOf(e.l, sc) === "num" || kindOf(e.r, sc) === "num";
+          const ofStrings = (): boolean => emptiness(e, sc) !== null || (kindOf(e.l, sc) === "str" && kindOf(e.r, sc) === "str");
+          /** `a < b` on strings. `a <= b` is `!(b < a)`, as any two of them are in order. */
+          const order = (orEqual: boolean): Term => {
+            const text = emptiness(e, sc);
+            if (text) return isEmpty(text, e.at);
+            const [l, r] = [e.l, e.r].map((x) => expr(x, sc, tStr)) as [Term, Term];
+            const down = e.op === ">" || e.op === ">=";
+            const less = opaque(STRING_LESS, down !== orEqual ? [r, l] : [l, r], e.at);
+            return orEqual ? { k: "prim", op: "not", args: [less], at: e.at } : less;
+          };
           switch (e.op) {
             case "&&":
               // The value is the left side when that counts as false: `undefined`, for one, and not `false`.
@@ -1661,13 +2028,17 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             }
             case "===":
             case "!==": {
-              if (closedIn(e, sc) !== null || narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+              if (typeTest(e, sc) || closedIn(e, sc) !== null || narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+              const text = emptiness(e, sc);
+              if (text) return isEmpty(text, e.at);
               const eq = equal(e, sc, numeric());
               return e.op === "===" ? eq : { k: "prim", op: "not", args: [eq], at: e.at };
             }
             case "??": {
               const l = expr(e.l, sc);
               const type = typeOf(l, sc);
+              // A field or an element may be there for certain only because of a test above. Then the other side is not used.
+              if (type && !isMaybe(type) && e.l.k !== "id") return want ? expr(e.l, sc, want) : l;
               if (!isMaybe(type)) return reject("S0116", e.l.at, type ? "this is never `null` or `undefined`" : "the type of this value is not known here", type ? "so what follows `??` is never used" : "`??` needs to know what may be missing");
               // Both `null` and `undefined` give the right side.
               const inner = isMaybe(type.args[0]) ? type.args[0] : undefined;
@@ -1680,11 +2051,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             }
             case "+":
               if (kindOf(e, sc) === "str") {
-                const text = (x: Expr): Term => {
-                  const t = expr(x, sc);
-                  return textOf(t, typeOf(t, sc), x.at);
-                };
-                return { k: "prim", op: "concat", args: [text(e.l), text(e.r)], at: e.at };
+                const [l, r] = two();
+                const [tl, tr] = [typeOf(l, sc), typeOf(r, sc)];
+                // Without a string on either side JavaScript adds numbers, also for `true + null`.
+                if (![tl, tr].some((t) => t?.k === "str" || isLiteralType(t))) return reject("S0112", e.opAt, "neither side of this `+` is known to be a string", "JavaScript then adds numbers");
+                return { k: "prim", op: "concat", args: [textOf(l, tl, e.l.at), textOf(r, tr, e.r.at)], at: e.at };
               }
               return { k: "prim", op: numeric() ? "fadd" : "add", args: two(), at: e.at };
             case "-":
@@ -1692,15 +2063,19 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "*":
               return { k: "prim", op: numeric() ? "fmul" : "mul", args: two(), at: e.at };
             case "<":
+              if (ofStrings()) return order(false);
               return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
             case "<=":
+              if (ofStrings()) return order(true);
               return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
             case ">": {
               if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+              if (ofStrings()) return order(false);
               const [l, r] = two();
               return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
             }
             case ">=": {
+              if (ofStrings()) return order(true);
               const [l, r] = two();
               return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
             }
@@ -1829,11 +2204,21 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (e.fn.k === "member" && !b) {
             const m = e.fn.name;
             // An unknown name or a global: the error is about that. `NaN` and `Infinity` are values, with methods like any other.
+            const regex = m === "test" ? regexOf(e.fn.obj, sc) : null;
+            if (regex !== null) {
+              const o = regexMethod("test", regex);
+              if (!o || e.args.length !== 1) return reject("S0113", e.at, "this use of a regular expression is outside the verifiable subset", "with the flag `g` or `y` it goes on where the last call ended");
+              return opaque(o, [expr(e.args[0]!, sc, tStr)], e.at);
+            }
+            const known = builtin(e, sc);
+            if (known) return known;
             if (e.fn.obj.k === "id" && !sc.has(e.fn.obj.name) && !scope.values.has(e.fn.obj.name)) expr(e.fn.obj, sc);
-            const called = Object.hasOwn(ARRAY_METHODS, m) ? method(e, e.fn, sc, want) : null;
+            const called = method(e, e.fn, sc, want);
             if (called) return called;
             return reject("S0110", e.at, `the method \`${m}\` is outside the verifiable subset`, "methods are not defined in the calculus", [(Object.hasOwn(METHOD_HELP, m) ? METHOD_HELP[m] : undefined) ?? "call a function declared in a verified module instead"]);
           }
+          const known = builtin(e, sc);
+          if (known) return known;
           const params = parametersOf(e.fn, sc);
           const args = e.args.map((a, i) => expr(a, sc, params[i]));
           // An argument that is left out is `undefined`.
@@ -1865,6 +2250,14 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const tagProp = told === null ? undefined : e.props.find((p) => p.name === told);
           let own = tagProp?.value;
           while (own?.k === "as" && own.how !== "type") own = own.e;
+          if (tagProp && own && own.k !== "str" && own.k !== "bool" && declOf(want) && want?.k === "data") {
+            // Which case it is depends on a value: one of the strings there are.
+            const known = declOf(want)!.ctors.map((c) => caseOf(c.tag).value);
+            const type = known.every((x) => typeof x === "string") ? literals(known as string[]) : undefined;
+            const value = type && expr(own, sc, type);
+            if (value && typeKey(typeOf(typed(value, type), sc) ?? tNum) === typeKey(type))
+              return { k: "match", scrut: typed(value, type), arms: stringsOf(type)!.map((v) => ({ tag: literalTag(v), binders: [], body: typed(plain({ ...e, props: e.props.map((p) => (p === tagProp ? { ...p, value: { k: "str", v, at: p.at } as const } : p)) }, sc, want), want) })), at: e.at };
+          }
           if (tagProp && own?.k !== "str" && own?.k !== "bool") return reject("S0118", tagProp.at, `the \`${tagProp.name}\` of a value must be a string literal`, "the case must be known where the value is built");
           if (own?.k === "str" && !isTag(own.v)) return reject("S0118", tagProp!.at, `the tag "${own.v}" is not a name`);
           const seen = new Set<string>();
@@ -1928,6 +2321,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return { k: "let", name, value, type, body: then({ k: "id", name, at }, bind(sc, name, { type })), at };
     };
 
+    const isEmpty = ({ of, empty }: { of: Term; empty: boolean }, at: Span): Term => {
+      const test: Term = { k: "prim", op: "eqPrim", args: [of, { k: "str", v: "" }], at };
+      return empty ? test : { k: "prim", op: "not", args: [test], at };
+    };
+
     /** The string that a value becomes inside another one. */
     const textOf = (t: Term, type: Type | undefined, at: Span): Term => {
       if (type?.k === "str") return t;
@@ -1935,8 +2333,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const say = (v: string): Term => ({ k: "str", v, at });
       if (type?.k === "bool") return { k: "if", cond: t, then: say("true"), else: say("false"), at };
       if (isMaybe(type)) return { k: "match", scrut: t, arms: [{ tag: type.name, binders: [], body: say(plainTag(type.name)) }, { tag: `${type.name}.some`, binders: [["value", "'value"]], body: textOf({ k: "var", name: "'value" }, type.args[0], at) }], at };
-      if (type?.k === "num" || type?.k === "int") return reject("S0113", at, `a \`${type.k === "num" ? "number" : "bigint"}\` inside a string is outside the verifiable subset`, "turning numbers into text is not defined in the calculus", ["pass the text in as a string"]);
-      return reject("S0113", at, "this value inside a string is outside the verifiable subset", "only strings, booleans and what may be missing are turned into text");
+      if (type?.k === "num" || type?.k === "int") return opaque(type.k === "num" ? NUMBER_TEXT : BIGINT_TEXT, [t], at);
+      return reject("S0113", at, "this value inside a string is outside the verifiable subset", "only strings, numbers, booleans and what may be missing are turned into text");
     };
 
     /** The type of the left side of `&&` or `||`, where they are used for their value. */
@@ -2062,8 +2460,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const method = (e: Expr & { k: "call" }, fn: Expr & { k: "member" }, sc: Scope, want: Type | undefined): Term | null => {
       const object = expr(fn.obj, sc);
       const type = typeOf(object, sc);
-      if (type?.k !== "data" || type.name !== LIST) return null;
       const name = fn.name;
+      if (type?.k === "str" || isLiteralType(type)) return name === "toString" && e.args.length === 0 ? convert(object, type, tStr) : onString(e, name, convert(object, type, tStr), sc);
+      if (type?.k === "num" && name === "toFixed") {
+        const digits = e.args[0];
+        // With more digits than it can give it throws.
+        if (e.args.length !== 1 || digits?.k !== "num" || !/^\d+$/.test(digits.text) || Number(digits.text) > 100) return reject("S0110", e.at, "this use of `toFixed` is outside the verifiable subset", "the number of digits has to be written out, from 0 to 100");
+        return opaque(TO_FIXED, [object, expr(digits, sc)], e.at);
+      }
+      if ((type?.k === "num" || type?.k === "int" || type?.k === "bool") && name === "toString" && e.args.length === 0) return textOf(object, type, e.at);
+      if (type?.k !== "data" || type.name !== LIST || !Object.hasOwn(ARRAY_METHODS, name)) return null;
       const elem = type.args[0]!;
       const [first, second] = e.args;
       const takes = ARRAY_METHODS[name]!;
@@ -2130,6 +2536,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const useBinding = (b: Binding, name: string, at: Span): Term => {
       switch (b.k) {
         case "def":
+          if (declaredOpaque.has(b.key)) {
+            const { params, result } = signatureOf(b.key) ?? opaqueSignature(b.key);
+            opaqueTypes.set(`@${b.key}`, { k: "fn", params: params!.map((p) => p.type), result });
+          }
           return { k: "ref", name: b.key, at };
         case "api":
           return reject("S0130", at, `\`${b.name}\` is not a value`, "it must be called");
@@ -2335,7 +2745,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const apiCall = d.k === "const" && d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
       const which = apiCall?.k === "api" ? apiCall.name : null;
       // A law, an axiom or a proof that is written some other way must not go unnoticed.
-      if (d.k === "bad" || (d.k === "const" && which !== "law" && which !== "axiom" && which !== "prove")) {
+      if (d.k === "bad" || (d.k === "const" && which !== "law" && which !== "axiom" && which !== "prove" && which !== "opaque")) {
         const called = new Set([...(m.calls[index] ?? [])].map(apiName));
         const declares = d.k === "bad" && d.callee !== undefined ? apiName(d.callee) : null;
         const short = d.name ?? "(unnamed)";
@@ -2352,6 +2762,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const diag = declares === what && d.k === "bad" ? d.diag : odd(what);
           badLaws.push({ name: keyOf(m.file, short), short, file: m.file, at: diag.at ?? at, whole: d.at, diag, axiom: what === "axiom" });
         }
+        if (called.has("opaque")) badProofs.push({ file: m.file, diag: { code: "L0140", title: "this `opaque` is not declared in a way that is read", at, notes: [], help: ["declare it at the top level: `export const assumed = opaque(name);`"] } });
         if (called.has("prove")) badProofs.push({ file: m.file, diag: declares === "prove" && d.k === "bad" ? d.diag : odd("proof") });
       }
       if (d.k !== "const") continue;
@@ -2379,6 +2790,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             reject("L0120", d.init.at, "`prove` takes a law and its proof", undefined, ["write `prove(laws.name, (x) => ...)`"]);
           for (const name of new Set(methodsIn(body))) if (name === "length" || Object.hasOwn(ARRAY_METHODS, name)) useArray(name === "slice" ? "rest" : name);
           proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt, span: d.at });
+          continue;
+        }
+        if (which === "opaque") {
+          rejected.set(key, { code: "L0111", title: `\`${d.name}\` says what is opaque, and is not a function`, at: d.nameAt, notes: [], help: [] });
           continue;
         }
         if (which === "model" && d.init.k === "call" && (d.init.args.length !== 1 || d.init.args[0]!.k !== "arrow"))
@@ -2501,13 +2916,39 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
   // What is rejected is not part of the program, also when its own text could be read.
   for (const name of rejected.keys()) defs.delete(name);
+  badProofs.push(...badOpaque);
+  for (const key of declaredOpaque.keys())
+    try {
+      opaqueSignature(key);
+    } catch (e) {
+      if (!(e instanceof Reject)) throw e;
+      badProofs.push({ file: key.slice(0, key.lastIndexOf(":")), diag: e.diag });
+    }
+
+  // Opaque functions become parameters of what reaches them.
+  const lifted: Lifted = lift({ datas, defs }, opaqueTypes, opaqueName);
+  const statements = laws.flatMap((l): LawSource[] => {
+    const reached = lifted.reached(l.decl);
+    if (!l.axiom || reached.length === 0) return [{ ...l, decl: lifted.law(l.decl) }];
+    // It would say that it holds for every function there is, and be false.
+    badLaws.push({ name: l.decl.name, short: l.short, file: l.file, at: l.decl.at!, whole: l.decl.at!, axiom: true, diag: { code: "L0141", title: `the axiom \`${l.short}\` is about ${reached.map((n) => `\`${shortName(n)}\``).join(", ")}, which is opaque`, ...(l.decl.at ? { at: l.decl.at } : {}), label: "what an opaque function gives cannot be assumed either", notes: [], help: ["make what it gives a parameter of the law, with a premise about it: `implies(p(text), ...)`"] } });
+    return [];
+  });
+  /** Some function of a type, for what holds for all of them. */
+  const anyFunction = (t: FnType, name: string): Term => {
+    const value = someValue({ datas, defs }, t.result, 6);
+    if (!value) return reject("L0142", { file: "", start: 0, end: 0 }, `a law used here is about \`${shortName(name)}\`, and the law that is proved is not`);
+    return { k: "lam", params: t.params.map((type, i) => ({ name: `'a${i}`, type })), body: value };
+  };
 
   const world: World = {
     scopes,
     datas,
     expr: (file, e, sc, want) => elab(file).expr(e, sc, want),
     typeOf: (file, e, sc) => elab(file).typeOfExpr(e, sc),
-    lawParams: (key) => laws.find((l) => l.decl.name === key)?.decl.params.map((p) => p.type) ?? [],
+    lifted: (law, proof) => lifted.proof(law, proof, new Map(statements.map((l) => [l.decl.name, l.decl] as const)), anyFunction),
+    lawParams: (key) => statements.find((l) => l.decl.name === key)?.decl.params.map((p) => p.type) ?? [],
+    hidden: (key, index) => isOpaque(statements.find((l) => l.decl.name === key)?.decl.params[index]?.name ?? ""),
     lawRef: (file, e) => {
       const b = elab(file).bindingOf(e, new Map());
       return b?.k === "def" ? b.key : null;
@@ -2518,5 +2959,5 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     },
   };
 
-  return { prog: { datas, defs }, read: modules.filter((m) => !m.api).map((m) => m.file), rejected, typeProblem, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
+  return { prog: lifted.prog, opaques: new Map([...declaredOpaque].map(([key, o]) => [`@${key}`, o] as const)), read: modules.filter((m) => !m.api).map((m) => m.file), rejected, typeProblem, laws: statements, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
 };

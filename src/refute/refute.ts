@@ -7,10 +7,11 @@
 // values and fills in only what evaluation asks for. The order is fixed
 // and nothing is random, so the same law always yields the same counterexample.
 
-import { gaveUp, normalizer, rootBlocker } from "../kernel/norm.ts";
+import { gaveUp, normalizer, rootBlocker, type Budget, type Normalizer } from "../kernel/norm.ts";
 import { sha256Hex } from "../claim/sha256.ts";
-import { CONS, LIST, NIL, childrenOf, dataOf, freeVars, numText, subst, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
+import { CONS, LIST, NIL, childrenOf, dataOf, freeVars, isOpaque, numText, subst, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
+import { nativeCall } from "./native.ts";
 
 /** Evaluation steps for one instance, and for the whole search of one law. */
 const INSTANCE_FUEL = 50_000;
@@ -103,7 +104,9 @@ export const literalsOf = (prog: Program, law: LawDecl): Literals => {
  */
 export const searchKey = (rules: readonly string[], statement: string, prog: Program, law: LawDecl): string => {
   const { ints, strings, numbers } = literalsOf(prog, law);
-  return sha256Hex(["nocap-ts-search-v1", ...rules, statement, ints.join(","), JSON.stringify(strings), numbers.map(numText).join(",")].join("\n"));
+  // To the hash of a statement one opaque function is like another. What the search finds is about the real one.
+  const opaque = law.params.filter((p) => isOpaque(p.name)).map((p) => p.name);
+  return sha256Hex(["nocap-ts-search-v1", ...rules, ...opaque, statement, ints.join(","), JSON.stringify(strings), numbers.map(numText).join(",")].join("\n"));
 };
 
 /** One of each in turn, a literal first: the first pass has tried the small values by themselves. */
@@ -170,16 +173,44 @@ export const valuesOf = (prog: Program, type: Type, depth: number, cap: number =
   }
 };
 
+/** How many calls of opaque functions one instance may come to. */
+const MAX_CALLS = 200;
+
+/**
+ * Evaluates, and puts in what the opaque functions of JavaScript really give.
+ * Those of the program cannot be run here: where they matter, nothing is found.
+ */
+export const evaluated = (prog: Program, budget: Budget, body: Term, env: ReadonlyMap<string, Term>, scope?: { has(name: string): boolean }): { readonly n: Normalizer; readonly value: Term } => {
+  const rules = new Map<string, Term>();
+  let value = body;
+  for (let calls = 0; ; calls++) {
+    const n = normalizer(prog, rules, budget, scope);
+    // What is evaluated already goes on from there.
+    value = calls === 0 ? n.norm(body, env) : n.norm(value);
+    const blocker = value.k === "bool" || calls >= MAX_CALLS ? null : rootBlocker(n, value);
+    // A call may be in sight, or be what a folded one waits for.
+    const next = value.k === "bool" || calls >= MAX_CALLS ? null : (nativeCall(value) ?? (blocker && nativeCall(blocker)));
+    if (!next) return { n, value };
+    rules.set(termKey(next.call), next.gives);
+  }
+};
+/** Opaque functions are not chosen: each stands for itself. */
+const asWritten = (law: LawDecl): LawDecl["params"] => law.params.filter((p) => !isOpaque(p.name));
+
 export type Counterexample = { readonly values: readonly (readonly [string, Term])[] };
 
-/** Searches for arguments that make the law's statement evaluate to `false`. */
-export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
+/**
+ * Searches for arguments that make the law's statement evaluate to `false`. A
+ * law with a proof that holds is only looked at `briefly`: one that is false all
+ * the same would be a bug in the kernel.
+ */
+export const refute = (prog: Program, law: LawDecl, briefly = false): Counterexample | null => {
   const seen = new Set<string>();
   const small = search(prog, law, seen);
   if (small) return small;
   const literals = literalsOf(prog, law);
   const named = literals.ints.length + literals.strings.length + literals.numbers.length > 0 ? search(prog, law, seen, literals) : null;
-  return named ?? onDemand(prog, law, literals);
+  return named ?? (briefly ? null : onDemand(prog, law, literals));
 };
 
 /**
@@ -192,7 +223,8 @@ const onDemand = (prog: Program, law: LawDecl, literals: Literals): Counterexamp
   type State = { readonly args: readonly Term[]; readonly unknown: ReadonlyMap<string, { readonly type: Type; readonly depth: number }> };
   let count = 0;
   const fresh = (): string => `?${++count}`;
-  const start = law.params.map((p) => ({ name: fresh(), type: p.type }));
+  const params = asWritten(law);
+  const start = params.map((p) => ({ name: fresh(), type: p.type }));
   // Waiting states by cost: the sum of how far down its list each choice was.
   const waiting: State[][] = [[{ args: start.map((p) => ({ k: "var", name: p.name }) as Term), unknown: new Map(start.map((p) => [p.name, { type: p.type, depth: 0 }])) }]];
   let spent = 0;
@@ -222,8 +254,8 @@ const onDemand = (prog: Program, law: LawDecl, literals: Literals): Counterexamp
     const budget = { fuel: INSTANCE_FUEL };
     const n = normalizer(prog, new Map(), budget);
     const args = state.args.map((a) => n.norm(subst(a, map)));
-    const result = n.norm(law.body, new Map(law.params.map((p, i) => [p.name, args[i]!] as const)));
-    return result.k === "bool" && !result.v ? { values: law.params.map((p, i) => [p.name, args[i]!] as const) } : null;
+    const result = evaluated(prog, budget, law.body, new Map(params.map((p, i) => [p.name, args[i]!] as const))).value;
+    return result.k === "bool" && !result.v ? { values: params.map((p, i) => [p.name, args[i]!] as const) } : null;
   };
 
   for (let cost = 0; cost < waiting.length; cost++)
@@ -233,8 +265,7 @@ const onDemand = (prog: Program, law: LawDecl, literals: Literals): Counterexamp
       const state = waiting[cost]![i]!;
       const budget = { fuel: INSTANCE_FUEL };
       try {
-        const n = normalizer(prog, new Map(), budget, state.unknown);
-        const result = n.norm(law.body, new Map(law.params.map((p, j) => [p.name, state.args[j]!] as const)));
+        const { n, value: result } = evaluated(prog, budget, law.body, new Map(params.map((p, j) => [p.name, state.args[j]!] as const)), state.unknown);
         if (result.k === "bool") {
           if (result.v) continue;
           const found = settled(state);
@@ -265,8 +296,9 @@ const search = (prog: Program, law: LawDecl, seen: Set<string>, literals?: Liter
   const fuel = literals ? LITERAL_FUEL : SEARCH_FUEL;
   let spent = 0;
   let tried = 0;
+  const params = asWritten(law);
   for (let depth = 0; depth <= MAX_DEPTH; depth++) {
-    const choices = law.params.map((p) => valuesOf(prog, p.type, depth, PER_PARAMETER, literals));
+    const choices = params.map((p) => valuesOf(prog, p.type, depth, PER_PARAMETER, literals));
     if (choices.some((c) => c.length === 0)) continue;
     for (const combo of (literals ? fairProduct : product)(choices, MAX_INSTANCES)) {
       if (tried >= MAX_INSTANCES || spent >= fuel) return null;
@@ -280,9 +312,9 @@ const search = (prog: Program, law: LawDecl, seen: Set<string>, literals?: Liter
         if (seen.has(id)) continue;
         seen.add(id);
         tried++;
-        law.params.forEach((p, i) => env.set(p.name, args[i]!));
-        const result = n.norm(law.body, env);
-        if (result.k === "bool" && !result.v) return { values: law.params.map((p, i) => [p.name, args[i]!] as const) };
+        params.forEach((p, i) => env.set(p.name, args[i]!));
+        const result = evaluated(prog, budget, law.body, env).value;
+        if (result.k === "bool" && !result.v) return { values: params.map((p, i) => [p.name, args[i]!] as const) };
       } catch (e) {
         if (!gaveUp(e)) throw e;
       } finally {

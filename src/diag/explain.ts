@@ -8,7 +8,7 @@ import { checkLawProof } from "../kernel/check.ts";
 import { normalizer, rootBlocker } from "../kernel/norm.ts";
 import { armKey, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
 import { show } from "../kernel/show.ts";
-import type { LawDecl, Program, Span, Term, Type } from "../kernel/term.ts";
+import { isOpaque, type LawDecl, type Program, type Span, type Term, type Type } from "../kernel/term.ts";
 import { assignable, synth } from "../kernel/types.ts";
 import { solve } from "../auto.ts";
 
@@ -26,7 +26,7 @@ export type ExplainInput = {
 const TRIAL_FUEL = 200_000;
 const MAX_TRIALS = 400;
 /** What looking for an `auto` may use. One that is written down gets more: recursion can go on giving cases that only induction would end. */
-const AUTO_LIMITS = { steps: 400_000, inside: 18 };
+const AUTO_LIMITS = { steps: 1_000_000, inside: 20 };
 const MAX_INSTANCES = 48;
 /** How many other failing steps a suggestion is checked around. */
 const MAX_OTHERS = 20;
@@ -38,7 +38,8 @@ const sameSpan = (a: Span | undefined, b: Span | undefined): boolean => !!a && !
 const printable = (t: Term): boolean => {
   switch (t.k) {
     case "var":
-      return isIdent(t.name);
+      // A method is written as one, and so is the order of strings. A declared function may have no name in the proof file.
+      return isIdent(t.name) || t.name.startsWith(".") || t.name === "<";
     case "ref":
     case "int":
     case "bool":
@@ -155,7 +156,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   };
 
   const help = (lines: readonly string[], step?: string): ProofFailure => ({ ...f, help: [...f.help, ...lines], ...(step !== undefined ? { step } : {}) });
-  const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
+  const named = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
 
   // ---- a rewrite that goes the wrong way --------------------------------
 
@@ -192,14 +193,17 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     const name = input.lawName(other.name);
     if (name === null) continue;
     const self = other.name === law.name;
-    const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type)));
+    // A law about an opaque function is used at that function. One that this law knows nothing of holds for any.
+    if (other.params.some((p) => isOpaque(p.name) && !ctx.vars.has(p.name))) continue;
+    const varsOf = (type: Type, name?: string): Term[] => (name !== undefined && isOpaque(name) ? [{ k: "var", name }] : named(type));
+    const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type, p.name)));
     const lists = self
       ? // An inductive use must shrink one parameter: try each parameter that has smaller variables.
-        other.params.flatMap((_, i) => (ctx.smaller[i]?.size ? [other.params.map((p, j) => (j === i ? choices[i]! : varsOf(p.type)))] : []))
+        other.params.flatMap((_, i) => (ctx.smaller[i]?.size ? [other.params.map((p, j) => (j === i ? choices[i]! : varsOf(p.type, p.name)))] : []))
       : [choices];
     for (const list of lists)
       for (const args of product(list, MAX_INSTANCES))
-        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.map((a) => show(a, true)).join(", ")})` });
+        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.filter((_, i) => !isOpaque(other.params[i]!.name)).map((a) => show(a, true)).join(", ")})` });
   }
 
   const steps: Step[] = facts.flatMap(({ fact, text }) => [

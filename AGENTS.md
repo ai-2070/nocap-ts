@@ -29,7 +29,7 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | Path | What it is | Trusted |
 | --- | --- | --- |
 | `src/kernel/` | Evaluation, types, termination, proof rules, arithmetic | yes |
-| `src/syntax/` | TypeScript source to core terms | yes |
+| `src/syntax/` | TypeScript source to core terms, with opaque functions as parameters (`lift.ts`) | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
 | `src/auto.ts` | The search behind `auto`; the kernel checks what it finds | no |

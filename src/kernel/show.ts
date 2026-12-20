@@ -1,9 +1,9 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, MISSING, NIL, caseOf, isLiteralTag, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MISSING, NIL, caseOf, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
-export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
+export const shortName = (name: string): string => (name.startsWith("=") ? name.slice(1) : name.slice(name.lastIndexOf(":") + 1));
 
 export const showType = (t: Type): string => {
   switch (t.k) {
@@ -83,7 +83,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
   const go = (t: Term, min: P): string => {
     switch (t.k) {
       case "var":
-        return t.name;
+        return isOpaque(t.name) ? shortName(t.name) : t.name;
       case "ref":
         return shortName(t.name);
       case "int":
@@ -112,8 +112,18 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       }
       case "lam":
         return paren(`(${t.params.map((p) => (ts ? `${p.name}: ${showType(p.type)}` : p.name)).join(", ")}) => ${go(t.body, P.Cond)}`, P.Cond, min);
-      case "app":
-        return `${go(t.fn, P.Atom)}(${t.args.map((a) => go(a, P.Cond)).join(", ")})`;
+      case "app": {
+        const name = t.fn.k === "var" ? t.fn.name : "";
+        if (name === "<" && t.args.length === 2) return paren(`${go(t.args[0]!, P.Cmp)} < ${go(t.args[1]!, P.Add)}`, P.Cmp, min);
+        if (name.startsWith(".")) {
+          // `.replace/ +/g` is the method with a regular expression as its first argument, `.slice#2` the one with two.
+          const slash = name.indexOf("/");
+          const method = name.slice(0, slash < 0 ? undefined : slash).replace(/#\d+$/, "");
+          const given = [...(slash < 0 ? [] : [name.slice(slash)]), ...t.args.slice(1).map((a) => go(a, P.Cond))];
+          return `${go(t.args[0]!, P.Atom)}${method}${name === ".length" ? "" : `(${given.join(", ")})`}`;
+        }
+        return `${go(t.fn, P.Atom)}(${t.args.filter((a) => a.k !== "var" || !isOpaque(a.name)).map((a) => go(a, P.Cond)).join(", ")})`;
+      }
       case "prim": {
         const [a, b] = t.args;
         const bin = (op: string, own: P): string => paren(`${go(a!, own)} ${op} ${go(b!, (own + 1) as P)}`, own, min);

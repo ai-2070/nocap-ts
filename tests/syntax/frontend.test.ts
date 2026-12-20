@@ -53,7 +53,7 @@ test("the gate names what is outside the subset", () => {
     ["export const f = (xs: readonly bigint[]): bigint => xs[0];", "S0116"],
     ["export const f = (xs: readonly bigint[]): bigint => xs[1];", "S0116"],
     ["export const f = (xs: readonly bigint[], ys: readonly bigint[]): readonly bigint[] => [...xs, ...ys];", "ok"],
-    ["export const f = (x: bigint): string => `${x}`;", "S0113"],
+    ["export const f = (x: bigint): string => `${x}`;", "ok"],
     ["export const f = (x: bigint): boolean => x == 1n;", "S0114"],
     ["export const f = (n: Nat): boolean => n === n;", "T0141"],
     ["export const f = (a: string, b: string): string => a + b;", "ok"],

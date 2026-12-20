@@ -27,6 +27,10 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   conditions that are not booleans and array methods: random programs over all of
   them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
+- **That opaque functions are functions.** What `trim` or `toLowerCase` gives is not known to
+  a proof, but it is taken for granted that they always return, and give the same for the
+  same arguments. A function that the program declares with `opaque(...)` is trusted
+  for the same without being read, and every law that reaches it lists it.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to
   which law, and when a law that relies on others counts as proved.
@@ -122,6 +126,8 @@ effects it asks for as values; the shell performs them.
   with more fields, if it is not written as a literal in place. A law says
   nothing about such a value: `eq`, for one, compares all the fields there are.
   Verified code cannot pass one on as the smaller type itself.
+- To the kernel an opaque function is a parameter of every law that reaches it, so a
+  proof about one is a proof for all functions of that type. The kernel has no rule for it.
 - A law over a function parameter holds for functions that always give the same
   answer to the same argument, as verified ones do. It says nothing about a
   function that reads the clock or counts its calls.

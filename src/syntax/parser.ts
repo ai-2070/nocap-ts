@@ -4,7 +4,7 @@
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
-import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type FieldExpr, type Module, type ParamExpr, type PatternField, type Stmt, type TypeExpr } from "./ast.ts";
+import { EFFECTS, MAX_NESTING, Reject, type About, reject, tooDeep, type Decl, type Expr, type FieldExpr, type Module, type ParamExpr, type PatternField, type Stmt, type TypeExpr } from "./ast.ts";
 import { isApiFile } from "./api.ts";
 import { cooked, flatten, lex, type Tok } from "./lexer.ts";
 
@@ -180,10 +180,11 @@ const parser = (file: string, toks: readonly Tok[]) => {
         continue;
       }
       const index = peek();
-      if (index.kind !== "str" && index.text !== "number") unsupportedType(index, "indexed access types other than `T[number]` and `T[\"field\"]`");
+      const at0 = index.kind === "num" && /^\d+$/.test(index.text) && t.k === "name" && t.name === "Parameters";
+      if (index.kind !== "str" && index.text !== "number" && !at0) unsupportedType(index, "indexed access types other than `T[number]` and `T[\"field\"]`");
       i++;
       expect("]");
-      t = { k: "indexed", of: t, index: index.kind === "str" ? index.value : null, at: span(start, prevEnd()) };
+      t = { k: "indexed", of: t, index: index.kind === "str" ? index.value : at0 ? index.text : null, at: span(start, prevEnd()) };
     }
     return t;
   };
@@ -234,7 +235,13 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (["infer", "unique", "new", "abstract", "asserts"].includes(t.text)) unsupportedType(t, `\`${t.text}\` types`);
       i++;
       if (t.text === "true" || t.text === "false") return { k: "boollit", value: t.text === "true", at: at(t) };
-      if (is(".")) unsupportedType(peek(), "qualified type names");
+      if (is(".")) {
+        const what = peek(1).text;
+        if (!["infer", "input", "output"].includes(what) || !is("<", 2) || !is("typeof", 3) || peek(4).kind !== "id" || !is(">", 5)) unsupportedType(peek(), "qualified type names");
+        const name = peek(4).text;
+        i += 6;
+        return { k: "schema", lib: t.text, name, input: what === "input", at: span(start, prevEnd()) };
+      }
       const args: TypeExpr[] = [];
       if (eat("<")) {
         do args.push(parseType());
@@ -324,7 +331,12 @@ const parser = (file: string, toks: readonly Tok[]) => {
     if (t.kind === "punct" && (t.text === "+" || t.text === "~")) reject("S0126", at(t), `the unary operator \`${t.text}\` is outside the verifiable subset`);
     if (t.kind === "id" && (t.text === "await" || t.text === "yield"))
       reject("S0107", at(t), `\`${t.text}\` is outside the verifiable subset`, PURE, ["keep asynchronous code outside the functions that laws mention"]);
-    if (t.kind === "id" && (t.text === "typeof" || t.text === "void" || t.text === "delete"))
+    if (t.kind === "id" && t.text === "typeof") {
+      i++;
+      const arg = level(parseUnary);
+      return { k: "unary", op: "typeof", arg, at: span(t.start, prevEnd()) };
+    }
+    if (t.kind === "id" && (t.text === "void" || t.text === "delete"))
       reject("S0119", at(t), `\`${t.text}\` is outside the verifiable subset`, "types are known statically here", ["test a tagged union with `x.tag === \"name\"`"]);
     return parsePostfix();
   };
@@ -413,7 +425,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
       case "template":
         return readTemplate(t);
       case "regex":
-        return reject("S0113", at(t), "regular expressions are outside the verifiable subset", "write the check as a recursive function");
+        i++;
+        return { k: "regex", text: t.text, at: at(t) };
       case "id": {
         if (t.text === "true" || t.text === "false") {
           i++;
@@ -520,6 +533,14 @@ const parser = (file: string, toks: readonly Tok[]) => {
     const saved = i;
     const savedNesting = nesting;
     const start = peek().start;
+    const header = parseHeader(speculative, saved, savedNesting);
+    if (!header) return null;
+    const body = is("{") ? parseBlock() : parseExpr();
+    return { k: "arrow", ...header, body, at: span(start, prevEnd()) };
+  };
+
+  /** What comes before the body of an arrow function, with the `=>`. */
+  const parseHeader = (speculative: boolean, saved = i, savedNesting = nesting): { tparams: readonly string[]; params: ParamExpr[]; ret?: TypeExpr } | null => {
     let tparams: string[] = [];
     const params: ParamExpr[] = [];
     let ret: TypeExpr | undefined;
@@ -544,8 +565,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       nesting = savedNesting;
       return null;
     }
-    const body = is("{") ? parseBlock() : parseExpr();
-    return { k: "arrow", tparams, params, ...(ret ? { ret } : {}), body, at: span(start, prevEnd()) };
+    return { tparams, params, ...(ret ? { ret } : {}) };
   };
 
   /** The `(params): Ret` part of a `function` declaration. */
@@ -707,7 +727,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     return reject("S0124", e.at, "this statement has no effect in pure code", "only `const`, `if`, `switch` and `return` are statements here");
   };
 
-  return { parseType, parseTypeParams, parseFields, parseExpr, parseArrow, parseArrowHeader, parseBlock, peek, is, eat, expect, ident, at, span, prevEnd, unexpected, done: () => peek().kind === "eof", METHOD_HELP };
+  return { parseType, parseTypeParams, parseFields, parseExpr, parseHeader, parseArrowHeader, parseBlock, peek, is, eat, expect, ident, at, span, prevEnd, unexpected, done: () => peek().kind === "eof", METHOD_HELP };
 };
 
 const KEYWORD_REASON: Record<string, [string, string, string]> = {
@@ -803,6 +823,37 @@ const callsOf = (chunk: readonly Tok[]): ReadonlySet<string> => {
   return out;
 };
 
+/** Words that a function with an answer for every argument, and nothing else, does not have. */
+const HAZARDS = new Set([...EFFECTS, "throw", "await", "async", "yield", "this", "super", "eval", "Function", "Intl", "Temporal"]);
+const HAZARD_METHODS = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString", "toLocaleLowerCase", "toLocaleUpperCase", "localeCompare", "now", "random"]);
+
+const aboutOf = (file: string, code: readonly Tok[]): About => {
+  const chunk = flatten(code).filter((t) => t.kind !== "eof");
+  const found = chunk.find((t, j) => t.kind === "id" && (isPunct(chunk[j - 1], ".", "?.") ? HAZARD_METHODS.has(t.text) : HAZARDS.has(t.text) && !isPunct(chunk[j + 1], ":")));
+  return { text: code.map((t) => t.text).join(" "), ...(found ? { hazard: { what: found.text, at: { file, start: found.start, end: found.end } } } : {}) };
+};
+
+/** The parameters and the result of a function whose body could not be read. */
+const headerOf = (file: string, chunk: readonly Tok[], eof: Tok, at: Span): (Expr & { k: "arrow" }) | undefined => {
+  const p = parser(file, [...chunk, eof]);
+  try {
+    p.eat("export");
+    let header: { tparams: readonly string[]; params: ParamExpr[]; ret?: TypeExpr } | null = null;
+    if (p.eat("function")) {
+      p.ident();
+      const tparams = p.parseTypeParams();
+      header = { tparams, ...p.parseArrowHeader() };
+    } else if (p.eat("const")) {
+      p.ident();
+      if (p.eat("=")) header = p.parseHeader(false);
+    }
+    return header ? { k: "arrow", ...header, body: [], at } : undefined;
+  } catch (e) {
+    if (!(e instanceof Reject || e instanceof RangeError)) throw e;
+    return undefined;
+  }
+};
+
 const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const first = chunk[0]!;
   const last = chunk[chunk.length - 1]!;
@@ -810,7 +861,11 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const eof: Tok = { kind: "eof", text: "", value: "", start: last.end, end: last.end, nl: true };
   const p = parser(file, [...chunk, eof]);
   let name: string | undefined;
-  const bad = (diag: Diagnostic, callee?: string): Decl => ({ k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), casts: castsOf(chunk), diag, at: whole });
+  const about = aboutOf(file, chunk);
+  const bad = (diag: Diagnostic, callee?: string): Decl => {
+    const header = name ? headerOf(file, chunk, eof, whole) : undefined;
+    return { k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), casts: castsOf(chunk), diag, ...(header ? { header } : {}), about, at: whole };
+  };
   try {
     const exported = p.eat("export");
     const kw = p.peek();
@@ -886,7 +941,7 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
       if (p.is(",")) reject("S0121", p.at(p.peek()), "declare one name per `const`");
       p.eat(";");
       if (!p.done()) p.unexpected("expected the end of the declaration");
-      return { k: "const", name, ...(type ? { type } : {}), init, exported, hoisted: false, at: whole, nameAt: p.at(n) };
+      return { k: "const", name, ...(type ? { type } : {}), init, exported, hoisted: false, about, at: whole, nameAt: p.at(n) };
     }
 
     if (kw.text === "function") {
@@ -900,7 +955,7 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
       const body = p.parseBlock();
       if (!p.done()) p.unexpected("expected the end of the function");
       const init: Expr = { k: "arrow", tparams, params: header.params, ...(header.ret ? { ret: header.ret } : {}), body, at: whole };
-      return { k: "const", name, init, exported, hoisted: true, at: whole, nameAt: p.at(n) };
+      return { k: "const", name, init, exported, hoisted: true, about, at: whole, nameAt: p.at(n) };
     }
 
     const reason = Object.hasOwn(KEYWORD_REASON, kw.text) ? KEYWORD_REASON[kw.text] : undefined;
@@ -930,7 +985,7 @@ const withoutDuplicates = (decls: readonly Decl[]): readonly Decl[] => {
     if ((d.k !== "const" && d.k !== "type") || count.get(`${d.k} ${d.name}`)! < 2) return d;
     const callee = d.k === "const" && d.init.k === "call" && d.init.fn.k === "id" ? d.init.fn.name : undefined;
     const at = d.k === "const" ? d.nameAt : d.at;
-    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], casts: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, at: d.at };
+    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], casts: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, about: d.k === "const" ? d.about : { text: "" }, at: d.at };
   });
 };
 

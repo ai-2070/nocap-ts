@@ -5,10 +5,9 @@
 import { expect, test } from "bun:test";
 import { eq } from "../../lib/nocap-ts.ts";
 import { admit } from "../../src/kernel/check.ts";
-import { normalizer } from "../../src/kernel/norm.ts";
 import { show } from "../../src/kernel/show.ts";
-import { CONS, NIL, caseOf, isLiteralTag, isSome, type Term } from "../../src/kernel/term.ts";
-import { valuesOf } from "../../src/refute/refute.ts";
+import { CONS, NIL, caseOf, isLiteralTag, isOpaque, isSome, type Term } from "../../src/kernel/term.ts";
+import { evaluated, valuesOf } from "../../src/refute/refute.ts";
 import { elaborate } from "../../src/syntax/elaborate.ts";
 import { parseModule } from "../../src/syntax/parser.ts";
 
@@ -29,6 +28,7 @@ export interface User extends Base { nick?: string; boss: Base | null; tags: str
 export type Slim = Pick<User, "id" | "nick">;
 export type Loose = Partial<Base>;
 export type Both = Shape & { extra: boolean };
+const WORD = /b$/i;
 export const NAMES: Readonly<Record<Role, string>> = { a: "Ann", b: "", c: "Cy" };
 `;
 const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
@@ -64,7 +64,7 @@ const path = (vs: readonly V[]): V => {
 const lits = ['"a"', '"b"', '"c"', '""', '"box"', '"d"'];
 const test1 = (d: number, vs: readonly V[]): string => {
   const p = path(vs);
-  switch (d > 0 && ri(3) === 0 ? 10 + ri(4) : ri(d <= 0 ? 7 : 16)) {
+  switch (d > 0 && ri(3) === 0 ? 10 + ri(6) : ri(d <= 0 ? 7 : 18)) {
     case 0: return p.n;
     case 1: return `!${p.n}`;
     case 2: return `${p.n} ${pick(["===", "!=="])} ${pick(lits)}`;
@@ -78,6 +78,8 @@ const test1 = (d: number, vs: readonly V[]): string => {
     case 10: return `(ROLES as readonly string[]).includes(${val(d - 1, "string", vs)})`;
     case 11: return `${val(d - 1, "string[]", vs)}.${pick(["some", "every"])}((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`;
     case 12: return `eq(${val(d - 1, p.t, vs)}, ${p.n})`;
+    case 14: return `${val(d - 1, "string", vs)} ${pick(["<", ">", "<=", ">="])} ${val(d - 1, "string", vs)}`;
+    case 15: return pick([`/^[a-c]x?/.test(${val(d - 1, "string", vs)})`, `WORD.test(${val(d - 1, "string", vs)})`, `${val(d - 1, "string", vs)}.${pick(["startsWith", "endsWith", "includes"])}(${pick(lits)})`, `Number.${pick(["isInteger", "isFinite", "isNaN", "isSafeInteger"])}(${val(d - 1, "number", vs)})`]);
     case 13: return `${val(d - 1, "User[]", vs)}.some(({ role, nick = "z" }) => ${test1(d - 1, [...vs.filter((v) => v.n !== "role" && v.n !== "nick"), { n: "role", t: "Role" }, { n: "nick", t: "string" }])})`;
     default: return `(${p.n}) ${pick(["===", "!=="])} ${val(d - 1, p.t, vs)}`;
   }
@@ -96,14 +98,14 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
   const go = (u: string): string => val(d - 1, u, vs);
   switch (b) {
     case "Role": return pick(['"a"', '"b"', '"c"', '("b" as const)', "ROLES[0]"]);
-    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
+    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? pick([`${go("string")}.length`, `${go("string")}.indexOf("b")`, `Number(${go("string")})`, `parseInt(${go("string")}, 10)`]) : "7", d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
     case "boolean": return d > 0 ? pick([test1(d - 1, vs), "true", "false"]) : "true";
     case "string":
       if (d <= 0) return pick(lits);
-      return pick([pick(lits), `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean"]))})`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`]);
+      return pick([pick(lits), `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean", "number", "number | null"]))})`, `${go("string")}.${pick(["trim()", "toUpperCase()", "slice(1)", "slice(-1)", "slice(0, 2)", "replace(\"a\", \"$&!\")", "replace(/[ab]/g, \"-\")", "padStart(3, \"0\")", "charAt(0)"])}`, `\`n\${${go("number")}}\``, `(${go("number")}).toFixed(1)`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`]);
     case "string[]":
       if (d <= 0) return pick(["[]", '["a"]', '["", "b"]']);
-      return pick([`[${go("string")}, ...${go("string[]")}]`, `[...${go("string[]")}, ${go("string")}]`, `${go("string[]")}.map((s) => ${val(d - 1, "string", [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.filter((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("User[]")}.map((u) => ${val(d - 1, "string", [...vs, { n: "u", t: "User" }])})`, `${go("string[]")}.concat(${go("string[]")})`, `${go("string[]")}.slice(1)`, `${go("string[]")}.flatMap((s) => [s, ${go("string")}])`]);
+      return pick([`[${go("string")}, ...${go("string[]")}]`, `[...${go("string[]")}, ${go("string")}]`, `${go("string[]")}.map((s) => ${val(d - 1, "string", [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.filter((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("User[]")}.map((u) => ${val(d - 1, "string", [...vs, { n: "u", t: "User" }])})`, `${go("string[]")}.concat(${go("string[]")})`, `${go("string[]")}.slice(1)`, `${go("string")}.split(${pick(['"a"', '""', "/x|b/"])})`, `${go("string[]")}.flatMap((s) => [s, ${go("string")}])`]);
     case "Role[]": return pick(["[]", '["a", "b"]', `[${val(d - 1, "Role", vs)}]`]);
     case "User[]": return pick(["[]", `[${val(d - 1, "User", vs)}]`, `[${val(d - 1, "User", vs)}, ${val(d - 1, "User", vs)}]`]);
     default:
@@ -190,15 +192,17 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const { prog } = admit(elaborate([parseModule("m.ts", HEAD + fns.map((f) => f.src).join("\n"))]).prog);
       const good = fns.filter((f) => prog.defs.has(`m.ts:${f.name}`));
       kept += good.length;
-      const js = strip.transformSync([...HEAD.split("\n").filter((l) => l.startsWith("export const")), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
+      const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", "!p", "({ role", ", ...", "{ ..."]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ..."]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
-        const lists = def.params!.map((p) => valuesOf(prog, p.type, 4, 40));
+        // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
+        const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));
+        const opaque = def.params!.filter((p) => isOpaque(p.name)).map((p): Term => ({ k: "var", name: p.name }));
         for (let k = 0; k < 16; k++) {
           const args = lists.map(pick);
-          const core = toJs(normalizer(prog, new Map(), { fuel: 100_000 }).norm({ k: "app", fn: { k: "ref", name: def.name }, args }));
+          const core = toJs(evaluated(prog, { fuel: 400_000 }, { k: "app", fn: { k: "ref", name: def.name }, args: [...args, ...opaque] }, new Map()).value);
           const given = args.map((a) => thin(toJs(a)));
           const real = mod[f.name]!(...given);
           if (typeof core !== typeof real || !eq(core, real)) throw new Error(`${f.src}\nfor ${JSON.stringify(given)}: core gives ${JSON.stringify(core)}, Bun gives ${JSON.stringify(real)}`);

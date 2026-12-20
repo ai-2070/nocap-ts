@@ -57,6 +57,13 @@ test("ordinary TypeScript is read", () => {
     "export const LIMIT = 3;\nexport const f = (n: number) => n > LIMIT;",
     "export const ITEMS = [{ key: \"a\", n: 1 }, { key: \"b\", n: 2 }] as const;\nexport type Key = (typeof ITEMS)[number][\"key\"];\nexport const f = (k: Key): boolean => ITEMS.some((i) => i.key === k);",
     "export function f(x: string, y?: string): string { return y ?? x; }",
+    "(n: number, b: bigint): string => `${n} of ${b}`",
+    "(s: string): string => s.trim().toLowerCase().replace(/[^a-z]+/gu, \" \").slice(0, 10)",
+    "const DAY = /^\\d{4}$/;\nexport const f = (s: string): boolean => DAY.test(s) && s <= \"2026\";",
+    "(s: string): string[] => s.split(\",\").map((x) => x.trim()).filter((x) => x.length > 0)",
+    "(s: string): number => Number(s) + parseInt(s, 10) + s.length",
+    "(n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(2))",
+    "(r: Role): boolean => r.startsWith(\"a\") || r > \"b\"",
   ];
   expect(fine.map((f) => [f, read(f)])).toEqual(fine.map((f) => [f, "ok"]));
 });
@@ -65,6 +72,8 @@ test("what would mean something else than it says is refused", () => {
   const bad: [string, string][] = [
     // `&&` gives its left side, which is no boolean here.
     ["(x: string | null, b: boolean): boolean => x && b", "S0120: the left side of `&&` is not a boolean, and the result is used as a value"],
+    // With a boolean on the left JavaScript adds numbers here.
+    ["(p: { b: boolean }): string => (p.b ?? \"x\") + 1", "T0100: mismatched types"],
     // An optional field that is there, and `undefined`, replaces the value before it.
     ["(u: User): User => ({ nick: \"a\", ...u })", "S0118: `nick` may be missing in what is spread here, and has a value already"],
     ["(u: User): string => u.nick!", "S0108: the non-null assertion `!` is outside the verifiable subset"],
@@ -75,7 +84,13 @@ test("what would mean something else than it says is refused", () => {
     // Objects are compared by identity, and `NaN` is in an array that holds it.
     ["(xs: Base[], x: Base): boolean => xs.includes(x)", "S0110: `includes` is only read on arrays of strings, bigints and booleans"],
     ["(xs: number[], x: number): boolean => xs.includes(x)", "S0110: `includes` is only read on arrays of strings, bigints and booleans"],
-    ["(n: number): string => `${n}`", "S0113: a `number` inside a string is outside the verifiable subset"],
+    // With `g` the answer depends on where the last call ended.
+    ["const RE = /a/g;\nexport const f = (s: string): boolean => RE.test(s);", "S0113: this use of a regular expression is outside the verifiable subset"],
+    ["(s: string): string[] => s.split(/(a)/)", "S0110: this use of `split` is outside the verifiable subset"],
+    ["(s: string): string => s.replace(\"a\", (x) => x)", "S0110: `replace` with a function is outside the verifiable subset"],
+    ["(n: number): string => n.toFixed(101)", "S0110: this use of `toFixed` is outside the verifiable subset"],
+    ["(s: string): string => s.repeat(-1)", "S0110: the method `repeat` is outside the verifiable subset"],
+    ["(s: string): number => s.localeCompare(\"a\")", "S0110: the method `localeCompare` is outside the verifiable subset"],
     ["(b: Base): string => `${b}`", "S0113: this value inside a string is outside the verifiable subset"],
     // Through these other code could change the constant.
     ["export const LIST = [\"a\"];\nexport const f = (): string => LIST[0] ?? \"\";", "S0202: "],

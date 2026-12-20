@@ -25,7 +25,6 @@ test("everything that keeps a function out is reported at once", () => {
     "5: `==` is outside the verifiable subset",
     "5: `throw` is outside the verifiable subset",
     "5: `new` is outside the verifiable subset",
-    "6: the method `trim` is outside the verifiable subset",
     "6: `as` is outside the verifiable subset",
     "6: `any` is outside the verifiable subset",
   ]);

@@ -3,7 +3,7 @@
 // whole files, and the project runs it over its own source.
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
-import { EFFECTS } from "./elaborate.ts";
+import { EFFECTS } from "./ast.ts";
 import { flatten, lex } from "./lexer.ts";
 
 /** Further globals whose result depends on more than the arguments, or that run text as code. */

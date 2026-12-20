@@ -56,7 +56,9 @@ declared with `type` or `interface`, or written in place:
 - `Readonly`, `Partial`, `Required`, `Pick`, `Omit`, `A & B` of object types, `keyof T`,
   `T["field"]`, and `Record<K, V>` where `K` is made of string literals.
 - `(typeof NAMES)[number]` for `const NAMES = ["a", "b"] as const`, also
-  `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`.
+  `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`. `Parameters<typeof f>[0]` and
+  `ReturnType<typeof f>`, which are handy in laws.
+- `z.infer<typeof schema>`, for a schema of zod made of the usual builders.
 - `x is T` as a result is `boolean`. What a type parameter `extends` is not used.
 - In `T | null` the `T` cannot be a type parameter. Object types with the same
   fields are one type. One with more fields does not pass for one with fewer.
@@ -78,8 +80,7 @@ Expressions: literals, `+ - *` and `< <= > >=` on bigint and on number, `/ %` on
 field, `c ? a : b`, calls, arrow functions, object literals with `...spread`, array literals
 with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisfies`,
 `as const` and `as readonly T[]`. Strings are joined with `+`, a template literal or
-`concat(a, b)`; strings, booleans and what may be missing can stand in `${ }`, numbers
-cannot yet.
+`concat(a, b)`, and numbers, booleans and what may be missing can stand in `${ }`.
 
 - A condition can be a value of any type, and counts as false as in JavaScript: `""`, `0`,
   `NaN`, `null`, `undefined`. `a || b` gives `a` or `b`. For the value of `a && b`, `a` must be a
@@ -119,10 +120,45 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods of strings and other objects, methods that change an array (`push`, `sort`),
-`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, regular expressions, and every
+methods that change an array (`push`, `sort`), other methods of objects,
+`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, and every
 global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
 write instead.
+
+## What is not looked into
+
+Most code that a rule is in also makes texts. The functions of JavaScript that do
+this are opaque: the verifier knows what they take and give, and nothing else.
+
+    export const reply = (s: string, n: number): Reply =>
+      s.trim() === "" || n > 3 ? { kind: "skip" } : { kind: "send", text: `${s.trim()} (${n})` };
+
+A law about `reply` is proved for whatever `trim` gives, so it also holds for what it
+really gives. `s.trim() === s.trim()` is provable and `s.trim().trim() === s.trim()` is not.
+Whether a string is empty is known without them: `s === ""`, `if (s)`, `s.length > 0`.
+
+- On strings: `trim`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `includes`, `indexOf`,
+  `slice`, `substring`, `charAt`, `at`, `padStart`, `padEnd`, `split`, `replace`, `replaceAll`, `length`, and the
+  order `a < b`. `replace`, `split` and `search` take regular expressions, and so does
+  `/.../.test(s)`, where neither has a flag that makes one call depend on the last.
+- `${n}`, `String(n)` and `n.toFixed(2)` for numbers, `Number(s)`, `parseFloat(s)` and
+  `parseInt(s, 10)`. `Number.isInteger` and the like are read exactly.
+
+A function of your own can be opaque too, whatever it is written with. Say so next
+to the laws:
+
+    export const assumed = opaque(normalize, describe);
+
+It needs types for its parameters and its result. Every law that reaches one lists it
+under `axioms`, because the law rests on it being a function of its arguments that
+always returns and never throws. Nothing checks that, except that the function does not
+itself mention `throw`, `await`, `Date`, `Math.random` and the like. `--deny-axioms` refuses
+such laws. An axiom cannot be about an opaque function: give the law a premise.
+
+Counterexamples are looked for with what JavaScript's own functions really give. Where a
+law hangs on one of yours, none is found.
+
+## Recursion
 
 Recursion must get smaller. Every recursive call passes, in one fixed
 parameter, either
@@ -348,8 +384,9 @@ of its parameters, and on the literals that it and its code mention, with the
 numbers next to them; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
-proved. `axioms` lists the models a law's statement mentions and the axioms
-its proof rests on. `claim` is a hash of the
+proved. `axioms` lists the models a law's statement mentions, the functions declared
+opaque that it reaches, and the axioms its proof rests on; `opaque` the functions of
+JavaScript whose results it does not depend on. `claim` is a hash of the
 calculus, the statement with every definition it mentions, and those axioms; it does not change when code is reformatted
 or renamed, and it changes when any rule or definition does. To catch a law
 that stops being proved, save a report and pass it back with
@@ -363,6 +400,7 @@ proved now (`K0002`) or if the report was made under other rules (`K0001`).
 - `L....` laws and proof files: missing proof, not a proof, not a law.
 - `R0001` the law is false: a counterexample is given.
 - `A....` axioms: `A0001` used under `--deny-axioms`, `A0002` false, `A0003`
-  proves a false law.
+  proves a false law, `A0004` an opaque function under `--deny-axioms`. `L014.` what
+  cannot be opaque.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
   facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith, `P08..` auto.

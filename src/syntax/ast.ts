@@ -17,9 +17,18 @@ export type TypeExpr =
   | { readonly k: "boollit"; readonly value: boolean; readonly at: Span }
   /** `typeof name` */
   | { readonly k: "typeof"; readonly name: string; readonly at: Span }
+  /** `z.infer<typeof name>`: what a schema of zod gives, or with `input` what it takes. */
+  | { readonly k: "schema"; readonly lib: string; readonly name: string; readonly input: boolean; readonly at: Span }
   | { readonly k: "keyof"; readonly of: TypeExpr; readonly at: Span }
   /** `T[number]` when `index` is null, or `T["field"]` */
   | { readonly k: "indexed"; readonly of: TypeExpr; readonly index: string | null; readonly at: Span };
+
+/** Names of the surroundings that a program can act on, or that answer differently from one call to the next. */
+export const EFFECTS = new Set([
+  "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
+  "setImmediate", "queueMicrotask", "performance", "crypto", "localStorage", "sessionStorage", "navigator", "XMLHttpRequest",
+  "WebSocket", "Deno", "alert", "prompt", "Worker", "Promise",
+]);
 
 /** A field of an object type. `from` is the file whose names its type uses, when that is another one. */
 export type FieldExpr = { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly from?: string; readonly at: Span };
@@ -44,8 +53,9 @@ export type Expr =
   | { readonly k: "num"; readonly text: string; readonly at: Span }
   | { readonly k: "str"; readonly v: string; readonly at: Span }
   | { readonly k: "bool"; readonly v: boolean; readonly at: Span }
+  | { readonly k: "regex"; readonly text: string; readonly at: Span }
   | { readonly k: "id"; readonly name: string; readonly at: Span }
-  | { readonly k: "unary"; readonly op: "!" | "-"; readonly arg: Expr; readonly at: Span }
+  | { readonly k: "unary"; readonly op: "!" | "-" | "typeof"; readonly arg: Expr; readonly at: Span }
   | { readonly k: "binary"; readonly op: string; readonly l: Expr; readonly r: Expr; readonly at: Span; readonly opAt: Span }
   | { readonly k: "cond"; readonly c: Expr; readonly t: Expr; readonly e: Expr; readonly at: Span }
   | { readonly k: "call"; readonly fn: Expr; readonly args: readonly Expr[]; readonly at: Span }
@@ -82,14 +92,17 @@ export type Decl =
   /** A `typeOnly` name is gone at run time, so it names no value. */
   | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string; readonly typeOnly: boolean }[]; readonly star?: string; readonly at: Span }
   | { readonly k: "type"; readonly name: string; readonly tparams: readonly string[]; readonly type: TypeExpr; readonly exported: boolean; readonly at: Span }
-  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; /** Declared with `function`: it exists before the module runs, and can be assigned to. */ readonly hoisted: boolean; readonly at: Span; readonly nameAt: Span }
+  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; /** Declared with `function`: it exists before the module runs, and can be assigned to. */ readonly hoisted: boolean; readonly about: About; readonly at: Span; readonly nameAt: Span }
   /**
    * A declaration outside the subset. It can be skipped unless a law mentions
    * it. `binds` are all the names it may declare, and `changes` the names
    * declared elsewhere that it may give another meaning. `casts` are the names
    * it uses under another type, which takes `readonly` and `const` off them.
    */
-  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly casts: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
+  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly casts: readonly string[]; readonly diag: Diagnostic; /** The parameters and the result, when it is a function and those could be read. */ readonly header?: Expr & { readonly k: "arrow" }; readonly about: About; readonly at: Span };
+
+/** What can be said about a declaration without reading it: its text, and something in it that a pure function does not have. */
+export type About = { readonly text: string; readonly hazard?: { readonly what: string; readonly at: Span } };
 
 /**
  * Declarations nested deeper than this are refused, so that every later pass

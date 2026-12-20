@@ -14,6 +14,7 @@ import {
   NIL,
   TRUE,
   dataOf,
+  isOpaque,
   isValue,
   plainTag,
   prim,
@@ -142,7 +143,8 @@ export const rulesOf = (E: ProofEnv, ctx: Ctx): RuleSet => {
 
 export const scopeNotes = (ctx: Ctx, facts?: readonly Term[]): Note[] => {
   const notes: Note[] = [];
-  if (ctx.vars.size) notes.push({ label: "in scope", text: [...ctx.vars].map(([n, t]) => `${n}: ${showType(t)}`).join(", ") });
+  const vars = [...ctx.vars].filter(([n]) => !isOpaque(n));
+  if (vars.length) notes.push({ label: "in scope", text: vars.map(([n, t]) => `${n}: ${showType(t)}`).join(", ") });
   ctx.hyps.forEach((h, i) => notes.push({ label: "fact", text: `${h.name}: ${show(facts?.[i] ?? h.term)}` }));
   return notes;
 };

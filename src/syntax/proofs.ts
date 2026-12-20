@@ -51,6 +51,10 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     if (e.k === "id" && hyps.has(e.name)) return { k: "hyp", name: e.name, at: e.at };
     if (e.k === "call") {
       const key = world.lawRef(file, e.fn);
+      const takes = key === null ? [] : world.lawParams(key);
+      const own = takes.filter((_, i) => !world.hidden(key!, i)).length;
+      // The kernel counts the opaque functions too, which the proof does not write.
+      if (key !== null && own < takes.length && e.args.length !== own) return reject("P0303", e.at, `this law takes ${own} argument(s), found ${e.args.length}`);
       if (key !== null) return { k: "law", name: key, args: e.args.map((a, i) => world.expr(file, a, scope, world.lawParams(key)[i])), at: e.at };
     }
     if (world.lawRef(file, e) !== null)
@@ -160,5 +164,5 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     return reject("L0301", e.at, "this is not a proof", "a proof is built only from the proof forms", [`the forms are ${FORMS}`]);
   };
 
-  return { names, proof: proof(src.body.body as Expr, sc, new Set()), autos };
+  return { names, proof: world.lifted(law, proof(src.body.body as Expr, sc, new Set())), autos };
 };

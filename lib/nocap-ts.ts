@@ -92,6 +92,14 @@ export const cases = <T>(_scrutinee: T, _arms: ArmsOf<T>): Proof => term("cases"
 export const model = <F extends (...args: never[]) => unknown>(describe: F): F => describe;
 
 /**
+ * Says that functions are not to be looked into: `export const assumed = opaque(f);`.
+ * Laws can then mention them whatever they are written with, and are proved for
+ * anything that they may give. Each law that does lists them: it rests on their
+ * being pure, always returning and never throwing, which nothing checks.
+ */
+export const opaque = (..._functions: readonly ((...args: never[]) => unknown)[]): { readonly opaque: true } => ({ opaque: true });
+
+/**
  * Structural equality: the two values are the same value. In verified code,
  * `===` is only for bigint, boolean, string and number, and on numbers it is
  * the IEEE comparison, which is not the same thing.

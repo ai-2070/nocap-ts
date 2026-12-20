@@ -113,6 +113,13 @@ export const caseOf = (tag: string): { readonly field: string; readonly value: s
   return { field: named[1]!, value: named[2] === "=" ? value === "true" : value };
 };
 
+/**
+ * The names of opaque functions: `.trim` for a method, `=String` for a function
+ * of the language, `@file:name` for one of the program, and `<` on strings. No name
+ * in a program starts with any of these.
+ */
+export const isOpaque = (name: string): boolean => /^[.=@<]/.test(name);
+
 /** A tag as the source writes it: `admin`, `null`, `some`. */
 export const plainTag = (tag: string): string => (isLiteralTag(tag) ? (JSON.parse(tag) as string) : tag.startsWith("?") ? tag.slice(isSome(tag) ? tag.length - 4 : 1) : String(caseOf(tag).value));
 

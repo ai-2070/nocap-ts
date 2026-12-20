@@ -6,8 +6,7 @@
 // was rejected, and stays rejected whatever is found. It may miss things.
 
 import type { Span } from "../kernel/term.ts";
-import { Reject } from "../syntax/ast.ts";
-import { EFFECTS } from "../syntax/elaborate.ts";
+import { EFFECTS, Reject } from "../syntax/ast.ts";
 import { lex, type Tok } from "../syntax/lexer.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 
@@ -22,13 +21,9 @@ const METHODS: Readonly<Record<string, string>> = {
   sort: "write the sort as a recursive function, so that laws can talk about it",
   reverse: "call `reverse(xs)` from the prelude",
   forEach: "return a new value instead of acting on each element",
-  split: "strings cannot be taken apart here",
-  trim: "strings cannot be taken apart here",
-  toLowerCase: "strings cannot be taken apart here",
-  toUpperCase: "strings cannot be taken apart here",
-  startsWith: "strings cannot be taken apart here",
-  endsWith: "strings cannot be taken apart here",
-  toString: "conversions to string are not in the subset yet",
+  exec: "say what the text has to look like with `/.../.test(text)`",
+  match: "say what the text has to look like with `/.../.test(text)`",
+  localeCompare: "it depends on the language of the machine: compare with `<`",
 };
 
 type Found = readonly [code: string, title: string, label?: string, help?: string];
@@ -95,15 +90,22 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     return is(end + 1, "=>") || is(i - 1, "function") || is(i - 2, "function") || (is(end + 1, ":") && toks.slice(end + 2).some((t) => t.text === "=>") && !is(i - 1, "if", "while", "for", "switch"));
   };
 
+  /** Does a comparison follow the name, or the field of one, that starts at `i`? */
+  const comparedAt = (i: number): boolean => {
+    let j = i + 1;
+    while (is(j, ".", "?.")) j += 2;
+    return is(j, "===", "!==");
+  };
+
   toks.forEach((t, i) => {
     const field = is(i - 1, ".", "?.");
     const key = is(i + 1, ":") && (is(i - 1, "{", ",", ";", "readonly") || (t.nl && is(inside[i]!, "{")));
     if (t.kind === "template" && tok(i - 1)?.kind === "id" && !t.nl && !is(i - 1, "return", "case", "typeof", "in", "of")) add(i, ["S0113", "tagged templates are outside the verifiable subset"]);
-    if (t.kind === "regex") add(i, ["S0113", "regular expressions are outside the verifiable subset", "write the check as a recursive function"]);
+    if (t.kind === "regex" && !(is(i + 1, ".") && is(i + 2, "test")) && !(is(i - 1, "(") && is(i - 2, "replace", "replaceAll", "split", "search"))) add(i, ["S0113", "a regular expression as a value is outside the verifiable subset", "read are `/a/.test(text)`, and one given to `replace`, `split` or `search`"]);
     if (t.kind === "id" && field && is(i + 1, "(") && Object.hasOwn(METHODS, t.text)) add(i, ["S0110", `the method \`${t.text}\` is outside the verifiable subset`, "methods are not defined in the calculus", METHODS[t.text]]);
     if (t.kind === "id" && !field && !key) {
       // `as const` and `as readonly T[]` are read.
-      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "as" && is(i + 1, "const", "readonly")) && !(t.text === "typeof" && is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";"))) add(i, WORDS[t.text]!);
+      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "as" && is(i + 1, "const", "readonly")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
       if (["==", "!="].some((op) => is(i + 1, op)) && !is(i + 2, "null", "undefined")) add(i + 1, ["S0114", `\`${tok(i + 1)!.text}\` ${OUTSIDE}`, "loose equality converts its operands", `use \`${tok(i + 1)!.text}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
       if ((t.text === "any" || t.text === "unknown") && is(i - 1, ":", "<", "|", "=>", "readonly")) add(i, WORDS[t.text]!);
       if (EFFECTS.has(t.text)) add(i, ["S0111", `\`${t.text}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", "do input and output outside the functions that laws mention, and pass the data in as arguments"]);

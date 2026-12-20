@@ -159,7 +159,7 @@ const perform = (job: Job): Done => {
     const report = doctor(job.files, job.doctor, job.resolutions);
     return { ok: true, out: job.text ? renderDoctor(report) : JSON.stringify(report, null, 2) };
   }
-  const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms };
+  const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms, autos: new Map() };
   // Every step of `--fix` checks the same laws again.
   const known = new Set(job.known);
   const searched = new Set<string>();
