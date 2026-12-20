@@ -18,6 +18,8 @@ export type Type =
 export type NumOp =
   | "fadd" | "fsub" | "fmul" | "fdiv" | "fmod" | "fneg"
   | "flt" | "fle" | "feq"
+  /** Are both whole numbers that a float holds exactly, and their neighbours too: `Number.isSafeInteger`? */
+  | "fsafe"
   | "ffloor" | "fceil" | "ftrunc" | "fround" | "fabs" | "fsign" | "fsqrt" | "fmin" | "fmax";
 
 export type PrimOp = "add" | "sub" | "mul" | "neg" | "lt" | "le" | "eq" | "eqPrim" | "not" | "concat" | NumOp;
@@ -98,8 +100,30 @@ export const isSome = (tag: string): boolean => tag.startsWith("?") && tag.endsW
 export const literalTag = (value: string): string => JSON.stringify(value);
 export const isLiteralTag = (tag: string): boolean => tag.startsWith('"');
 
+/**
+ * The field that tells the cases of a union apart need not be called `tag`.
+ * Another name becomes part of the tag, `kind:a`, or `ok=true` for a boolean, so
+ * that `{ kind: "a" }` is never taken for `{ tag: "a" }`.
+ */
+export const caseTag = (field: string, value: string | boolean): string => (typeof value === "boolean" ? `${field}=${value}` : field === "tag" ? value : `${field}:${value}`);
+const CASE = /^([\p{ID_Start}_$][\p{ID_Continue}$]*)([:=])/u;
+/** The field of an object that its tag was written in, and what it holds there. */
+export const caseOf = (tag: string): { readonly field: string; readonly value: string | boolean } => {
+  const named = CASE.exec(tag);
+  if (!named) return { field: "tag", value: tag };
+  const value = tag.slice(named[0].length);
+  return { field: named[1]!, value: named[2] === "=" ? value === "true" : value };
+};
+
+/**
+ * The names of opaque functions: `.trim` for a method, `=String` for a function
+ * of the language, `@file:name` for one of the program, and `<` on strings. No name
+ * in a program starts with any of these.
+ */
+export const isOpaque = (name: string): boolean => /^[.=@<]/.test(name);
+
 /** A tag as the source writes it: `admin`, `null`, `some`. */
-export const plainTag = (tag: string): string => (isLiteralTag(tag) ? (JSON.parse(tag) as string) : tag.startsWith("?") ? tag.slice(isSome(tag) ? tag.length - 4 : 1) : tag);
+export const plainTag = (tag: string): string => (isLiteralTag(tag) ? (JSON.parse(tag) as string) : tag.startsWith("?") ? tag.slice(isSome(tag) ? tag.length - 4 : 1) : String(caseOf(tag).value));
 
 export const tInt: Type = { k: "int" };
 export const tBool: Type = { k: "bool" };

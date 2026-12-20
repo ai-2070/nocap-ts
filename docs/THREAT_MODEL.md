@@ -23,8 +23,14 @@ counterexample is a concrete input on which the statement evaluates to `false`.
 - **The front end** (`src/syntax/`): proofs are about the core terms it
   produces. If it misreads TypeScript, a law is proved about the wrong
   program. It reads string unions, `null` and optional fields as data, which is a
-  larger step than the rest: random programs over them are run in both. A test compares the core interpreter with Bun on the examples and
+  larger step than the rest, and so is what it makes of `?.`, `||`, spread, defaults,
+  conditions that are not booleans and array methods: random programs over all of
+  them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
+- **That opaque functions are functions.** What `trim` or `toLowerCase` gives is not known to
+  a proof, but it is taken for granted that they always return, and give the same for the
+  same arguments. A function that the program declares with `opaque(...)` is trusted
+  for the same without being read, and every law that reaches it lists it.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to
   which law, and when a law that relies on others counts as proved.
@@ -36,8 +42,9 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   its `exports`. Nothing checks that they agree. For the prelude, the build takes
   the types off and changes nothing else.
 
-Not trusted: the explainer, the counterexample search and the renderer. None
-of them can turn a law into `proved`. The author of a proof is not trusted
+Not trusted: the explainer, the search behind `auto`, the counterexample search
+and the renderer. None of them can turn a law into `proved`: what `auto` finds is
+a proof like any other, and the kernel checks all of it. The author of a proof is not trusted
 either: a proof is data, it is never run, and it cannot add assumptions.
 
 ## Programs with effects
@@ -66,6 +73,15 @@ effects it asks for as values; the shell performs them.
 - **Tags identify effects.** The shell picks a handler by tag. Joining two
   libraries that use the same tag is an error; a handler registered under the
   wrong tag is not something the verifier can see.
+
+## Tests
+
+`nocap-ts test` runs the project's code, which `check` never does. Its report says
+`tested` for a law that returned `true` on the values tried, which is evidence and not
+a proof. Its `tool` is `nocap-ts test`, so `--against` does not take it for a report of
+`check`, and nothing in `check` reads it. It is not trusted: `src/tested.ts` can make
+neither verdict. It is only as deterministic as the code that it runs; a run that does
+not return within 5 s is stopped by the clock.
 
 ## Reports and saved reports
 
@@ -108,16 +124,23 @@ effects it asks for as values; the shell performs them.
   against the ECMAScript specification through a summarizing reader, not word
   for word. A proof that rests on such a computation is as good as that
   assumption and as the engine's conformance.
+- **Sums of whole numbers are taken to be exact up to 2^53.** `arith` relies on it. In the
+  Lean model that is a theorem about the model's own `+`, `-` and comparisons; that they are
+  JavaScript's is compared on many values, not proved.
 - **Which operation an operator stands for is chosen by the front end** from
   the types in sight, and checked by the kernel. A wrong choice is a type
   error, not a wrong proof.
 
 ## Known limits
 
-- Nothing symbolic is provable about `number` beyond case analysis.
+- About a `number`, only sums, differences and comparisons of safe integers are provable beyond
+  case analysis.
 - A type means exactly the fields it declares. TypeScript also accepts a value
   with more fields, if it is not written as a literal in place. A law says
   nothing about such a value: `eq`, for one, compares all the fields there are.
+  Verified code cannot pass one on as the smaller type itself.
+- To the kernel an opaque function is a parameter of every law that reaches it, so a
+  proof about one is a proof for all functions of that type. The kernel has no rule for it.
 - A law over a function parameter holds for functions that always give the same
   answer to the same argument, as verified ones do. It says nothing about a
   function that reads the clock or counts its calls.

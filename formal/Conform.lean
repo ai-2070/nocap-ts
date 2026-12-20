@@ -37,7 +37,7 @@ def op : String → P Op
   | "fround" => pure (.f1 .round) | "fabs" => pure (.f1 .abs) | "fsign" => pure (.f1 .sign) | "fsqrt" => pure (.f1 .sqrt)
   | "fadd" => pure (.f2 .add) | "fsub" => pure (.f2 .sub) | "fmul" => pure (.f2 .mul) | "fdiv" => pure (.f2 .div)
   | "fmod" => pure (.f2 .mod) | "fmin" => pure (.f2 .min) | "fmax" => pure (.f2 .max)
-  | "flt" => pure (.fc .lt) | "fle" => pure (.fc .le) | "feq" => pure (.fc .eq)
+  | "flt" => pure (.fc .lt) | "fle" => pure (.fc .le) | "feq" => pure (.fc .eq) | "fsafe" => pure (.fc .safe)
   | o => throw s!"op {o}"
 
 /-- The last part of a constructor's name. -/

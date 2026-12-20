@@ -17,6 +17,6 @@ export const effectsOf = <S, F>(result: Step<S, F>): readonly F[] => result.effe
 /** Feeds the events to `step` in order. The result holds the final state and every effect requested, in order. */
 export const run = <S, E, F>(step: (state: S, event: E) => Step<S, F>, state: S, events: readonly E[]): Step<S, F> => {
   if (events.length === 0) return { state, effects: [] };
-  const rest: Step<S, F> = run(step, stateOf(step(state, events[0])), events.slice(1));
-  return { state: stateOf(rest), effects: append(effectsOf(step(state, events[0])), effectsOf(rest)) };
+  const rest: Step<S, F> = run(step, stateOf(step(state, events[0]!)), events.slice(1));
+  return { state: stateOf(rest), effects: append(effectsOf(step(state, events[0]!)), effectsOf(rest)) };
 };

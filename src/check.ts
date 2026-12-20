@@ -9,13 +9,14 @@ import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } fro
 import { allProblems } from "./diag/problems.ts";
 import { explainResult, type ExplainInput } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
-import type { ProofResult } from "./kernel/proof.ts";
+import type { Proof, ProofResult } from "./kernel/proof.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
-import { dataOf, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
+import { dataOf, isOpaque, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
 import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
+import { expand, unfinished } from "./auto.ts";
 import { refute, searchKey } from "./refute/refute.ts";
 
 export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-proof";
@@ -24,11 +25,15 @@ export const STATUSES: readonly Status[] = ["proved", "refuted", "open", "unsupp
 
 /** Something a law takes as given rather than proves. */
 export type Assumption = {
-  /** A model is assumed to describe the world; an axiom is a statement assumed without proof. */
-  readonly kind: "model" | "axiom";
+  /**
+   * A model is assumed to describe the world; an axiom is a statement assumed
+   * without proof; an opaque function is assumed to be pure, to always return and
+   * never to throw.
+   */
+  readonly kind: "model" | "axiom" | "opaque";
   readonly name: string;
   readonly file: string;
-  /** Content hash of the model's definition, or of the axiom's statement. */
+  /** Content hash of the model's definition, of the axiom's statement, or of the opaque function's text. */
   readonly hash: string;
 };
 
@@ -45,9 +50,12 @@ export type Verdict = {
   readonly dependsOn: readonly string[];
   /**
    * What the verdict rests on beyond the proof: every model the statement
-   * mentions, and every axiom the proof relies on, directly or through other laws.
+   * mentions, every axiom the proof relies on, directly or through other laws, and
+   * every function that the program declares opaque and the statement reaches.
    */
   readonly axioms: readonly Assumption[];
+  /** The functions of JavaScript that the statement reaches and the verifier does not look into, such as `trim`. It holds whatever they give. */
+  readonly opaque: readonly string[];
   /** Arguments for which the statement is false. Only when refuted. */
   readonly counterexample?: Readonly<Record<string, string>>;
   readonly diagnostics: readonly JsonDiagnostic[];
@@ -75,7 +83,12 @@ export type CheckOptions = {
    * check the same files over and over; a report made so is not to be shown.
    */
   readonly focus?: string;
-  /** Make any use of an axiom an error. */
+  /**
+   * The cases that `auto` was found to stand for, kept between checks of nearly
+   * the same files. The kernel checks them again each time.
+   */
+  readonly autos?: Map<string, Proof>;
+  /** Make any use of an axiom, or of a function that is declared opaque, an error. */
   readonly denyAxioms?: boolean;
 };
 
@@ -136,7 +149,9 @@ const datasOf = (prog: Program, law: LawDecl): ReadonlySet<string> => {
   return seen;
 };
 
-const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
+/** The parameters that a law is written with, without those that stand for opaque functions. */
+const written = (law: LawDecl): LawDecl["params"] => law.params.filter((p) => !isOpaque(p.name));
+const statementText = (law: LawDecl): string => `(${written(law).map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
 
 /**
  * `check`, for tools that check nearly the same files again. `known` holds keys
@@ -206,7 +221,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const bound = [...taken.values()].some((b) => b.k === "api" && b.name === "hole");
     return {
       at: { file, start: text.length, end: text.length },
-      text: `${text === "" || text.endsWith("\n") ? "" : "\n"}export const ${name} = prove(${nameIn(file, src.decl.name)}, (${src.decl.params.map((p) => p.name).join(", ")}) => hole());\n`,
+      text: `${text === "" || text.endsWith("\n") ? "" : "\n"}export const ${name} = prove(${nameIn(file, src.decl.name)}, (${written(src.decl).map((p) => p.name).join(", ")}) => hole());\n`,
       needs: bound ? [] : ["hole"],
     };
   };
@@ -320,7 +335,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
             ...(law.at ? { at: law.at } : {}),
             label: "every law needs one `prove`",
             notes: [{ label: "statement", text: statement }],
-            help: [`start with: \`export const ${src.short}Proof = prove(${nearby(src.file) ? "" : "laws."}${src.short}, (${law.params.map((p) => p.name).join(", ")}) => hole());\``],
+            help: [`start with: \`export const ${src.short}Proof = prove(${nearby(src.file) ? "" : "laws."}${src.short}, (${written(law).map((p) => p.name).join(", ")}) => hole());\``],
             ...(fix ? { fix } : {}),
           },
         ],
@@ -344,9 +359,21 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const text = files.get(source.file) ?? "";
     const proof = sha256Hex(text.slice(source.span.start, source.span.end));
     try {
-      const { names, proof: term } = elaborateProof(E.world, source, law);
-      const lawName = (key: string): string | null => (key !== law.name && reliesOn(key, law.name) ? null : nameIn(source.file, key));
-      const result = checkLawProof(prog, laws, law, names, term, source.at);
+      const { names, proof: written, autos } = elaborateProof(E.world, source, law);
+      const autoKey = `${statementHash}\n${law.name}\n${text.slice(source.span.start, source.span.end)}\n${source.span.start}`;
+      const before = autos.length ? options.autos?.get(autoKey) : undefined;
+      const { proof: term, stuck } = before ? { proof: before, stuck: new Map<never, never>() } : expand({ prog, laws, law, names }, written, autos);
+      if (autos.length && stuck.size === 0) options.autos?.set(autoKey, term);
+      // A law that is not proved may be false, and then it fits almost anywhere.
+      const lawName = (key: string): string | null => (key !== law.name && (reliesOn(key, law.name) || !stands(key)) ? null : nameIn(source.file, key));
+      const checked = checkLawProof(prog, laws, law, names, term, source.at);
+      const result = {
+        ...checked,
+        holes: checked.holes.map((h) => {
+          const at = [...stuck.keys()].find((s) => s.start === h.at?.start);
+          return at ? unfinished(h, stuck.get(at)!) : h;
+        }),
+      };
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       const prelim: Prelim = { ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [] };
       prelims.push(prelim);
@@ -371,6 +398,12 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     }
     return false;
   }
+  /** Is this an axiom, or a law with a proof that uses only such laws? */
+  function stands(key: string, path: readonly string[] = []): boolean {
+    if (axiomInfo.has(key)) return axiomInfo.get(key)!.status === "assumed";
+    const law = byKey.get(key);
+    return law?.status === "proved" && !path.includes(key) && law.deps.every((dep) => stands(dep, [...path, key]));
+  }
   for (const { prelim, input, result } of unexplained) {
     if (options.focus !== undefined && options.focus !== prelim.key) {
       prelim.diags = [...result.errors, ...result.holes].map(fromFailure);
@@ -381,7 +414,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const usable = (name: string): boolean => bound.some((b) => b.k === "api" && b.name === name);
     prelim.diags = [...errors, ...holes].map(fromFailure).map((d) => {
       if (!d.fix) return d;
-      const needs = [...new Set(d.fix.text.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
+      const needs = [...new Set(d.fix.text.match(/\b(?:refl|auto|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
       return needs.length ? { ...d, fix: { ...d.fix, needs }, help: [...d.help, `this needs ${needs.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
     });
   }
@@ -406,8 +439,9 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const rests = [...axiomsUsed(p.key)].map((key) => axiomInfo.get(key)!.src.short).sort();
     // Where nothing but the kernel stands behind the proof, a search that found nothing need not be repeated.
     // What an axiom proves is false when the axiom is, and the search may be all that shows it.
-    const key = rests.length === 0 && p.statementHash !== undefined ? searchKey([calculusId, SEARCH_ID], p.statementHash, prog, p.decl) : undefined;
-    const found = key !== undefined && known.has(key) ? null : refute(prog, p.decl);
+    const briefly = p.status === "proved" && rests.length === 0;
+    const key = rests.length === 0 && p.statementHash !== undefined ? searchKey([calculusId, SEARCH_ID, ...(briefly ? ["briefly"] : [])], p.statementHash, prog, p.decl) : undefined;
+    const found = key !== undefined && known.has(key) ? null : refute(prog, p.decl, briefly);
     if (!found) {
       if (key !== undefined) searched.add(key);
       continue;
@@ -515,8 +549,22 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
   };
   for (const p of prelims) settle(p, []);
 
+  const opaquesOf = (p: Prelim): Assumption[] =>
+    (p.decl?.params ?? []).flatMap((x): Assumption[] => {
+      const o = E.opaques.get(x.name);
+      return o ? [{ kind: "opaque", name: o.short, file: o.file, hash: sha256Hex(o.text) }] : [];
+    });
+  if (options.denyAxioms)
+    for (const p of prelims) {
+      const [first] = p.status === "proved" ? opaquesOf(p) : [];
+      if (!first) continue;
+      p.status = "invalid-proof";
+      p.diags = [{ code: "A0004", title: `\`${p.law}\` rests on the opaque function \`${first.name}\`, and this run allows none`, at: E.opaques.get(`@${first.file}:${first.name}`)!.at, label: "declared here", notes: [], help: [`write \`${first.name}\` in the verifiable subset, and take it out of \`opaque\``, "or run without `--deny-axioms`"] }];
+    }
+
   const assumptionsOf = (p: Prelim): Assumption[] => [
     ...(p.models ?? []),
+    ...opaquesOf(p),
     ...[...axiomsUsed(p.key)].sort().flatMap((key): Assumption[] => {
       const info = axiomInfo.get(key)!;
       return [{ kind: "axiom", name: info.src.short, file: info.src.file, hash: info.hash ?? "" }];
@@ -540,6 +588,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
       ...(p.proof !== undefined ? { proof: p.proof } : {}),
       dependsOn: p.deps.filter((d) => !axiomInfo.has(d)).map(shortName),
       axioms,
+      opaque: (p.decl?.params ?? []).filter((x) => isOpaque(x.name) && !E.opaques.has(x.name)).map((x) => shortName(x.name)),
       ...(p.counterexample !== undefined ? { counterexample: p.counterexample } : {}),
       diagnostics: p.diags.map((d) => toJson(d, files)),
       };

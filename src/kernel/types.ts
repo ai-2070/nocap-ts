@@ -351,6 +351,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
         case "flt":
         case "fle":
         case "feq":
+        case "fsafe":
           check(env, a!, tNum);
           check(env, b!, tNum);
           return tBool;

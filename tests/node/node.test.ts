@@ -48,7 +48,7 @@ afterAll(async () => {
 });
 
 onNode("Node gives the same report as Bun, byte for byte", async () => {
-  const examples = ["nat", "sort", "number", "retry"].map((e) => [`examples/${e}/laws.ts`, `examples/${e}/proofs.ts`]);
+  const examples = ["nat", "sort", "number", "retry", "review"].map((e) => [`examples/${e}/laws.ts`, `examples/${e}/proofs.ts`]);
   const corpus = [...new Glob("tests/{valid,invalid}/*.ts").scanSync(repo)].sort().map((f) => [f]);
   expect(corpus.length).toBeGreaterThan(30);
   for (const files of [...examples, ...corpus, ["examples/nat/laws.ts"]])
@@ -58,6 +58,15 @@ onNode("Node gives the same report as Bun, byte for byte", async () => {
       expect([args, node]).toEqual([args, bun]);
     }
 }, 120_000);
+
+onNode("laws are run as tests on Node as on Bun", async () => {
+  for (const example of ["review", "sort"]) {
+    const args = ["test", `examples/${example}`];
+    const [node, bun] = await Promise.all([run([NODE, cli, ...args], repo), run(["bun", "src/main.ts", ...args], repo)]);
+    expect([args, node]).toEqual([args, bun]);
+    expect(JSON.parse(node.out).ok).toBe(true);
+  }
+}, 60_000);
 
 onNode("the limits are the same on Node", async () => {
   const laws = (n: number, list: number): string => `import { eq, law, prove, refl } from "nocap-ts";

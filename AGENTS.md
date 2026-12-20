@@ -29,10 +29,12 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | Path | What it is | Trusted |
 | --- | --- | --- |
 | `src/kernel/` | Evaluation, types, termination, proof rules, arithmetic | yes |
-| `src/syntax/` | TypeScript source to core terms | yes |
+| `src/syntax/` | TypeScript source to core terms, with opaque functions as parameters (`lift.ts`) | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
+| `src/auto.ts` | The search behind `auto`; the kernel checks what it finds | no |
 | `src/searched.ts` | What is remembered between runs: searches that found nothing | no |
+| `src/tested.ts` | `test`: laws run as code on many values; never a verdict of `check` | no |
 | `src/fix.ts` | Applies suggested steps for `--fix`; the result is checked again | no |
 | `src/doctor.ts` | What is in the subset, and what keeps the rest out | no |
 | `src/main.ts` | The command line, on Bun and on Node | |
@@ -60,6 +62,9 @@ Code that is not trusted must not be able to turn a law into `proved`.
   to write instead.
 - **The same report everywhere.** Bun and Node must print the same bytes. What
   bounds the work is counted, never left to the stack, the clock or memory.
+- **A new way to write something needs a place in `tests/refute/ordinary.test.ts`**,
+  which runs random programs in the verifier and in Bun. Look at more of them with
+  `ORDINARY_SEEDS=1,2,3 bun test tests/refute/ordinary.test.ts`.
 - **Diagnostics have stable codes** (`S0125`, `T0140`, `P0301`). Search `src` for
   a code before using it for something new.
 - **Do not edit `src/calculus-id.ts` by hand.**

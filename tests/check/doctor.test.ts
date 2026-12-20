@@ -16,25 +16,22 @@ test("everything that keeps a function out is reported at once", () => {
   let out = "";
   for (const x of xs) out += \`\${x}\`;
   if (out == sep!) throw new Error("no");
-  return xs?.trim() as any;
+  return xs.trim() as any;
 }`),
   ).toEqual([
-    "2: optional parameters are outside the verifiable subset",
     "3: `let` is outside the verifiable subset",
     "4: `for` loops are outside the verifiable subset",
     "4: assignment is outside the verifiable subset",
-    "4: template literals are outside the verifiable subset",
     "5: `==` is outside the verifiable subset",
-    "5: the non-null assertion `!` is outside the verifiable subset",
     "5: `throw` is outside the verifiable subset",
     "5: `new` is outside the verifiable subset",
-    "6: optional chaining is outside the verifiable subset",
+    "6: `as` is outside the verifiable subset",
+    "6: `any` is outside the verifiable subset",
   ]);
 });
 
 test("an arrow function with a parameter that is not accepted says which, not `expected )`", () => {
-  expect(reasons("export const f = (x: string, sep?: string): string => x;")).toEqual(["2: optional parameters are outside the verifiable subset"]);
-  expect(reasons('export const f = (x: string, sep: string = ","): string => x;')).toEqual(["2: default values are outside the verifiable subset"]);
+  expect(reasons("export const f = (x: string, ...seps: string[]): string => x;")).toEqual(["2: rest parameters are outside the verifiable subset"]);
   // A condition in parentheses between `?` and `:` is no parameter.
   expect(reasons('export const f = (x: string): string => x === "a" ? (x === "b" ? "c" : "d") : x;')).toEqual(["3: law `t` is false"]);
 });
@@ -42,7 +39,7 @@ test("an arrow function with a parameter that is not accepted says which, not `e
 test("the search for problems uses the words of the reader, and is quiet about good code", () => {
   const bodies = [
     "let y = x; return y;", "var y = x; return y;", "for (;;) {}", "while (true) {}", "throw x;", "try { return x; } finally {}", "return await x;", "return new F(x);", "return this;",
-    "return typeof x;", "return x as string;", "return x!;", "return x?.y;", "return `${x}`;", "return /x/;", "x = y; return x;", "return x == x ? x : x;", "return { ...x };", "return x++;", "return ((y: string): string => y)(...x);",
+    "return typeof x;", "return x as string;", "return /x/;", "x = y; return x;", "return x == x ? x : x;", "return x++;", "return ((y: string): string => y)(...x);",
   ];
   for (const body of bodies) {
     const source = `export const f = (x: string): string => { ${body} };`;
@@ -74,13 +71,12 @@ export const uses = (): bigint => helper();
 
 test("doctor lists what laws can be about, and what keeps the rest out", () => {
   const r = doctor(new Map([["a.ts", CODE], ["other.ts", "export const helper = (): bigint => 1n;\n"]]), ["a.ts"]);
-  expect(r.findings.filter((f) => f.provable).map((f) => `${f.kind} ${f.name}`)).toEqual(["constant LIMIT", "function adult", "function uses", "type User"]);
+  expect(r.findings.filter((f) => f.provable).map((f) => `${f.kind} ${f.name}`)).toEqual(["constant LIMIT", "function adult", "function uses", "type User", "type Post"]);
   expect(Object.fromEntries(r.findings.filter((f) => !f.provable).map((f) => [f.name, f.waitsFor.length ? f.waitsFor : f.problems.map((p) => p.code)]))).toEqual({
-    Post: ["S0125"],
     roll: ["S0111"],
     twice: ["roll"],
     loop: ["T0301"],
-    save: ["S0107", "S0115", "S0115", "S0107", "S0111"],
+    save: ["S0107", "S0115", "S0107", "S0111"],
   });
   expect(r.summary).toEqual({ functions: 6, provable: 2, waiting: 1, oneProblem: 2 });
 });

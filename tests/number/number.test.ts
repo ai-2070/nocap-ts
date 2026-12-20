@@ -38,10 +38,10 @@ test("what is and is not in the subset for number", () => {
     ["export const f = (x: number, n: bigint): number => x + n;", "T0100"],
     ["export const f = (n: bigint): bigint => n / 2n;", "S0112"],
     ["export const f = (xs: readonly number[]): number => (xs.length === 0 ? 0 : xs[0] + f(xs.slice(1)));", "ok"],
-    ["export const f = (xs: readonly number[]): number => xs.length;", "S0109"],
-    // The operator's kind is read from the types in sight. When none is, it is an error, never a guess that passes.
+    ["export const f = (xs: readonly number[]): number => xs.length;", "ok"],
+    // The kind of an operator is read from the types of its operands.
     ["export const id = <T,>(x: T): T => x;\nexport const f = (x: number): number => id(x) + 1;", "ok"],
-    ["export const id = <T,>(x: T): T => x;\nexport const f = (x: number, y: number): number => id(x) + id(y);", "T0143"],
+    ["export const id = <T,>(x: T): T => x;\nexport const f = (x: number, y: number): number => id(x) + id(y);", "ok"],
     ["export const id = <T,>(x: T): T => x;\nexport const f = (x: number, y: number): number => { const a: number = id(x); return a + id(y); };", "ok"],
   ];
   expect(cases.map(([src]) => gate(src))).toEqual(cases.map(([, code]) => code));

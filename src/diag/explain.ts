@@ -8,8 +8,9 @@ import { checkLawProof } from "../kernel/check.ts";
 import { normalizer, rootBlocker } from "../kernel/norm.ts";
 import { armKey, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
 import { show } from "../kernel/show.ts";
-import type { LawDecl, Program, Span, Term, Type } from "../kernel/term.ts";
+import { isOpaque, type LawDecl, type Program, type Span, type Term, type Type } from "../kernel/term.ts";
 import { assignable, synth } from "../kernel/types.ts";
+import { solve } from "../auto.ts";
 
 export type ExplainInput = {
   readonly prog: Program;
@@ -17,13 +18,15 @@ export type ExplainInput = {
   readonly law: LawDecl;
   readonly names: readonly string[];
   readonly proof: Proof;
-  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, or the law relies on this one. */
+  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, the law relies on this one, or it is not proved itself. */
   readonly lawName: (key: string) => string | null;
 };
 
 /** Evaluation steps one trial may use, and how many trials one failure gets. */
 const TRIAL_FUEL = 200_000;
 const MAX_TRIALS = 400;
+/** What looking for an `auto` may use. One that is written down gets more: recursion can go on giving cases that only induction would end. */
+const AUTO_LIMITS = { steps: 1_000_000, inside: 20 };
 const MAX_INSTANCES = 48;
 /** How many other failing steps a suggestion is checked around. */
 const MAX_OTHERS = 20;
@@ -35,7 +38,8 @@ const sameSpan = (a: Span | undefined, b: Span | undefined): boolean => !!a && !
 const printable = (t: Term): boolean => {
   switch (t.k) {
     case "var":
-      return isIdent(t.name);
+      // A method is written as one, and so is the order of strings. A declared function may have no name in the proof file.
+      return isIdent(t.name) || t.name.startsWith(".") || t.name === "<";
     case "ref":
     case "int":
     case "bool":
@@ -152,7 +156,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   };
 
   const help = (lines: readonly string[], step?: string): ProofFailure => ({ ...f, help: [...f.help, ...lines], ...(step !== undefined ? { step } : {}) });
-  const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
+  const named = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
 
   // ---- a rewrite that goes the wrong way --------------------------------
 
@@ -169,9 +173,9 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     return f;
   }
 
-  const kind: Proof["k"] | null = f.code === "P0001" ? "hole" : f.code === "P0201" || f.code === "P0203" ? "refl" : f.code === "P0701" ? "arith" : null;
+  const kind: Proof["k"] | null = f.code === "P0001" || f.code === "P0801" ? "hole" : f.code === "P0201" || f.code === "P0203" ? "refl" : f.code === "P0701" ? "arith" : null;
   if (kind === null) return f;
-  const verb = kind === "hole" ? "fill this hole with" : "replace this step with";
+  const verb = f.code === "P0001" ? "fill this hole with" : "replace this step with";
 
   // ---- one closing step --------------------------------------------------
 
@@ -189,14 +193,17 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     const name = input.lawName(other.name);
     if (name === null) continue;
     const self = other.name === law.name;
-    const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type)));
+    // A law about an opaque function is used at that function. One that this law knows nothing of holds for any.
+    if (other.params.some((p) => isOpaque(p.name) && !ctx.vars.has(p.name))) continue;
+    const varsOf = (type: Type, name?: string): Term[] => (name !== undefined && isOpaque(name) ? [{ k: "var", name }] : named(type));
+    const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type, p.name)));
     const lists = self
       ? // An inductive use must shrink one parameter: try each parameter that has smaller variables.
-        other.params.flatMap((_, i) => (ctx.smaller[i]?.size ? [other.params.map((p, j) => (j === i ? choices[i]! : varsOf(p.type)))] : []))
+        other.params.flatMap((_, i) => (ctx.smaller[i]?.size ? [other.params.map((p, j) => (j === i ? choices[i]! : varsOf(p.type, p.name)))] : []))
       : [choices];
     for (const list of lists)
       for (const args of product(list, MAX_INSTANCES))
-        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.map((a) => show(a, true)).join(", ")})` });
+        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.filter((_, i) => !isOpaque(other.params[i]!.name)).map((a) => show(a, true)).join(", ")})` });
   }
 
   const steps: Step[] = facts.flatMap(({ fact, text }) => [
@@ -219,6 +226,13 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
       }
 
   // ---- a case split on what evaluation is waiting for ------------------------
+
+  /** `auto`, where it finds a proof. It would not help in place of one that failed. */
+  const automatic = (): ProofFailure | null => {
+    if (f.code === "P0801") return null;
+    const found = solve(input, ctx, f.at, AUTO_LIMITS);
+    return found.proof && confirmed(kind, found.proof) ? help([`verified: ${verb} \`auto\``], "auto") : null;
+  };
 
   try {
     const E = env();
@@ -265,6 +279,9 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
               return `${armKey(arm.tag)}: (${params}) => ${texts[i]}`;
             });
             const done = texts.every((t) => t !== "hole()");
+            // One split that closes everything says more than `auto` does. Beyond that, the cases are only noise.
+            const all = done ? null : automatic();
+            if (all) return all;
             const split = `cases(${show(blocker, true)}, { ${armText.join(", ")} })`;
             return help([`${done ? "verified" : "verified: evaluation is waiting on `" + show(blocker) + "`"}: ${verb} \`${split}\``], split);
           }
@@ -274,7 +291,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   } catch {
     // The explainer never fails a check: without a suggestion, the failure stands as it is.
   }
-  return f;
+  // What evaluation waits for cannot always be written in a proof file. `auto` does not have to write it.
+  return automatic() ?? f;
 };
 
 /** Adds verified suggestions to every failure of a proof result. */

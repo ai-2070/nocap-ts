@@ -1,9 +1,9 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, MISSING, NIL, isLiteralTag, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MISSING, NIL, caseOf, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
-export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
+export const shortName = (name: string): string => (name.startsWith("=") ? name.slice(1) : name.slice(name.lastIndexOf(":") + 1));
 
 export const showType = (t: Type): string => {
   switch (t.k) {
@@ -33,6 +33,8 @@ export const showType = (t: Type): string => {
         const inner = t.args[0] ? showType(t.args[0]) : "never";
         return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
       }
+      // An object type without a name is called what it looks like.
+      if (t.name.startsWith("{")) return t.name;
       const args = t.args.length ? `<${t.args.map(showType).join(", ")}>` : "";
       return shortName(t.name) + args;
     }
@@ -58,7 +60,7 @@ const isBool = (t: Term, value: boolean): boolean => t.k === "bool" && t.v === v
  * not `===`, so there it is printed as written.
  */
 export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new Set()): string => {
-  const isNumber = (t: Term): boolean => t.k === "num" || (t.k === "var" && numbers.has(t.name)) || (t.k === "prim" && /^f/.test(t.op) && !["flt", "fle", "feq"].includes(t.op));
+  const isNumber = (t: Term): boolean => t.k === "num" || (t.k === "var" && numbers.has(t.name)) || (t.k === "prim" && /^f/.test(t.op) && !["flt", "fle", "feq", "fsafe"].includes(t.op));
 
   const paren = (s: string, own: P, min: P): string => (own < min ? `(${s})` : s);
 
@@ -81,7 +83,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
   const go = (t: Term, min: P): string => {
     switch (t.k) {
       case "var":
-        return t.name;
+        return isOpaque(t.name) ? shortName(t.name) : t.name;
       case "ref":
         return shortName(t.name);
       case "int":
@@ -99,8 +101,9 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
         if (isSome(t.tag) && t.fields.length === 1) return go(t.fields[0]![1], min);
         const fields = t.fields.map(([n, f]) => [n, go(f, P.Cond)] as const);
-        if (ts || t.tag === "") {
-          const parts = [...(t.tag === "" ? [] : [`tag: ${JSON.stringify(t.tag)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
+        const own = caseOf(t.tag);
+        if (ts || t.tag === "" || own.field !== "tag" || own.value !== t.tag) {
+          const parts = [...(t.tag === "" ? [] : [`${own.field}: ${JSON.stringify(own.value)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
           return `{ ${parts.join(", ")} }`;
         }
         if (fields.length === 0) return t.tag;
@@ -109,8 +112,18 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       }
       case "lam":
         return paren(`(${t.params.map((p) => (ts ? `${p.name}: ${showType(p.type)}` : p.name)).join(", ")}) => ${go(t.body, P.Cond)}`, P.Cond, min);
-      case "app":
-        return `${go(t.fn, P.Atom)}(${t.args.map((a) => go(a, P.Cond)).join(", ")})`;
+      case "app": {
+        const name = t.fn.k === "var" ? t.fn.name : "";
+        if (name === "<" && t.args.length === 2) return paren(`${go(t.args[0]!, P.Cmp)} < ${go(t.args[1]!, P.Add)}`, P.Cmp, min);
+        if (name.startsWith(".")) {
+          // `.replace/ +/g` is the method with a regular expression as its first argument, `.slice#2` the one with two.
+          const slash = name.indexOf("/");
+          const method = name.slice(0, slash < 0 ? undefined : slash).replace(/#\d+$/, "");
+          const given = [...(slash < 0 ? [] : [name.slice(slash)]), ...t.args.slice(1).map((a) => go(a, P.Cond))];
+          return `${go(t.args[0]!, P.Atom)}${method}${name === ".length" ? "" : `(${given.join(", ")})`}`;
+        }
+        return `${go(t.fn, P.Atom)}(${t.args.filter((a) => a.k !== "var" || !isOpaque(a.name)).map((a) => go(a, P.Cond)).join(", ")})`;
+      }
       case "prim": {
         const [a, b] = t.args;
         const bin = (op: string, own: P): string => paren(`${go(a!, own)} ${op} ${go(b!, (own + 1) as P)}`, own, min);
@@ -153,6 +166,10 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
             return bin("<=", P.Cmp);
           case "feq":
             return bin("===", P.Eq);
+          case "fsafe": {
+            const one = (x: Term): string => `Number.isSafeInteger(${go(x, P.Cond)})`;
+            return one(a!) === one(b!) ? one(a!) : paren(`${one(a!)} && ${one(b!)}`, P.And, min);
+          }
           case "fneg":
             return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
           case "ffloor":
@@ -176,7 +193,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       }
       case "match": {
         const arms = t.arms.map((arm) => {
-          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : arm.tag.startsWith("?") ? plainTag(arm.tag) : arm.tag;
+          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : isLiteralTag(arm.tag) ? arm.tag : plainTag(arm.tag);
           const binders = arm.binders.length ? `(${arm.binders.map(([, n]) => n).join(", ")})` : "";
           return `${tag}${binders} => ${go(arm.body, P.Cond)}`;
         });

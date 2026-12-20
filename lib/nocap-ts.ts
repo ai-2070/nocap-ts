@@ -20,6 +20,14 @@ export type Law<A extends readonly unknown[]> = {
 
 export type Proved = { readonly proved: true };
 
+type IsUnion<T, U = T> = [T] extends [never] ? false : T extends unknown ? ([U] extends [T] ? false : true) : never;
+/** One string, or one of `true` and `false`. */
+type IsCase<V> = [V] extends [string | boolean] ? (string extends V ? false : true extends IsUnion<V> ? false : true) : false;
+type TellsApart<T, K> = T extends unknown ? (K extends keyof T ? IsCase<T[K]> : false) : never;
+/** The field that tells the cases of a union apart: `tag`, or another that holds one literal in each. */
+type Told<T> = "tag" extends keyof T ? "tag" : { readonly [K in keyof T]-?: false extends TellsApart<T, K> ? never : K }[keyof T];
+type Case<T, K extends keyof T, V> = T extends unknown ? (`${T[K] & (string | boolean)}` extends V ? T : never) : never;
+
 type ArmsOf<T> = null extends T
   ? { readonly null: (fields: {}, h: Fact) => Proof; readonly some: (fields: { readonly value: Exclude<T, null> }, h: Fact) => Proof }
   : undefined extends T
@@ -28,6 +36,8 @@ type ArmsOf<T> = null extends T
   ? { readonly [K in T]: (fields: {}, h: Fact) => Proof }
   : [T] extends [boolean]
   ? { readonly true: (h: Fact) => Proof; readonly false: (h: Fact) => Proof }
+  : [T, true] extends [object, IsUnion<T>]
+  ? { readonly [V in `${T[Told<T>] & (string | boolean)}`]: (fields: Omit<Case<T, Told<T>, V>, Told<T>>, h: Fact) => Proof }
   : T extends readonly (infer E)[]
     ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
     : T extends { readonly tag: string }
@@ -59,6 +69,8 @@ export const refl: Proof = term("refl");
 export const absurd: Proof = term("absurd");
 /** The goal follows from linear integer arithmetic over the facts in scope. */
 export const arith: Proof = term("arith");
+/** Splits on whatever evaluation is waiting for, until every case holds by evaluation, arithmetic or contradiction. It uses no laws and no induction. */
+export const auto: Proof = term("auto");
 /** A gap. The verifier reports the goal here and leaves the law open. */
 export const hole = (): Proof => term("hole");
 
@@ -78,6 +90,14 @@ export const cases = <T>(_scrutinee: T, _arms: ArmsOf<T>): Proof => term("cases"
  * says something about the world only as far as the model is right.
  */
 export const model = <F extends (...args: never[]) => unknown>(describe: F): F => describe;
+
+/**
+ * Says that functions are not to be looked into: `export const assumed = opaque(f);`.
+ * Laws can then mention them whatever they are written with, and are proved for
+ * anything that they may give. Each law that does lists them: it rests on their
+ * being pure, always returning and never throwing, which nothing checks.
+ */
+export const opaque = (..._functions: readonly ((...args: never[]) => unknown)[]): { readonly opaque: true } => ({ opaque: true });
 
 /**
  * Structural equality: the two values are the same value. In verified code,

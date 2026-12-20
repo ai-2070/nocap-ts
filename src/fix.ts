@@ -8,8 +8,14 @@
 import type { Report, Verdict } from "./check.ts";
 import { parseModule } from "./syntax/parser.ts";
 
-/** How many steps one law gets. A proof that is still open then needs an idea, such as a lemma. */
+/**
+ * How many rounds of steps one law gets, and how many goals in all of them
+ * together: looking for a step takes long, and a proof can have more goals after
+ * each round. One that is still open then needs an idea, such as a lemma. Cases
+ * alone are no reason for a long proof, as `auto` is one step.
+ */
 const MAX_STEPS = 16;
+const MAX_GOALS = 80;
 
 export type Fixed = {
   /** The files that changed, with their new text. */
@@ -19,7 +25,7 @@ export type Fixed = {
 };
 
 /** The names that a step can need. */
-const STEPS = ["refl", "arith", "absurd", "hole", "rewriteBack", "rewrite", "cases", "eq"] as const;
+const STEPS = ["refl", "auto", "arith", "absurd", "hole", "rewriteBack", "rewrite", "cases", "eq"] as const;
 
 const eolOf = (text: string): string => (text.includes("\r\n") ? "\r\n" : "\n");
 
@@ -45,6 +51,8 @@ export const withImports = (file: string, text: string, needs: readonly string[]
 const applied = (files: ReadonlyMap<string, string>, verdict: Verdict, mayEdit: (file: string) => boolean): ReadonlyMap<string, string> | null => {
   const fixes = verdict.diagnostics.flatMap((d) => (d.fix ? [d.fix] : [])).sort((a, b) => b.at.start - a.at.start);
   if (fixes.length === 0 || fixes.some((f) => !mayEdit(f.at.file))) return null;
+  // A goal that no step helps with stays, whatever becomes of the others. An error can go away with another step.
+  if (verdict.status === "open" && fixes.length < verdict.diagnostics.length) return null;
   const out = new Map(files);
   const needs = new Map<string, Set<string>>();
   for (const { at, text, needs: names } of fixes) {
@@ -86,6 +94,7 @@ export const fix = (files: ReadonlyMap<string, string>, mayEdit: (file: string) 
     for (const law of open) {
       const key = `${law.file}:${law.law}`;
       let next: ReadonlyMap<string, string> | null = current;
+      let goals = 0;
       for (let step = 0; step < MAX_STEPS && next !== null; step++) {
         const report: Report = check(next, key);
         const verdict = find(report, law);
@@ -99,7 +108,8 @@ export const fix = (files: ReadonlyMap<string, string>, mayEdit: (file: string) 
           progress = true;
           break;
         }
-        next = verdict && verdict.status !== "refuted" ? applied(next, verdict, mayEdit) : null;
+        goals += verdict?.diagnostics.length ?? 0;
+        next = verdict && verdict.status !== "refuted" && goals <= MAX_GOALS ? applied(next, verdict, mayEdit) : null;
       }
     }
     // A law that waited for a lemma may go through now.

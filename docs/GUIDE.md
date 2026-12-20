@@ -33,58 +33,85 @@ the module that declares it: re-exports are not followed.
 
 ## The verifiable subset
 
-Types: `bigint`, `number`, `boolean`, `string`, `readonly T[]`, function types,
-unions of string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and
-named types declared as
+Code is read as it is usually written, as long as it is pure, always returns and
+has types that can be told.
+
+Types: `bigint`, `number`, `boolean`, `string`, arrays, function types, unions of
+string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and object types,
+declared with `type` or `interface`, or written in place:
 
     type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
-    type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
-    type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+    interface User extends Base { id: string; note?: string }
+    type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-Fields can be optional: `readonly note?: string` is a field that may be
-`undefined`, and leaving it out is the same thing, also for `eq`. In `T | null` the
-`T` cannot be a type parameter, and an object type needs a name first:
-`type Found = User | null`.
+- The cases of a union of objects are told apart by a field that holds another
+  string, or `true` and `false`, in each: `tag`, `kind`, `type`, `ok`. All members of a
+  union use the same one, and an alias that is part of two unions is told apart
+  by one field in both. A string in such a field is a name, which may be
+  namespaced, as in `"http/get"`.
+- A union can be built out of other such unions: `type Effect = Http | Log`. A value of
+  a member can be used where the union is expected.
+- Optional fields: `note?: string` is a field that may be `undefined`, and leaving it
+  out is the same thing, also for `eq`.
+- `Readonly`, `Partial`, `Required`, `Pick`, `Omit`, `A & B` of object types, `keyof T`,
+  `T["field"]`, and `Record<K, V>` where `K` is made of string literals.
+- `(typeof NAMES)[number]` for `const NAMES = ["a", "b"] as const`, also
+  `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`. `Parameters<typeof f>[0]` and
+  `ReturnType<typeof f>`, which are handy in laws.
+- `z.infer<typeof schema>`, for a schema of zod made of the usual builders.
+- `x is T` as a result is `boolean`. What a type parameter `extends` is not used.
+- In `T | null` the `T` cannot be a type parameter. Object types with the same
+  fields are one type. One with more fields does not pass for one with fewer.
 
-A union can also be built out of other tagged unions. It has all their cases,
-and a value of a member can be used where the union is expected:
+Declarations: `const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`. Every
+parameter has a type, or a default value that shows it. The result needs one when the
+function is recursive or when it cannot be told from the body, as for `null`.
+Parameters can be optional (`x?: T`), have a default (`x = 1`) or be taken apart
+(`({ a, b = 1 }: T)`). Not in a law, whose parameters are plain names with types.
 
-    type Effect = Http | Log | { readonly tag: "app/stop" };
+A constant `const c: T = ...` has a type that is `readonly` throughout, so that no other
+code can change it in place, or `as const` after its value. Numbers and strings need
+neither. It may only use what is declared above it, or in a module that does not
+import this one back. A name is declared once. Generic functions are written
+`<T,>(xs: readonly T[]): R => ...`.
 
-Tags may be namespaced, as in `"http/get"`; by convention a library's tags
-start with its name. Two members with the same tag cannot be joined.
+Expressions: literals, `+ - *` and `< <= > >=` on bigint and on number, `/ %` on number,
+`===` and `!==` on bigint, number, boolean and string, `x == null`, `&& || ! ??`, `?.` before a
+field, `c ? a : b`, calls, arrow functions, object literals with `...spread`, array literals
+with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisfies`,
+`as const` and `as readonly T[]`. Strings are joined with `+`, a template literal or
+`concat(a, b)`, and numbers, booleans and what may be missing can stand in `${ }`.
 
-Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
-with every parameter and the return type annotated, and `const c: T = ...`.
-The type of a constant is `readonly` throughout, so that no other code can
-change it in place. It may only use what is declared above it, or in a module
-that does not import this one back. A name is declared once.
-Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
+- A condition can be a value of any type, and counts as false as in JavaScript: `""`, `0`,
+  `NaN`, `null`, `undefined`. `a || b` gives `a` or `b`. For the value of `a && b`, `a` must be a
+  boolean: in JavaScript the result is `a` itself when that counts as false.
+- `{ ...a, x: 1 }` needs the type of `a`. A field that is optional in `a` cannot replace one
+  that is given before the spread, since it may not be there.
+- `x!` is read only where `x` cannot be missing.
 
-Expressions: literals (`1n`, `1.5`, `"s"`, `true`), `+ - *` and `< <= > >=` on
-bigint and on number, `/ %` on number, `=== !==` on bigint, number, boolean and
-string, `&& || !`, `c ? a : b`, calls, arrow functions with annotated
-parameters, `{ tag: "succ", pred: n }`, `[]`, `[x, ...rest]`.
-
-Statements in a block body: `const x: T = e;`, `if (c) ... else ...`,
-`switch (x.tag) { case "a": return ...; }`, `return e;`. Every path returns.
+Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `if (c) ... else ...`,
+`switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
 A `const` cannot reuse a name that is already in scope.
 
 Taking data apart:
 
-- Tagged union: test `x.tag === "succ"` (or `switch (x.tag)`), then read
-  `x.pred` in that branch. `x` must be a parameter, a `const` with a type
-  annotation, or a field of one.
-  Once a value of a union is known to be a member's case, it can be passed as
-  the member.
+- Union of objects: test `x.kind === "a"` (or `switch (x.kind)`, or `if (x.ok)`), then read the
+  other fields of that case. `x` must be a parameter, a `const`, or a field of one. A field
+  that every case has with the same type can be read without a test.
 - String union: compare with `===`, or `switch (role) { case "admin": ... }`. It can
   be passed where a `string` or a larger union is expected.
-- `T | null`, `T | undefined`: test `x === null`; in the other branch `x` is a `T`.
-  `x ?? d` works too. `===` between two values that may be missing is not for
-  numbers or objects; use `eq`.
-- Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
-  other branch. Nothing else about arrays is supported; use the prelude
-  (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
+- `T | null`, `T | undefined`: test `x === null`, `x == null` or `if (x)`; in the other branch `x`
+  is a `T`. `x ?? d` and `x?.field` work too. `===` between two values that may be missing is
+  not for numbers or objects; use `eq`.
+- Array: after `xs.length === 0` is ruled out, `xs[0]` and `xs.slice(1)` are its head and
+  tail, and recursion goes over `xs.slice(1)`. `xs[i]` is a `T | undefined`.
+
+Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `includes` (strings, bigints and
+booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `length`, which is a
+`number`. They are given a function of the element alone, without the index. Each is an
+ordinary recursive function to the verifier, so a law about one is proved by
+induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
+functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
 
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
@@ -93,9 +120,45 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`,
-`?.`, optional parameters, and every global (`console`, `Date`, ...) except the part of
-`Math` listed below. The error says what to write instead.
+methods that change an array (`push`, `sort`), other methods of objects,
+`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, and every
+global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
+write instead.
+
+## What is not looked into
+
+Most code that a rule is in also makes texts. The functions of JavaScript that do
+this are opaque: the verifier knows what they take and give, and nothing else.
+
+    export const reply = (s: string, n: number): Reply =>
+      s.trim() === "" || n > 3 ? { kind: "skip" } : { kind: "send", text: `${s.trim()} (${n})` };
+
+A law about `reply` is proved for whatever `trim` gives, so it also holds for what it
+really gives. `s.trim() === s.trim()` is provable and `s.trim().trim() === s.trim()` is not.
+Whether a string is empty is known without them: `s === ""`, `if (s)`, `s.length > 0`.
+
+- On strings: `trim`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `includes`, `indexOf`,
+  `slice`, `substring`, `charAt`, `at`, `padStart`, `padEnd`, `split`, `replace`, `replaceAll`, `length`, and the
+  order `a < b`. `replace`, `split` and `search` take regular expressions, and so does
+  `/.../.test(s)`, where neither has a flag that makes one call depend on the last.
+- `${n}`, `String(n)` and `n.toFixed(2)` for numbers, `Number(s)`, `parseFloat(s)` and
+  `parseInt(s, 10)`. `Number.isInteger` and the like are read exactly.
+
+A function of your own can be opaque too, whatever it is written with. Say so next
+to the laws:
+
+    export const assumed = opaque(normalize, describe);
+
+It needs types for its parameters and its result. Every law that reaches one lists it
+under `axioms`, because the law rests on it being a function of its arguments that
+always returns and never throws. Nothing checks that, except that the function does not
+itself mention `throw`, `await`, `Date`, `Math.random` and the like. `--deny-axioms` refuses
+such laws. An axiom cannot be about an opaque function: give the law a premise.
+
+Counterexamples are looked for with what JavaScript's own functions really give. Where a
+law hangs on one of yours, none is found.
+
+## Recursion
 
 Recursion must get smaller. Every recursive call passes, in one fixed
 parameter, either
@@ -116,9 +179,17 @@ the callee's. Passing the parameter on unchanged does not count.
 - Concrete values are computed as JavaScript computes them: `0.1 + 0.2 !== 0.3`
   evaluates to `true`.
 - Nothing is simplified on a symbolic number. `x + 0`, `x * 1` and `x - x` stay
-  as written, `arith` does not read numbers, and `not(x < 0)` does not give
-  `0 <= x`, because of `NaN`. Laws about numbers are proved by `cases` on the
-  comparisons the code makes, until evaluation finishes.
+  as written, and `not(x < 0)` does not give `0 <= x`, because of `NaN`. Laws about
+  numbers are proved by `cases` on the comparisons the code makes, until evaluation
+  finishes, unless the numbers are whole:
+- `arith` reads counters. Where a fact says `Number.isSafeInteger(n)`, `n` is a quantity
+  like a bigint, and so are `+` and `-` of such numbers as long as the facts keep the
+  result between -2^53 and 2^53, where floats are exact. From
+  `Number.isSafeInteger(n) && Number.isSafeInteger(max) && n < max` follow `n + 1 <= max` and
+  `Number.isSafeInteger(n + 1)`. Nothing follows for `n + 1` without an upper limit: at 2^53,
+  `n + 1 === n`. `Number.isInteger` is not enough, and products are not read. So a law about a
+  count says in its premise that it is a safe integer. See
+  [`examples/review`](../examples/review).
 - `===` on numbers is the IEEE comparison: `NaN === NaN` is `false` and
   `0 === -0` is `true`. `eq(a, b)` is "the same value": `eq(NaN, NaN)` holds and
   `eq(0, -0)` does not. Use `eq` when a law means "equal".
@@ -152,6 +223,7 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
     rewrite(fact, proof)                   replace the fact's left side by its right side in the goal
     rewriteBack(fact, proof)               the other direction
     have(claim, proof, (h) => proof)       prove a claim, then use it as the fact h
+    auto                                   split on whatever evaluation is waiting for, until every case closes
     arith                                  the goal follows from the facts by linear integer arithmetic
     absurd                                 the facts in scope contradict each other
     hole()                                 a gap: reports the goal here, leaves the law open
@@ -160,6 +232,7 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
 
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
+    cases(r, { true: ({ value }) => p1, false: ({ error }) => p2 })  // told apart by `ok`: true or false
     cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
     cases(role, { admin: () => p1, member: () => p2 })               // one case per string
     cases(x, { null: () => p1, some: ({ value }) => p2 })            // `undefined` likewise
@@ -170,11 +243,18 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
 The first parameter is a pattern over the case's fields; `{ pred: p }` renames.
 Facts from `cases` and `have` are used by evaluation automatically.
 
+`auto` is the proof for a goal that only needs its cases looked at. It splits,
+again and again, on what evaluation is waiting for, and closes each case with
+`refl`, `arith` or `absurd`. It uses the facts in scope, but no laws and no
+induction, so it often stands at the end of a step:
+`rewrite(laws.f(tail), auto)`. The search for the cases is not trusted: the kernel
+checks every one. When a case does not close, `P0801` shows it.
+
 A fact is a hypothesis `h`, or a law called with arguments: `laws.addZero(p)`.
 If the fact is an equation, `rewrite` uses it left to right. A fact with a
 premise, `implies(p, q)`, can be used once `p` is known: `have(p, ..., (h) => ...)`.
 
-`arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in
+On bigints, `arith` reads `+`, `-`, `<`, `<=`, `===` and multiplication by a literal, in
 the goal and in the facts in scope; everything else is an opaque quantity. A
 comparison that is hidden inside a folded call is not visible to it. State it
 first, and evaluation will then use it:
@@ -269,7 +349,8 @@ accepted in that exact place: apply it as written. Other `help:` lines are
 advice.
 
 `nocap-ts check --fix` applies these steps for you, again and again, until a law
-is proved. It also starts a proof for a law that has none, at the end of a file
+is proved, or until that has taken too many steps. It uses only laws that are proved
+themselves. It also starts a proof for a law that has none, at the end of a file
 that imports `prove` and the law, and adds what the steps need to the import. It
 writes a proof only when the law ends up `proved`, and never touches a law. What
 it cannot finish usually needs a lemma, and that is for you to find.
@@ -292,6 +373,27 @@ difference instead of throwing. Both functions must return at once, not a promis
 This is a test: it can find a difference and cannot show that there is none. Keep it
 in your test suite; the verifier does not run it.
 
+## Running laws as tests
+
+A law is a function, so it can be run, also when it mentions code that no proof can
+read: loops, classes, dates, other packages. `nocap-ts test` loads the law files as
+your program would and calls each law with many values of its parameters: small
+ones, the literals that it and the files it imports name, and made-up ones, the same
+on every run. Each law is `tested` when it returned `true` every time, `failed` with
+the smallest values found and what happened (`returned false`, `threw`, or `did not
+return within 5 s`), or `untested` with the reason, such as a type that values cannot
+be made for. Axioms are run too.
+
+    nocap-ts test               # the laws in this folder, as text in a terminal
+    nocap-ts test src --json
+
+This runs your code, with whatever it does. It is a test: it can find a law false
+and cannot show that one holds, its report says `tested` and never `proved`, and
+`check` does not read it. A premise that few values meet makes the test weak. Runs in
+which the code ran out of stack are left out and counted, as a proof leaves them out.
+What a run gives depends on the engine that ran it: Bun calls in tail position
+without taking stack, where Node runs out.
+
 ## Checking again
 
 Most of the time goes into looking for counterexamples. `--cache` remembers, in
@@ -311,8 +413,9 @@ of its parameters, and on the literals that it and its code mention, with the
 numbers next to them; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
-proved. `axioms` lists the models a law's statement mentions and the axioms
-its proof rests on. `claim` is a hash of the
+proved. `axioms` lists the models a law's statement mentions, the functions declared
+opaque that it reaches, and the axioms its proof rests on; `opaque` the functions of
+JavaScript whose results it does not depend on. `claim` is a hash of the
 calculus, the statement with every definition it mentions, and those axioms; it does not change when code is reformatted
 or renamed, and it changes when any rule or definition does. To catch a law
 that stops being proved, save a report and pass it back with
@@ -326,6 +429,7 @@ proved now (`K0002`) or if the report was made under other rules (`K0001`).
 - `L....` laws and proof files: missing proof, not a proof, not a law.
 - `R0001` the law is false: a counterexample is given.
 - `A....` axioms: `A0001` used under `--deny-axioms`, `A0002` false, `A0003`
-  proves a false law.
+  proves a false law, `A0004` an opaque function under `--deny-axioms`. `L014.` what
+  cannot be opaque.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
-  facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith.
+  facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith, `P08..` auto.

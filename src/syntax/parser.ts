@@ -4,9 +4,9 @@
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
-import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
+import { EFFECTS, MAX_NESTING, Reject, type About, reject, tooDeep, type Decl, type Expr, type FieldExpr, type Module, type ParamExpr, type PatternField, type Stmt, type TypeExpr } from "./ast.ts";
 import { isApiFile } from "./api.ts";
-import { flatten, lex, type Tok } from "./lexer.ts";
+import { cooked, flatten, lex, type Tok } from "./lexer.ts";
 
 const CONTINUES = new Set(["in", "instanceof", "as", "satisfies", "extends", "implements", "of", "is"]);
 
@@ -107,16 +107,62 @@ const parser = (file: string, toks: readonly Tok[]) => {
   // ---- types --------------------------------------------------------------
 
   const unsupportedType = (t: Tok, what: string): never =>
-    reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, number, boolean, string, unions of string literals, `T | null`, readonly arrays, tagged unions, records and function types");
+    reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, number, boolean, string, unions of string literals, `T | null`, arrays, object types and unions of them, and function types");
 
   const parseType = (): TypeExpr => level(readType);
   const readType = (): TypeExpr => {
     const start = peek().start;
     eat("|");
-    const members = [parseTypePostfix()];
-    while (eat("|")) members.push(parseTypePostfix());
-    if (is("&")) unsupportedType(peek(), "intersection types");
+    const members = [parseBoth()];
+    while (eat("|")) members.push(parseBoth());
     return members.length === 1 ? members[0]! : { k: "union", members, at: span(start, prevEnd()) };
+  };
+  const parseBoth = (): TypeExpr => {
+    const start = peek().start;
+    eat("&");
+    const members = [parseTypePostfix()];
+    while (eat("&")) members.push(parseTypePostfix());
+    return members.length === 1 ? members[0]! : { k: "both", members, at: span(start, prevEnd()) };
+  };
+  /** What a function returns: a type, or `x is T`, which is a boolean at run time. */
+  const parseReturnType = (): TypeExpr => {
+    const t = peek();
+    if (t.kind !== "id" || !is("is", 1) || peek(1).nl) return parseType();
+    i += 2;
+    parseType();
+    return { k: "name", name: "boolean", args: [], at: span(t.start, prevEnd()) };
+  };
+  /** The `<T, U extends V>` of a definition. What a parameter extends is not used: less is then known about it. */
+  const parseTypeParams = (): string[] => {
+    const out: string[] = [];
+    if (!eat("<")) return out;
+    while (!is(">")) {
+      out.push(ident().text);
+      if (eat("extends")) parseType();
+      if (is("=")) reject("S0125", at(peek()), "defaults of type parameters are outside the verifiable subset");
+      if (!eat(",")) break;
+    }
+    expect(">");
+    return out;
+  };
+  /** The fields of an object type or an interface. */
+  const parseFields = (): FieldExpr[] => {
+    const fields: FieldExpr[] = [];
+    expect("{");
+    while (!is("}")) {
+      const readonly = is("readonly") && !is(":", 1) && !is("?", 1);
+      if (readonly) i++;
+      const name = peek();
+      if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
+      i++;
+      const optional = eat("?");
+      if (is("(") || is("<")) unsupportedType(peek(), "method signatures");
+      expect(":");
+      fields.push({ name: name.value, type: parseType(), readonly, optional, at: at(name) });
+      if (!eat(";") && !eat(",") && !is("}") && !peek().nl) unexpected("expected `;`");
+    }
+    expect("}");
+    return fields;
   };
 
   const parseTypePostfix = (): TypeExpr => {
@@ -127,11 +173,19 @@ const parser = (file: string, toks: readonly Tok[]) => {
       return t.k === "array" ? { ...t, readonly: true } : t;
     }
     let t = parseTypePrimary();
-    while (is("[") && is("]", 1) && !peek().nl) {
-      i += 2;
-      t = { k: "array", elem: t, readonly: false, at: span(start, prevEnd()) };
+    while (is("[") && !peek().nl) {
+      i++;
+      if (eat("]")) {
+        t = { k: "array", elem: t, readonly: false, at: span(start, prevEnd()) };
+        continue;
+      }
+      const index = peek();
+      const at0 = index.kind === "num" && /^\d+$/.test(index.text) && t.k === "name" && t.name === "Parameters";
+      if (index.kind !== "str" && index.text !== "number" && !at0) unsupportedType(index, "indexed access types other than `T[number]` and `T[\"field\"]`");
+      i++;
+      expect("]");
+      t = { k: "indexed", of: t, index: index.kind === "str" ? index.value : at0 ? index.text : null, at: span(start, prevEnd()) };
     }
-    if (is("[") && !peek().nl) unsupportedType(peek(), "indexed access types");
     return t;
   };
 
@@ -157,7 +211,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         expect(")");
         expect("=>");
-        const result = parseType();
+        const result = parseReturnType();
         return { k: "fn", params, result, at: span(start, prevEnd()) };
       }
       i++;
@@ -165,29 +219,29 @@ const parser = (file: string, toks: readonly Tok[]) => {
       expect(")");
       return inner;
     }
-    if (is("{")) {
-      i++;
-      const fields: { name: string; type: TypeExpr; readonly: boolean; optional: boolean; at: Span }[] = [];
-      while (!is("}")) {
-        const readonly = is("readonly") && !is(":", 1) && !is("?", 1);
-        if (readonly) i++;
-        const name = peek();
-        if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
-        i++;
-        const optional = eat("?");
-        if (is("(")) unsupportedType(peek(), "method signatures");
-        expect(":");
-        fields.push({ name: name.value, type: parseType(), readonly, optional, at: at(name) });
-        if (!eat(";") && !eat(",") && !is("}") && !peek().nl) unexpected("expected `;`");
-      }
-      expect("}");
-      return { k: "object", fields, at: span(start, prevEnd()) };
-    }
+    if (is("{")) return { k: "object", fields: parseFields(), at: span(start, prevEnd()) };
     if (is("[")) unsupportedType(t, "tuple types");
     if (t.kind === "id") {
-      if (["typeof", "keyof", "infer", "unique", "new", "abstract", "asserts"].includes(t.text)) unsupportedType(t, `\`${t.text}\` types`);
+      if (t.text === "typeof") {
+        i++;
+        const name = ident();
+        if (is(".") || is("<")) unsupportedType(peek(), "`typeof` types of anything but a name");
+        return { k: "typeof", name: name.text, at: span(start, prevEnd()) };
+      }
+      if (t.text === "keyof") {
+        i++;
+        return { k: "keyof", of: level(parseTypePostfix), at: span(start, prevEnd()) };
+      }
+      if (["infer", "unique", "new", "abstract", "asserts"].includes(t.text)) unsupportedType(t, `\`${t.text}\` types`);
       i++;
-      if (is(".")) unsupportedType(peek(), "qualified type names");
+      if (t.text === "true" || t.text === "false") return { k: "boollit", value: t.text === "true", at: at(t) };
+      if (is(".")) {
+        const what = peek(1).text;
+        if (!["infer", "input", "output"].includes(what) || !is("<", 2) || !is("typeof", 3) || peek(4).kind !== "id" || !is(">", 5)) unsupportedType(peek(), "qualified type names");
+        const name = peek(4).text;
+        i += 6;
+        return { k: "schema", lib: t.text, name, input: what === "input", at: span(start, prevEnd()) };
+      }
       const args: TypeExpr[] = [];
       if (eat("<")) {
         do args.push(parseType());
@@ -249,8 +303,14 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (t.text === "<" && typeArgumentsFollow())
         reject("S0125", at(t), "type arguments on a call are outside the verifiable subset", "JavaScript reads `f(a < b, c > (d))` as a call of `a<b, c>` too", ["leave the type arguments out", "to compare, put each comparison in parentheses"]);
       i++;
-      if (t.text === "as" || t.text === "satisfies")
-        reject("S0108", at(t), `\`${t.text}\` is outside the verifiable subset`, "a cast can claim a type the value does not have", ["give the value the right type instead"]);
+      if (t.text === "as" || t.text === "satisfies") {
+        const how = t.text === "satisfies" ? "satisfies" : eat("const") ? "const" : "type";
+        // Looking at a constant as an array of strings is how TypeScript asks whether it has one. Nothing can be changed through it.
+        if (how === "type" && !is("readonly")) reject("S0108", at(t), "`as` is outside the verifiable subset", "a cast can claim a type the value does not have", ["give the value the right type instead", "`as const` and `as readonly T[]` are read"]);
+        const type = how === "const" ? undefined : parseType();
+        left = { k: "as", how, e: left, ...(type ? { type } : {}), at: span(start, prevEnd()) };
+        continue;
+      }
       const right = parseBinary(prec + 1);
       if (t.text === "??" && [left, right].some((x) => x.k === "binary" && (x.op === "&&" || x.op === "||") && !inParens.has(x)))
         reject("S0001", at(t), "`??` cannot be mixed with `&&` or `||` without parentheses", "JavaScript does not allow it");
@@ -271,7 +331,12 @@ const parser = (file: string, toks: readonly Tok[]) => {
     if (t.kind === "punct" && (t.text === "+" || t.text === "~")) reject("S0126", at(t), `the unary operator \`${t.text}\` is outside the verifiable subset`);
     if (t.kind === "id" && (t.text === "await" || t.text === "yield"))
       reject("S0107", at(t), `\`${t.text}\` is outside the verifiable subset`, PURE, ["keep asynchronous code outside the functions that laws mention"]);
-    if (t.kind === "id" && (t.text === "typeof" || t.text === "void" || t.text === "delete"))
+    if (t.kind === "id" && t.text === "typeof") {
+      i++;
+      const arg = level(parseUnary);
+      return { k: "unary", op: "typeof", arg, at: span(t.start, prevEnd()) };
+    }
+    if (t.kind === "id" && (t.text === "void" || t.text === "delete"))
       reject("S0119", at(t), `\`${t.text}\` is outside the verifiable subset`, "types are known statically here", ["test a tagged union with `x.tag === \"name\"`"]);
     return parsePostfix();
   };
@@ -294,13 +359,17 @@ const parser = (file: string, toks: readonly Tok[]) => {
   const parsePostfix = (): Expr => {
     const start = peek().start;
     let e = parsePrimary();
+    let chained = false;
     for (;;) {
       if (eat(".")) {
         const name = ident();
         e = { k: "member", obj: e, name: name.text, at: span(start, prevEnd()) };
-      } else if (is("?."))
-        reject("S0119", at(peek()), "optional chaining is outside the verifiable subset", "it gives `undefined` also for `null`", ["write the test out: `x === null ? ... : x.name`"]);
-      else if (is("[") && !peek().nl) {
+      } else if (is("?.")) {
+        if (peek(1).kind !== "id") reject("S0119", at(peek()), "`?.` before a call or an index is outside the verifiable subset", "it is read before the name of a field", ["write the test out: `x === null ? ... : ...`"]);
+        i++;
+        chained = true;
+        e = { k: "member", obj: e, name: ident().text, optional: true, at: span(start, prevEnd()) };
+      } else if (is("[") && !peek().nl) {
         i++;
         const index = parseExpr();
         expect("]");
@@ -315,16 +384,30 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         expect(")");
         e = { k: "call", fn: e, args, at: span(start, prevEnd()) };
-      } else if (is("!") && !peek().nl)
-        reject("S0108", at(peek()), "the non-null assertion `!` is outside the verifiable subset", "an assertion can claim something that is not true", [
-          "take arrays apart with `xs.length === 0` and tagged unions with `x.tag === \"name\"`",
-        ]);
-      else if (is("++") || is("--"))
+      } else if (is("!") && !peek().nl) {
+        if (chained) reject("S0108", at(peek()), "the non-null assertion `!` after `?.` is outside the verifiable subset", "an assertion can claim something that is not true");
+        i++;
+        e = { k: "nonnull", e, at: span(start, prevEnd()) };
+      } else if (is("++") || is("--"))
         reject("S0102", at(peek()), `\`${peek().text}\` is outside the verifiable subset`, "a value never changes once it has a name", ["write `x + 1n` and bind the result with `const`"]);
       else if (peek().kind === "template" && !peek().nl) reject("S0113", at(peek()), "tagged templates are outside the verifiable subset");
       else break;
     }
-    return e;
+    // Where the object before a `?.` is missing, all that follows it in the same chain is skipped.
+    return chained ? { k: "chain", e, at: e.at } : e;
+  };
+
+  const readTemplate = (t: Tok): Expr => {
+    i++;
+    const texts = t.template!.raw.map((raw) => cooked(raw) ?? reject("S0113", at(t), "an escape in this template literal is outside the verifiable subset"));
+    const values = t.template!.codes.map((code) => {
+      const end = code[code.length - 1]?.end ?? t.end;
+      const inner = parser(file, [...code, { kind: "eof", text: "", value: "", start: end, end, nl: true }]);
+      const value = level(inner.parseExpr);
+      if (!inner.done()) inner.unexpected("expected `}`");
+      return value;
+    });
+    return { k: "template", texts, values, at: at(t) };
   };
 
   const parsePrimary = (): Expr => {
@@ -340,9 +423,10 @@ const parser = (file: string, toks: readonly Tok[]) => {
         i++;
         return { k: "str", v: t.value, at: at(t) };
       case "template":
-        return reject("S0113", at(t), "template literals are outside the verifiable subset", "strings are built explicitly here", ["join strings with `concat(a, b)` from nocap-ts"]);
+        return readTemplate(t);
       case "regex":
-        return reject("S0113", at(t), "regular expressions are outside the verifiable subset", "write the check as a recursive function");
+        i++;
+        return { k: "regex", text: t.text, at: at(t) };
       case "id": {
         if (t.text === "true" || t.text === "false") {
           i++;
@@ -387,9 +471,14 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         if (t.text === "{") {
           i++;
-          const props: { name: string; value: Expr; at: Span }[] = [];
+          const props: { name: string; value: Expr; spread?: boolean; at: Span }[] = [];
           while (!is("}")) {
-            if (is("...")) reject("S0118", at(peek()), "object spread is outside the verifiable subset", "write every field out", ["list the fields explicitly: `{ tag: \"name\", field: value }`"]);
+            if (is("...")) {
+              const dots = toks[i++]!;
+              props.push({ name: "", value: parseExpr(), spread: true, at: span(dots.start, prevEnd()) });
+              if (!eat(",")) break;
+              continue;
+            }
             if (is("[")) reject("S0118", at(peek()), "computed property names are outside the verifiable subset");
             const name = peek();
             if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
@@ -414,23 +503,29 @@ const parser = (file: string, toks: readonly Tok[]) => {
     if (is("...")) reject("S0128", at(start), "rest parameters are outside the verifiable subset", "every parameter is named and typed");
     if (is("this")) reject("S0105", at(start), "a `this` parameter is outside the verifiable subset", "it is not a parameter at run time");
     if (is("[")) reject("S0121", at(start), "array destructuring is outside the verifiable subset", "take an array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
-    let name = "";
-    let pattern: { field: string; name: string; at: Span }[] | undefined;
-    if (eat("{")) {
-      pattern = [];
-      while (!is("}")) {
-        const field = ident();
-        const bound = eat(":") ? ident() : field;
-        if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset");
-        pattern.push({ field: field.text, name: bound.text, at: at(bound) });
-        if (!eat(",")) break;
-      }
-      expect("}");
-    } else name = ident().text;
-    if (is("?") && (is(":", 1) || is(",", 1) || is(")", 1) || is("=", 1))) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
+    const pattern = is("{") ? parsePattern() : undefined;
+    const name = pattern ? "" : ident().text;
+    const optional = is("?") && (is(":", 1) || is(",", 1) || is(")", 1)) && eat("?");
     const type = eat(":") ? parseType() : undefined;
-    if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset", "every parameter is always passed");
-    return { name, ...(pattern ? { pattern } : {}), ...(type ? { type } : {}), at: span(start.start, prevEnd()) };
+    const init = eat("=") ? parseExpr() : undefined;
+    return { name, ...(pattern ? { pattern } : {}), ...(type ? { type } : {}), ...(optional ? { optional } : {}), ...(init ? { init } : {}), at: span(start.start, prevEnd()) };
+  };
+
+  /** `{ a, b: c, d = value }` */
+  const parsePattern = (): PatternField[] => {
+    const pattern: PatternField[] = [];
+    expect("{");
+    while (!is("}")) {
+      if (is("...") || is("[")) reject("S0121", at(peek()), "this kind of destructuring is outside the verifiable subset", "name each field that is needed");
+      const field = ident();
+      if (is(":") && (is("{", 1) || is("[", 1))) reject("S0121", at(peek(1)), "destructuring inside destructuring is outside the verifiable subset", "take one value apart at a time");
+      const bound = eat(":") ? ident() : field;
+      const init = eat("=") ? parseExpr() : undefined;
+      pattern.push({ field: field.text, name: bound.text, ...(init ? { init } : {}), at: at(bound) });
+      if (!eat(",")) break;
+    }
+    expect("}");
+    return pattern;
   };
 
   /** Parses an arrow function. When `speculative`, returns null if the header does not parse. */
@@ -438,18 +533,19 @@ const parser = (file: string, toks: readonly Tok[]) => {
     const saved = i;
     const savedNesting = nesting;
     const start = peek().start;
-    const tparams: string[] = [];
+    const header = parseHeader(speculative, saved, savedNesting);
+    if (!header) return null;
+    const body = is("{") ? parseBlock() : parseExpr();
+    return { k: "arrow", ...header, body, at: span(start, prevEnd()) };
+  };
+
+  /** What comes before the body of an arrow function, with the `=>`. */
+  const parseHeader = (speculative: boolean, saved = i, savedNesting = nesting): { tparams: readonly string[]; params: ParamExpr[]; ret?: TypeExpr } | null => {
+    let tparams: string[] = [];
     const params: ParamExpr[] = [];
     let ret: TypeExpr | undefined;
     try {
-      if (eat("<")) {
-        while (!is(">")) {
-          tparams.push(ident().text);
-          if (is("extends")) reject("S0125", at(peek()), "type parameter constraints are outside the verifiable subset");
-          if (!eat(",")) break;
-        }
-        expect(">");
-      }
+      tparams = parseTypeParams();
       if (peek().kind === "id") {
         const n = ident();
         params.push({ name: n.text, at: at(n) });
@@ -461,17 +557,15 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         expect(")");
       }
-      if (eat(":")) ret = parseType();
+      if (eat(":")) ret = parseReturnType();
       expect("=>");
     } catch (e) {
-      // `(x ? ...` can still be a value in parentheses, but nothing else has a parameter like `x?: T` in it.
       if (!speculative || !(e instanceof Reject) || e.diag.code === "S0128") throw e;
       i = saved;
       nesting = savedNesting;
       return null;
     }
-    const body = is("{") ? parseBlock() : parseExpr();
-    return { k: "arrow", tparams, params, ...(ret ? { ret } : {}), body, at: span(start, prevEnd()) };
+    return { tparams, params, ...(ret ? { ret } : {}) };
   };
 
   /** The `(params): Ret` part of a `function` declaration. */
@@ -483,7 +577,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (!eat(",")) break;
     }
     expect(")");
-    const ret = eat(":") ? parseType() : undefined;
+    const ret = eat(":") ? parseReturnType() : undefined;
     return { params, ...(ret ? { ret } : {}) };
   };
 
@@ -510,7 +604,16 @@ const parser = (file: string, toks: readonly Tok[]) => {
       switch (t.text) {
         case "const": {
           i++;
-          if (is("{") || is("[")) reject("S0121", at(peek()), "destructuring is outside the verifiable subset", "name one value at a time", ["bind each field with its own `const`"]);
+          if (is("[")) reject("S0121", at(peek()), "array destructuring is outside the verifiable subset", "take an array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
+          if (is("{")) {
+            const pattern = parsePattern();
+            const type = eat(":") ? parseType() : undefined;
+            expect("=");
+            const init = parseExpr();
+            if (is(",")) reject("S0121", at(peek()), "declare one name per `const`");
+            eat(";");
+            return { k: "open", pattern, ...(type ? { type } : {}), init, at: span(start, prevEnd()) };
+          }
           const name = ident();
           const type = eat(":") ? parseType() : undefined;
           expect("=");
@@ -562,9 +665,9 @@ const parser = (file: string, toks: readonly Tok[]) => {
                 break;
               }
               const s = parseStmt();
-              if (s.k === "const") {
-                if (names.has(s.name)) reject("S0133", s.at, `\`${s.name}\` is already in scope`, "the cases of a `switch` share one scope", ["choose another name, or put each case in a block"]);
-                names.add(s.name);
+              for (const name of s.k === "const" ? [s.name] : s.k === "open" ? s.pattern.map((p) => p.name) : []) {
+                if (names.has(name)) reject("S0133", s.at, `\`${name}\` is already in scope`, "the cases of a `switch` share one scope", ["choose another name, or put each case in a block"]);
+                names.add(name);
               }
               out.push(s);
             }
@@ -624,14 +727,13 @@ const parser = (file: string, toks: readonly Tok[]) => {
     return reject("S0124", e.at, "this statement has no effect in pure code", "only `const`, `if`, `switch` and `return` are statements here");
   };
 
-  return { parseType, parseExpr, parseArrow, parseArrowHeader, parseBlock, peek, is, eat, expect, ident, at, span, prevEnd, unexpected, done: () => peek().kind === "eof", METHOD_HELP };
+  return { parseType, parseTypeParams, parseFields, parseExpr, parseHeader, parseArrowHeader, parseBlock, peek, is, eat, expect, ident, at, span, prevEnd, unexpected, done: () => peek().kind === "eof", METHOD_HELP };
 };
 
 const KEYWORD_REASON: Record<string, [string, string, string]> = {
   let: ["S0101", "top-level `let` is outside the verifiable subset", "use `const`"],
   var: ["S0101", "top-level `var` is outside the verifiable subset", "use `const`"],
   class: ["S0105", "classes are outside the verifiable subset", "model the data as a tagged union and the methods as functions over it"],
-  interface: ["S0125", "interfaces are outside the verifiable subset", "declare the shape with `type Name = { readonly field: T }`"],
   enum: ["S0125", "enums are outside the verifiable subset", "use a tagged union: `type T = { tag: \"a\" } | { tag: \"b\" }`"],
   namespace: ["S0125", "namespaces are outside the verifiable subset", "use modules"],
   declare: ["S0111", "ambient declarations are outside the verifiable subset", "a declared value has no body to verify"],
@@ -699,6 +801,9 @@ const changesOf = (code: readonly Tok[]): readonly string[] => {
 const castsOf = (code: readonly Tok[]): readonly string[] => {
   if (code[0]?.text === "import" || (code[0]?.text === "export" && isPunct(code[1], "{", "*"))) return [];
   const chunk = flatten(code);
+  // `x as const` changes nothing, and through `x as readonly string[]` nothing can be changed, unless another cast follows.
+  const harmless = (j: number): boolean => chunk[j]?.text === "const" || (chunk[j]?.text === "readonly" && ["string", "number", "bigint", "boolean"].includes(chunk[j + 1]?.text ?? "") && isPunct(chunk[j + 2], "[") && isPunct(chunk[j + 3], "]") && !isPunct(chunk[j + 4], "["));
+  if (chunk.every((t, j) => t.kind !== "id" || t.text !== "as" || harmless(j + 1))) return [];
   return [...new Set(chunk.filter((t, j) => t.kind === "id" && !isPunct(chunk[j - 1], ".", "?.", "#") && chunk[j + 1]?.kind === "id" && chunk[j + 1]!.text === "as").map((t) => t.text))];
 };
 
@@ -718,6 +823,37 @@ const callsOf = (chunk: readonly Tok[]): ReadonlySet<string> => {
   return out;
 };
 
+/** Words that a function with an answer for every argument, and nothing else, does not have. */
+const HAZARDS = new Set([...EFFECTS, "throw", "await", "async", "yield", "this", "super", "eval", "Function", "Intl", "Temporal"]);
+const HAZARD_METHODS = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString", "toLocaleLowerCase", "toLocaleUpperCase", "localeCompare", "now", "random"]);
+
+const aboutOf = (file: string, code: readonly Tok[]): About => {
+  const chunk = flatten(code).filter((t) => t.kind !== "eof");
+  const found = chunk.find((t, j) => t.kind === "id" && (isPunct(chunk[j - 1], ".", "?.") ? HAZARD_METHODS.has(t.text) : HAZARDS.has(t.text) && !isPunct(chunk[j + 1], ":")));
+  return { text: code.map((t) => t.text).join(" "), ...(found ? { hazard: { what: found.text, at: { file, start: found.start, end: found.end } } } : {}) };
+};
+
+/** The parameters and the result of a function whose body could not be read. */
+const headerOf = (file: string, chunk: readonly Tok[], eof: Tok, at: Span): (Expr & { k: "arrow" }) | undefined => {
+  const p = parser(file, [...chunk, eof]);
+  try {
+    p.eat("export");
+    let header: { tparams: readonly string[]; params: ParamExpr[]; ret?: TypeExpr } | null = null;
+    if (p.eat("function")) {
+      p.ident();
+      const tparams = p.parseTypeParams();
+      header = { tparams, ...p.parseArrowHeader() };
+    } else if (p.eat("const")) {
+      p.ident();
+      if (p.eat("=")) header = p.parseHeader(false);
+    }
+    return header ? { k: "arrow", ...header, body: [], at } : undefined;
+  } catch (e) {
+    if (!(e instanceof Reject || e instanceof RangeError)) throw e;
+    return undefined;
+  }
+};
+
 const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const first = chunk[0]!;
   const last = chunk[chunk.length - 1]!;
@@ -725,7 +861,11 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const eof: Tok = { kind: "eof", text: "", value: "", start: last.end, end: last.end, nl: true };
   const p = parser(file, [...chunk, eof]);
   let name: string | undefined;
-  const bad = (diag: Diagnostic, callee?: string): Decl => ({ k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), casts: castsOf(chunk), diag, at: whole });
+  const about = aboutOf(file, chunk);
+  const bad = (diag: Diagnostic, callee?: string): Decl => {
+    const header = name ? headerOf(file, chunk, eof, whole) : undefined;
+    return { k: "bad", ...(name ? { name } : {}), ...(callee ? { callee } : {}), binds: bindsOf(chunk), changes: changesOf(chunk), casts: castsOf(chunk), diag, ...(header ? { header } : {}), about, at: whole };
+  };
   try {
     const exported = p.eat("export");
     const kw = p.peek();
@@ -765,20 +905,29 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
       const n = p.ident();
       name = n.text;
       if (TYPE_WORDS.has(name)) reject("S0125", p.at(n), `\`${name}\` cannot be declared: it is a built-in type`);
-      const tparams: string[] = [];
-      if (p.eat("<")) {
-        while (!p.is(">")) {
-          tparams.push(p.ident().text);
-          if (p.is("extends") || p.is("=")) reject("S0125", p.at(p.peek()), "type parameter constraints and defaults are outside the verifiable subset");
-          if (!p.eat(",")) break;
-        }
-        p.expect(">");
-      }
+      const tparams = p.parseTypeParams();
       p.expect("=");
       const type = p.parseType();
       p.eat(";");
       if (!p.done()) p.unexpected("expected the end of the type");
       return { k: "type", name, tparams, type, exported, at: whole };
+    }
+
+    if (kw.text === "interface") {
+      p.eat("interface");
+      const n = p.ident();
+      name = n.text;
+      if (TYPE_WORDS.has(name)) reject("S0125", p.at(n), `\`${name}\` cannot be declared: it is a built-in type`);
+      const tparams = p.parseTypeParams();
+      const parents: TypeExpr[] = [];
+      if (p.eat("extends"))
+        do parents.push(p.parseType());
+        while (p.eat(","));
+      const start = p.peek().start;
+      const fields = p.parseFields();
+      p.eat(";");
+      if (!p.done()) p.unexpected("expected the end of the interface");
+      return { k: "type", name, tparams, type: { k: "object", fields, ...(parents.length ? { parents } : {}), at: p.span(start, p.prevEnd()) }, exported, at: whole };
     }
 
     if (kw.text === "const") {
@@ -792,7 +941,7 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
       if (p.is(",")) reject("S0121", p.at(p.peek()), "declare one name per `const`");
       p.eat(";");
       if (!p.done()) p.unexpected("expected the end of the declaration");
-      return { k: "const", name, ...(type ? { type } : {}), init, exported, hoisted: false, at: whole, nameAt: p.at(n) };
+      return { k: "const", name, ...(type ? { type } : {}), init, exported, hoisted: false, about, at: whole, nameAt: p.at(n) };
     }
 
     if (kw.text === "function") {
@@ -801,20 +950,12 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
       const n = p.ident();
       name = n.text;
       // `function f<T>(a: A): R { ... }` reads as `const f = <T>(a: A): R => { ... }`.
-      const tparams: string[] = [];
-      if (p.eat("<")) {
-        while (!p.is(">")) {
-          tparams.push(p.ident().text);
-          if (p.is("extends")) reject("S0125", p.at(p.peek()), "type parameter constraints are outside the verifiable subset");
-          if (!p.eat(",")) break;
-        }
-        p.expect(">");
-      }
+      const tparams = p.parseTypeParams();
       const header = p.parseArrowHeader();
       const body = p.parseBlock();
       if (!p.done()) p.unexpected("expected the end of the function");
       const init: Expr = { k: "arrow", tparams, params: header.params, ...(header.ret ? { ret: header.ret } : {}), body, at: whole };
-      return { k: "const", name, init, exported, hoisted: true, at: whole, nameAt: p.at(n) };
+      return { k: "const", name, init, exported, hoisted: true, about, at: whole, nameAt: p.at(n) };
     }
 
     const reason = Object.hasOwn(KEYWORD_REASON, kw.text) ? KEYWORD_REASON[kw.text] : undefined;
@@ -844,7 +985,7 @@ const withoutDuplicates = (decls: readonly Decl[]): readonly Decl[] => {
     if ((d.k !== "const" && d.k !== "type") || count.get(`${d.k} ${d.name}`)! < 2) return d;
     const callee = d.k === "const" && d.init.k === "call" && d.init.fn.k === "id" ? d.init.fn.name : undefined;
     const at = d.k === "const" ? d.nameAt : d.at;
-    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], casts: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, at: d.at };
+    return { k: "bad", name: d.name, ...(callee ? { callee } : {}), binds: [d.name], changes: [], casts: [], diag: { code: "S0134", title: `\`${d.name}\` is declared twice in this module`, at, notes: [], help: ["rename or remove one of them"] }, about: d.k === "const" ? d.about : { text: "" }, at: d.at };
   });
 };
 

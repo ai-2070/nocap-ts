@@ -22,6 +22,8 @@ export type Tok = {
   readonly nl: boolean;
   /** The tokens of the code inside `${ }`, for a template literal that has any. */
   readonly inside?: readonly Tok[];
+  /** For a template literal: the source text around the `${ }`, and the tokens in each. */
+  readonly template?: { readonly raw: readonly string[]; readonly codes: readonly (readonly Tok[])[] };
 };
 
 const PUNCT = [
@@ -70,12 +72,13 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
   /** Is the n-th last token a field name, as in `x.return`? */
   const isField = (n: number): boolean => [".", "?.", "#"].includes(prev(n + 1)?.text ?? "");
 
-  const push = (kind: TokKind, start: number, end: number, val?: string, inside: readonly Tok[] = []): void => {
+  const push = (kind: TokKind, start: number, end: number, val?: string, template?: Tok["template"]): void => {
+    const inside = template?.codes.flat() ?? [];
     const t = text.slice(start, end);
     const wasValue = value;
     const wasDoubt = doubt;
     doubt = kind === "punct" && (t === "}" || t === ">" || (["!", "++", "--"].includes(t) && wasDoubt && !nl));
-    toks.push({ kind, text: t, value: val ?? t, start, end, nl, ...(inside.length ? { inside } : {}) });
+    toks.push({ kind, text: t, value: val ?? t, start, end, nl, ...(inside.length ? { inside } : {}), ...(template ? { template } : {}) });
     if (kind === "id") {
       const inLoop = open[open.length - 1]?.loop === true;
       value = isField(1) || !(REGEX_AFTER_WORD.has(t) || (t === "of" && inLoop && wasValue));
@@ -166,17 +169,21 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
       push("str", start, ++i, out);
     } else if (c === "`") {
       const start = i++;
-      const inside: Tok[] = [];
+      const raw: string[] = [];
+      const codes: (readonly Tok[])[] = [];
+      let from = i;
       while (text[i] !== "`") {
         if (i >= text.length) refuse(start, "this template literal is not closed", "expected a backtick");
         if (text[i] === "\\") i += 2;
         else if (text.startsWith("${", i)) {
           const code = scan(file, text, i + 2, true);
-          inside.push(...code.toks);
-          i = code.end;
+          raw.push(text.slice(from, i));
+          codes.push(code.toks);
+          i = from = code.end;
         } else i++;
       }
-      push("template", start, ++i, undefined, inside);
+      raw.push(text.slice(from, i));
+      push("template", start, ++i, undefined, { raw, codes });
     } else if (c === "/" && doubt) {
       refuse(i, `cannot tell whether this \`/\` divides or starts a regular expression`, `it comes right after \`${prev()!.text}\``, ["put the value before it, or the regular expression, in parentheses"]);
     } else if (c === "/" && !value) {
@@ -204,6 +211,26 @@ const scan = (file: string, text: string, from: number, nested: boolean): Scanne
   if (nested) refuse(from - 2, "this `${` is not closed", "expected `}`");
   toks.push({ kind: "eof", text: "", value: "", start: text.length, end: text.length, nl: true });
   return { toks, end: i };
+};
+
+/**
+ * The text that a part of a template literal stands for. Null when it has an
+ * escape that is not read here: JavaScript refuses some, unless the template is tagged.
+ */
+export const cooked = (raw: string): string | null => {
+  let ok = true;
+  // Every way to end a line counts as `\n`.
+  const out = raw.replace(/\r\n?/g, "\n").replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[^])/gu, (_, e: string) => {
+    if (e.length > 1) {
+      const code = parseInt(e.replace(/[^0-9a-fA-F]/g, ""), 16);
+      if (code > 0x10ffff) ok = false;
+      return ok ? String.fromCodePoint(code) : "";
+    }
+    if (isLineEnd(e)) return "";
+    if (isDigit(e) || e === "u" || e === "x") ok = false;
+    return Object.hasOwn(ESCAPES, e) ? ESCAPES[e]! : e;
+  });
+  return ok ? out : null;
 };
 
 /** Tokens, with those inside template literals put after their template. */

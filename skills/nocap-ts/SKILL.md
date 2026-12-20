@@ -46,12 +46,19 @@ When the request is as short as "add proof, nocap":
 - A law is done only when its status is `proved` and the run exits 0. `open`,
   `invalid-proof`, `unsupported` and `refuted` are all failures.
 - Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
-- Do not use `any`, `as`, `!`, mutation or globals in code that laws mention;
+- Do not rewrite code to fit the verifier before trying it: interfaces, `kind`
+  fields, `?.`, defaults, spread and array methods are read as they are.
+- Where a function that a law reaches cannot be read and its result does not matter to
+  the law, `export const assumed = opaque(thatFunction);` next to the laws keeps it out of the
+  way. Say that you did: the law then rests on it being pure and never throwing.
+- Do not use `any`, mutation or globals in code that laws mention;
   the diagnostic for each says what to write instead.
 - Do not add an `axiom(...)` to get a law through. An axiom is a statement
   nobody checked; every law that rests on it says so in the report. Use one
   only when asked to, and say that you did.
-- For `number`, prove by `cases` on the comparisons the code makes. No algebra
+- For a count of type `number`, put `Number.isSafeInteger(n)` in the premise: then `arith`
+  and `auto` read `+`, `-` and comparisons, as long as a limit in the facts keeps sums
+  below 2^53. For any other `number`, prove by `cases` on the comparisons. No algebra
   applies, and `NaN`, `-0` and `Infinity` are values every law must survive.
   Use `eq(a, b)`, not `===`, when a law means "equal".
 
@@ -68,6 +75,8 @@ When the request is as short as "add proof, nocap":
 4. If a `help:` line starts with `verified:`, apply it exactly as written. The
    kernel has already accepted that step in that place.
 5. Otherwise make one step and leave `hole()` for the rest:
+   - only cases are left, however many: `auto`. If it fails, `P0801` shows the case
+     that needs an idea;
    - evaluation is stuck on a variable or a condition: `cases` on it;
    - the goal needs an induction hypothesis: `rewrite(laws.thisLaw(smaller), ...)`;
      for a bigint, split on its guard (`cases(n <= 0n, ...)`) first;
@@ -78,6 +87,11 @@ When the request is as short as "add proof, nocap":
 
 If the code that is really used wraps the proved function, or repeats it, add a test
 with `assertSame` from `nocap-ts/compare`. Say that this part is tested, not proved.
+
+A law about code that `check` reports `unsupported` can still be run: `nocap-ts test`
+calls every law on many values and reports `tested`, `failed` with values, or `untested`.
+Write such a law anyway, run it, and say that it is tested, not proved. Do not
+rewrite code only to make a test pass.
 
 ## Programs with effects
 

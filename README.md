@@ -145,8 +145,9 @@ Each law gets one verdict:
 ## How it works
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
-  `bigint`, `number`, `boolean`, `string`, string unions, `T | null`, readonly arrays,
-  records and tagged unions. Anything else
+  `bigint`, `number`, `boolean`, `string`, string unions, `T | null`, arrays, object types
+  and unions of them, written as usual: interfaces, `?.`, defaults, spread, template
+  literals, `map` and `filter`. Anything else
   in a file is skipped unless a law mentions it. Modules are loaded by relative
   path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
@@ -162,6 +163,9 @@ Each law gets one verdict:
 - **Axioms are visible.** `axiom(...)` states something without proof. Every
   law that rests on one lists it, the search for counterexamples runs on it,
   and `--deny-axioms` refuses them all.
+- **Tests where proofs do not reach.** `nocap-ts test` runs every law on many values,
+  also one about code that is outside the subset, and says `tested`, `failed` with the
+  values, or `untested`. It runs your code and proves nothing; `check` never reads it.
 - **Claims.** Every verdict has a hash of the calculus, the statement with every
   definition it mentions, and the axioms used. Renaming or reformatting does not
   change it; changing a rule or a definition does. `--against` compares a run
@@ -207,7 +211,8 @@ The explainer, the counterexample search and the renderer are not trusted: they
 cannot turn a law into `proved`. The full account is in
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-Known limits: nothing symbolic is provable about `number` beyond case analysis,
+Known limits: about `number`, only sums and comparisons of safe integers are provable beyond
+case analysis,
 recursion must shrink one parameter on every call, laws may not prove each
 other in a circle, and there is no foreign code. A function that
 overflows the stack at run time is outside what a law says. `tests/invalid` and
