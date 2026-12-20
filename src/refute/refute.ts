@@ -51,7 +51,7 @@ const product = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
 };
 
 /** Like `product`, but in order of how far into the lists it goes, so that a cap leaves out no list entirely. */
-const fairProduct = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
+export const fairProduct = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
   const out: T[][] = [];
   const furthest = lists.reduce((sum, list) => sum + list.length - 1, 0);
   const room = lists.map((_, i) => lists.slice(i + 1).reduce((sum, list) => sum + list.length - 1, 0));

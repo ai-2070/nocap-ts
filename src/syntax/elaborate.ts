@@ -163,7 +163,7 @@ export type Elaborated = {
   readonly typeProblem: (file: string, name: string) => Diagnostic | null;
   readonly laws: readonly LawSource[];
   /** Laws whose statement is outside the subset. */
-  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly whole: Span; readonly diag: Diagnostic; readonly axiom: boolean }[];
+  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly whole: Span; readonly diag: Diagnostic; readonly axiom: boolean; /** Its parameters, when those can be read. For running it: nothing is proved about it. */ readonly params?: readonly Param[] }[];
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
@@ -2725,7 +2725,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   };
 
   const laws: LawSource[] = [];
-  const badLaws: { name: string; short: string; file: string; at: Span; whole: Span; diag: Diagnostic; axiom: boolean }[] = [];
+  const badLaws: { name: string; short: string; file: string; at: Span; whole: Span; diag: Diagnostic; axiom: boolean; params?: readonly Param[] }[] = [];
   const proofs: ProofSource[] = [];
   const badProofs: { file: string; diag: Diagnostic }[] = [];
   const models = new Set<string>();
@@ -2767,6 +2767,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       if (d.k !== "const") continue;
       const key = keyOf(m.file, d.name);
+      let known: { readonly params?: readonly Param[] } = {};
       try {
         if ((which === "law" || which === "axiom") && d.init.k === "call") {
           const arg = d.init.args[0];
@@ -2779,6 +2780,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (odd) reject("L0110", odd.at, "the parameters of a law have plain names, without defaults", "they are the values that it holds for");
           if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
+          known = { params };
           rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
           laws.push({ decl: { name: key, params, body: shallow(E.bodyOf(arrow, inner, tBool), d.nameAt), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });
           continue;
@@ -2817,7 +2819,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       } catch (e) {
         if (!(e instanceof Reject || e instanceof RangeError)) throw e;
         const diag = e instanceof Reject ? e.diag : tooDeep(d.nameAt);
-        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, whole: d.at, diag, axiom: which === "axiom" });
+        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, whole: d.at, diag, axiom: which === "axiom", ...known });
         else if (which === "prove") badProofs.push({ file: m.file, diag });
         else rejected.set(key, diag);
       }
@@ -2931,7 +2933,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const reached = lifted.reached(l.decl);
     if (!l.axiom || reached.length === 0) return [{ ...l, decl: lifted.law(l.decl) }];
     // It would say that it holds for every function there is, and be false.
-    badLaws.push({ name: l.decl.name, short: l.short, file: l.file, at: l.decl.at!, whole: l.decl.at!, axiom: true, diag: { code: "L0141", title: `the axiom \`${l.short}\` is about ${reached.map((n) => `\`${shortName(n)}\``).join(", ")}, which is opaque`, ...(l.decl.at ? { at: l.decl.at } : {}), label: "what an opaque function gives cannot be assumed either", notes: [], help: ["make what it gives a parameter of the law, with a premise about it: `implies(p(text), ...)`"] } });
+    badLaws.push({ name: l.decl.name, short: l.short, file: l.file, at: l.decl.at!, whole: l.decl.at!, axiom: true, params: l.decl.params, diag: { code: "L0141", title: `the axiom \`${l.short}\` is about ${reached.map((n) => `\`${shortName(n)}\``).join(", ")}, which is opaque`, ...(l.decl.at ? { at: l.decl.at } : {}), label: "what an opaque function gives cannot be assumed either", notes: [], help: ["make what it gives a parameter of the law, with a premise about it: `implies(p(text), ...)`"] } });
     return [];
   });
   /** Some function of a type, for what holds for all of them. */

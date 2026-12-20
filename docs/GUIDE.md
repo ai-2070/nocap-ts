@@ -373,6 +373,27 @@ difference instead of throwing. Both functions must return at once, not a promis
 This is a test: it can find a difference and cannot show that there is none. Keep it
 in your test suite; the verifier does not run it.
 
+## Running laws as tests
+
+A law is a function, so it can be run, also when it mentions code that no proof can
+read: loops, classes, dates, other packages. `nocap-ts test` loads the law files as
+your program would and calls each law with many values of its parameters: small
+ones, the literals that it and the files it imports name, and made-up ones, the same
+on every run. Each law is `tested` when it returned `true` every time, `failed` with
+the smallest values found and what happened (`returned false`, `threw`, or `did not
+return within 5 s`), or `untested` with the reason, such as a type that values cannot
+be made for. Axioms are run too.
+
+    nocap-ts test               # the laws in this folder, as text in a terminal
+    nocap-ts test src --json
+
+This runs your code, with whatever it does. It is a test: it can find a law false
+and cannot show that one holds, its report says `tested` and never `proved`, and
+`check` does not read it. A premise that few values meet makes the test weak. Runs in
+which the code ran out of stack are left out and counted, as a proof leaves them out.
+What a run gives depends on the engine that ran it: Bun calls in tail position
+without taking stack, where Node runs out.
+
 ## Checking again
 
 Most of the time goes into looking for counterexamples. `--cache` remembers, in

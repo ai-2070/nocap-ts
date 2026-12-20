@@ -34,6 +34,7 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
 | `src/auto.ts` | The search behind `auto`; the kernel checks what it finds | no |
 | `src/searched.ts` | What is remembered between runs: searches that found nothing | no |
+| `src/tested.ts` | `test`: laws run as code on many values; never a verdict of `check` | no |
 | `src/fix.ts` | Applies suggested steps for `--fix`; the result is checked again | no |
 | `src/doctor.ts` | What is in the subset, and what keeps the rest out | no |
 | `src/main.ts` | The command line, on Bun and on Node | |

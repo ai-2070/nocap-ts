@@ -88,6 +88,11 @@ When the request is as short as "add proof, nocap":
 If the code that is really used wraps the proved function, or repeats it, add a test
 with `assertSame` from `nocap-ts/compare`. Say that this part is tested, not proved.
 
+A law about code that `check` reports `unsupported` can still be run: `nocap-ts test`
+calls every law on many values and reports `tested`, `failed` with values, or `untested`.
+Write such a law anyway, run it, and say that it is tested, not proved. Do not
+rewrite code only to make a test pass.
+
 ## Programs with effects
 
 Verified code never performs an effect. Write the program as

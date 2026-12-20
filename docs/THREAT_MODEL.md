@@ -74,6 +74,15 @@ effects it asks for as values; the shell performs them.
   libraries that use the same tag is an error; a handler registered under the
   wrong tag is not something the verifier can see.
 
+## Tests
+
+`nocap-ts test` runs the project's code, which `check` never does. Its report says
+`tested` for a law that returned `true` on the values tried, which is evidence and not
+a proof. Its `tool` is `nocap-ts test`, so `--against` does not take it for a report of
+`check`, and nothing in `check` reads it. It is not trusted: `src/tested.ts` can make
+neither verdict. It is only as deterministic as the code that it runs; a run that does
+not return within 5 s is stopped by the clock.
+
 ## Reports and saved reports
 
 - The same input gives the same report, byte for byte. The checker reads no

@@ -59,6 +59,15 @@ onNode("Node gives the same report as Bun, byte for byte", async () => {
     }
 }, 120_000);
 
+onNode("laws are run as tests on Node as on Bun", async () => {
+  for (const example of ["review", "sort"]) {
+    const args = ["test", `examples/${example}`];
+    const [node, bun] = await Promise.all([run([NODE, cli, ...args], repo), run(["bun", "src/main.ts", ...args], repo)]);
+    expect([args, node]).toEqual([args, bun]);
+    expect(JSON.parse(node.out).ok).toBe(true);
+  }
+}, 60_000);
+
 onNode("the limits are the same on Node", async () => {
   const laws = (n: number, list: number): string => `import { eq, law, prove, refl } from "nocap-ts";
 export const count = (n: bigint): bigint => n <= 0n ? 0n : 1n + count(n - 1n);

@@ -163,6 +163,9 @@ Each law gets one verdict:
 - **Axioms are visible.** `axiom(...)` states something without proof. Every
   law that rests on one lists it, the search for counterexamples runs on it,
   and `--deny-axioms` refuses them all.
+- **Tests where proofs do not reach.** `nocap-ts test` runs every law on many values,
+  also one about code that is outside the subset, and says `tested`, `failed` with the
+  values, or `untested`. It runs your code and proves nothing; `check` never reads it.
 - **Claims.** Every verdict has a hash of the calculus, the statement with every
   definition it mentions, and the axioms used. Renaming or reformatting does not
   change it; changing a rule or a definition does. `--against` compares a run

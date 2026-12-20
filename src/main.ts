@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import guide from "../docs/GUIDE.md" with { type: "text" };
 import pkg from "../package.json" with { type: "json" };
@@ -13,6 +14,7 @@ import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
 import { against, checkKnowing, renderReport, type Report } from "./check.ts";
 import { doctor, renderDoctor } from "./doctor.ts";
 import { fix } from "./fix.ts";
+import { renderTests, runnables, stuck, testReport, tryLaw, type Runnable, type TestResult } from "./tested.ts";
 import { parseSearched, remembered, renderSearched } from "./searched.ts";
 import { resolveForNode } from "./node-resolve.ts";
 import { resolutionKey, resolveImport } from "./syntax/elaborate.ts";
@@ -40,12 +42,16 @@ usage:
       --deny-axioms             make any use of an axiom an error
       --against <report.json>   also compare with a saved report: fail if a law it proved
                                 is not proved now, or if it was made under another calculus
+  nocap-ts test [path]...       run the laws in these files as ordinary code on many values, also
+                                those about code that cannot be proved about. This runs your
+                                code, finds laws false and proves none (--text, --json)
   nocap-ts doctor [path]...     list which functions in these files and folders laws can be about,
                                 and everything that keeps the others out (--text, --json)
   nocap-ts guide                print the guide to the subset, the proof forms and the error codes
   nocap-ts version              print the version and the calculus id
 
-exit status: 0 when every law is proved, 1 otherwise, 2 for a usage error. \`doctor\` gives 0`;
+exit status: 0 when every law is proved, or for \`test\` when every law was run and none failed,
+1 otherwise, 2 for a usage error. \`doctor\` gives 0`;
 
 /** Something is wrong with the command line, or with a file it names. */
 class UsageError extends Error {}
@@ -151,7 +157,7 @@ const load = (entries: readonly string[]): { files: Map<string, string>; resolut
 const editable = (path: string): boolean => !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !/(^|\/)node_modules\//.test(path);
 
 /** Everything a check needs, so that it can be handed to a worker. `known` is for `checkKnowing`. */
-type Job = { readonly known: ReadonlySet<string>; readonly fix: boolean; readonly doctor?: readonly string[]; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
+type Job = { readonly known: ReadonlySet<string>; readonly fix: boolean; readonly doctor?: readonly string[]; readonly test?: boolean; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
 type Done = { readonly ok: boolean; readonly out: string; readonly searched?: ReadonlySet<string>; /** Files to write, with their new text. */ readonly write?: ReadonlyMap<string, string>; readonly fixed?: readonly string[] };
 
 const perform = (job: Job): Done => {
@@ -183,6 +189,78 @@ const perform = (job: Job): Done => {
   let report = checked(files);
   if (job.saved !== null) report = against(report, job.saved);
   return { ok: report.ok, out: job.text ? renderReport(report) : JSON.stringify(report, null, 2), searched, write, fixed };
+};
+
+/** How long one run of a law may take. The code may loop for ever: Bun, for one, makes tail calls without growing the stack. */
+const RUN_SECONDS = 5;
+
+/** What a worker that runs laws says. */
+type Heard = { readonly k: "law"; readonly index: number } | { readonly k: "try"; readonly runs: number; readonly args: Readonly<Record<string, string>> } | { readonly k: "result"; readonly result: TestResult } | { readonly k: "end" };
+
+/**
+ * Loads the project's own modules and runs their laws, in a worker, from law
+ * number `from` on. Only `test` does this: `check` reads code and never runs it.
+ */
+const runLaws = async (job: Job, from: number, say: (heard: Heard) => void): Promise<void> => {
+  // What the code prints must not end up in the report.
+  console.log = console.info = console.debug = console.error;
+  const { prog, laws } = runnables(job.files, job.resolutions);
+  const loaded = new Map<string, { readonly exports?: Readonly<Record<string, unknown>>; readonly problem?: string }>();
+  for (const file of new Set(laws.map((l) => l.file))) {
+    try {
+      loaded.set(file, { exports: (await import(pathToFileURL(resolve(file)).href)) as Record<string, unknown> });
+    } catch (e) {
+      loaded.set(file, { problem: `${file} cannot be loaded: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}` });
+    }
+  }
+  const one = (l: Runnable, trying: (runs: number, args: Readonly<Record<string, string>>) => void): TestResult => {
+    const { exports, problem } = loaded.get(l.file)!;
+    const holds = (exports?.[l.law] as { readonly holds?: unknown } | undefined)?.holds;
+    if (typeof holds === "function") return tryLaw(prog, l, holds as (...args: unknown[]) => unknown, trying);
+    return { law: l.law, file: l.file, axiom: l.axiom, status: "untested", runs: 0, reason: problem ?? "it is not exported" };
+  };
+  for (const [index, l] of laws.entries()) {
+    if (index < from) continue;
+    say({ k: "law", index });
+    say({ k: "result", result: one(l, (runs, args) => say({ k: "try", runs, args })) });
+  }
+  say({ k: "end" });
+};
+
+/** Runs the laws, and starts again after one that does not return, with the next. */
+const runTests = async (job: Job): Promise<Done> => {
+  const { laws } = runnables(job.files, job.resolutions);
+  const results: TestResult[] = [];
+  while (results.length < laws.length) {
+    await new Promise<void>((done, failed) => {
+      const worker = new Worker(new URL(import.meta.url), { workerData: { job, from: results.length }, resourceLimits: { stackSizeMb: 64, maxOldGenerationSizeMb: 4096 } });
+      let last: { runs: number; args: Readonly<Record<string, string>> } = { runs: 0, args: {} };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const watch = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          results.push(stuck(laws[results.length]!, last.runs + 1, last.args, RUN_SECONDS));
+          void worker.terminate().then(() => done());
+        }, RUN_SECONDS * 1000);
+      };
+      worker.on("message", (heard: Heard) => {
+        if (heard.k === "law") last = { runs: 0, args: {} };
+        else if (heard.k === "try") last = heard;
+        else if (heard.k === "result") results.push(heard.result);
+        if (heard.k === "end") {
+          clearTimeout(timer);
+          void worker.terminate().then(() => done());
+        } else watch();
+      });
+      worker.once("error", (e) => {
+        clearTimeout(timer);
+        failed(e);
+      });
+      watch();
+    });
+  }
+  const report = testReport(results);
+  return { ok: report.ok, out: job.text ? renderTests(report) : JSON.stringify(report, null, 2) };
 };
 
 /**
@@ -285,7 +363,7 @@ const asText = (args: readonly string[]): boolean => {
   if (args.includes("--text") && args.includes("--json")) fail("--text and --json exclude each other");
   return args.includes("--text") || (!args.includes("--json") && process.stdout.isTTY === true);
 };
-const performHere = (job: Job): Promise<Done> | Done => (onBun ? perform(job) : performInWorker(job));
+const performHere = (job: Job): Promise<Done> | Done => (job.test ? runTests(job) : onBun ? perform(job) : performInWorker(job));
 
 const main = async (argv: readonly string[]): Promise<number> => {
   if (onBun) {
@@ -329,6 +407,15 @@ const main = async (argv: readonly string[]): Promise<number> => {
       if (args.includes("--watch")) return await again(run, paths);
       return (await run()).ok ? 0 : 1;
     }
+    case "test": {
+      const unknown = rest.find((a) => a.startsWith("-") && a !== "--text" && a !== "--json");
+      if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
+      const text = asText(rest);
+      const print = console.log;
+      const { ok, out } = await performHere({ ...load(lawFiles(rest.filter((a) => !a.startsWith("-")))), known: new Set(), fix: false, test: true, denyAxioms: false, saved: null, text });
+      print(out);
+      return ok ? 0 : 1;
+    }
     case "doctor": {
       const unknown = rest.find((a) => a.startsWith("-") && a !== "--text" && a !== "--json");
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
@@ -365,7 +452,10 @@ const start = async (): Promise<number> => {
   }
 };
 
-if (onBun) process.exit(await start());
+if (onBun && isMainThread) process.exit(await start());
 // Output to a pipe may still be on its way, so Node is left to end by itself.
 else if (isMainThread) process.exitCode = await start();
-else parentPort!.postMessage(perform(workerData as Job));
+else if ("from" in (workerData as object)) {
+  const { job, from } = workerData as { readonly job: Job; readonly from: number };
+  await runLaws(job, from, (heard) => parentPort!.postMessage(heard));
+} else parentPort!.postMessage(perform(workerData as Job));
