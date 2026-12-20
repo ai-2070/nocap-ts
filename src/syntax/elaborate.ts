@@ -96,6 +96,8 @@ export type Binding =
   | { readonly k: "def"; readonly key: string }
   | { readonly k: "api"; readonly name: string }
   | { readonly k: "ns"; readonly file: string }
+  /** `import * as n from "nocap-ts"` */
+  | { readonly k: "api-ns" }
   | { readonly k: "foreign"; readonly from: string }
   | { readonly k: "missing"; readonly from: string; readonly name: string };
 
@@ -270,6 +272,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         strangers.push({ code: "L0113", title: `\`${d.from}\` is not the nocap-ts that this verifier knows`, at: d.at, label: "its `law` and `prove` mean nothing here, so no law in this file is read", notes: [], help: ['import from `"nocap-ts"`, or copy `lib/nocap-ts.ts` of this version'] });
       if (target.k === "api" || (target.k === "file" && apiFiles.has(target.file))) {
         for (const n of d.names) if (!n.typeOnly) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
+        if (d.star) values.set(d.star, { k: "api-ns" });
         continue;
       }
       if (target.k !== "file") {
@@ -489,6 +492,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (e.k === "id") return sc.has(e.name) ? null : (scope.values.get(e.name) ?? null);
       if (e.k === "member" && e.obj.k === "id" && !sc.has(e.obj.name)) {
         const ns = scope.values.get(e.obj.name);
+        if (ns?.k === "api-ns") return API_NAMES.has(e.name) ? { k: "api", name: e.name } : { k: "missing", from: "nocap-ts", name: e.name };
         if (ns?.k !== "ns") return null;
         const other = scopes.get(ns.file)!;
         const decl = other.own.get(e.name);
@@ -929,6 +933,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "api":
           return reject("S0130", at, `\`${b.name}\` is not a value`, "it must be called");
         case "ns":
+        case "api-ns":
           return reject("S0130", at, `the namespace \`${name}\` is not a value`, "read a declaration from it: `ns.name`");
         case "foreign":
           return reject("S0202", at, `\`${name}\` comes from \`${b.from}\`, which is not a loaded module`, "only code in verified modules can be reasoned about", [
@@ -1029,16 +1034,38 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     // What its functions mean is built in, so their definitions are not read.
     if (m.api) continue;
     const E = elab(m.file);
-    for (const d of m.decls) {
-      if (d.k === "bad" && d.callee !== undefined) {
-        const b = scopes.get(m.file)!.values.get(d.callee);
-        if (b?.k === "api" && b.name === "prove") badProofs.push({ file: m.file, diag: d.diag });
-        if (b?.k === "api" && (b.name === "law" || b.name === "axiom") && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag, axiom: b.name === "axiom" });
+    const values = scopes.get(m.file)!.values;
+    /** The function of nocap-ts that a call such as `law` or `ns.law` means, if it is one. */
+    const apiName = (call: string): string | null => {
+      const [head, name] = call.split(".") as [string, string?];
+      const b = values.get(head);
+      return name === undefined ? (b?.k === "api" ? b.name : null) : b?.k === "api-ns" ? name : null;
+    };
+    for (const [index, d] of m.decls.entries()) {
+      const apiCall = d.k === "const" && d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
+      const which = apiCall?.k === "api" ? apiCall.name : null;
+      // A law, an axiom or a proof that is written some other way must not go unnoticed.
+      if (d.k === "bad" || (d.k === "const" && which !== "law" && which !== "axiom" && which !== "prove")) {
+        const called = new Set([...(m.calls[index] ?? [])].map(apiName));
+        const declares = d.k === "bad" && d.callee !== undefined ? apiName(d.callee) : null;
+        const short = d.name ?? "(unnamed)";
+        const at = d.k === "const" ? d.nameAt : d.at;
+        const odd = (what: string): Diagnostic => ({
+          code: "L0114",
+          title: `this ${what} is not declared in a way that is read`,
+          at,
+          notes: [],
+          help: [what === "proof" ? "declare it at the top level: `export const name = prove(laws.name, (x) => ...)`" : `declare it at the top level: \`export const name = ${what}((x: T): boolean => ...)\``],
+        });
+        for (const what of ["law", "axiom"] as const) {
+          if (!called.has(what)) continue;
+          const diag = declares === what && d.k === "bad" ? d.diag : odd(what);
+          badLaws.push({ name: keyOf(m.file, short), short, file: m.file, at: diag.at ?? at, diag, axiom: what === "axiom" });
+        }
+        if (called.has("prove")) badProofs.push({ file: m.file, diag: declares === "prove" && d.k === "bad" ? d.diag : odd("proof") });
       }
       if (d.k !== "const") continue;
       const key = keyOf(m.file, d.name);
-      const apiCall = d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
-      const which = apiCall?.k === "api" ? apiCall.name : null;
       try {
         if ((which === "law" || which === "axiom") && d.init.k === "call") {
           const arg = d.init.args[0];

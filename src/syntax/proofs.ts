@@ -52,7 +52,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
 
   const proof = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): Proof => {
     const name = world.api(file, e.k === "call" ? e.fn : e);
-    if (e.k === "id" && (name === "refl" || name === "absurd" || name === "arith" || name === "hole")) return { k: name, at: e.at };
+    if (e.k !== "call" && (name === "refl" || name === "absurd" || name === "arith" || name === "hole")) return { k: name, at: e.at };
     if (e.k === "call" && name !== null) {
       const arity = (n: number, shape: string): void => {
         if (e.args.length !== n) reject("L0303", e.at, `\`${name}\` takes ${n} argument(s), found ${e.args.length}`, undefined, [`write \`${shape}\``]);

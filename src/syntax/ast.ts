@@ -63,6 +63,11 @@ export type Decl =
 export type Module = {
   readonly file: string;
   readonly decls: readonly Decl[];
+  /**
+   * What each declaration calls, in the same order: `f` for `f(...)` and
+   * `ns.f` for `ns.f(...)`, also inside code that was not understood.
+   */
+  readonly calls: readonly ReadonlySet<string>[];
   /** This is the surface of nocap-ts itself. Its functions have a meaning of their own. */
   readonly api: boolean;
   /** Why no declaration of the file could be read: its tokens are in doubt. */

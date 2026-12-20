@@ -24,6 +24,10 @@ const TYPE_WORDS = new Set(["any", "unknown", "never", "number", "bigint", "bool
 
 const PURE = "verified code is made of pure functions";
 
+/** Words that only a new declaration starts with, when they begin a line. The second set can also follow an operator. */
+const STARTS = new Set(["export", "import", "const", "var", "enum"]);
+const STARTS_AFTER_TYPE = new Set(["let", "function", "class", "type", "interface", "namespace", "module", "declare", "abstract", "async"]);
+
 /** Splits a token stream into top-level declarations. */
 const splitChunks = (toks: readonly Tok[]): Tok[][] => {
   const chunks: Tok[][] = [];
@@ -34,7 +38,9 @@ const splitChunks = (toks: readonly Tok[]): Tok[][] => {
     const prev = cur[cur.length - 1];
     const startsStatement = (t.kind === "id" && !CONTINUES.has(t.text)) || t.kind === "num" || t.kind === "bigint" || t.kind === "str" || t.kind === "template";
     const endsStatement = prev !== undefined && (prev.kind !== "punct" || prev.text === ")" || prev.text === "]" || prev.text === "}");
-    if (depth === 0 && t.nl && startsStatement && endsStatement) {
+    // The `>` before a line break ends a type more often than it compares: `type A = Array<bigint>`.
+    const afterType = prev !== undefined && prev.kind === "punct" && prev.text === ">" && (STARTS_AFTER_TYPE.has(t.text) || ["type", "declare"].includes(cur.find((x) => x.text !== "export")?.text ?? ""));
+    if (cur.length > 0 && depth === 0 && t.nl && startsStatement && (endsStatement || afterType || (t.kind === "id" && STARTS.has(t.text)))) {
       chunks.push(cur);
       cur = [];
     }
@@ -673,6 +679,16 @@ const changesOf = (chunk: readonly Tok[]): readonly string[] => {
   return [...out];
 };
 
+const callsOf = (chunk: readonly Tok[]): ReadonlySet<string> => {
+  const out = new Set<string>();
+  chunk.forEach((t, j) => {
+    if (t.kind !== "id" || !isPunct(chunk[j + 1], "(", "<")) return;
+    if (!isPunct(chunk[j - 1], ".", "?.")) out.add(t.text);
+    else if (chunk[j - 2]?.kind === "id") out.add(`${chunk[j - 2]!.text}.${t.text}`);
+  });
+  return out;
+};
+
 const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   const first = chunk[0]!;
   const last = chunk[chunk.length - 1]!;
@@ -810,9 +826,10 @@ export const parseModule = (file: string, text: string): Module => {
     toks = lex(file, text);
   } catch (e) {
     if (!(e instanceof Reject)) throw e;
-    return { file, decls: [], api: false, unreadable: e.diag };
+    return { file, decls: [], calls: [], api: false, unreadable: e.diag };
   }
-  return { file, api: isApiFile(file, text), decls: withoutDuplicates(splitChunks(toks).map((chunk) => parseDecl(file, chunk))) };
+  const chunks = splitChunks(toks);
+  return { file, api: isApiFile(file, text), decls: withoutDuplicates(chunks.map((chunk) => parseDecl(file, chunk))), calls: chunks.map(callsOf) };
 };
 
 /** The module specifiers a file imports, for the loader. */
