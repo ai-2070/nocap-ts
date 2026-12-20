@@ -250,7 +250,8 @@ advice.
 Each law gets a verdict: `proved`, `open` (no proof, or a hole), `invalid-proof`,
 `unsupported` (the statement or something it mentions is outside the subset),
 or `refuted`. Every law that is not proved is also evaluated on small values
-of its parameters; if one makes it `false`, the law is `refuted` and the
+of its parameters, and on the literals that it and its code mention, with the
+numbers next to them; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
 proved. `axioms` lists the models a law's statement mentions and the axioms

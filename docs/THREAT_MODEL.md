@@ -90,8 +90,8 @@ effects it asks for as values; the shell performs them.
 ## Axioms and numbers
 
 - **An axiom is trusted by whoever accepts the report.** Nothing checks it
-  beyond a search for a counterexample on small values, which finds only some
-  false axioms. A false axiom makes every law provable. Every law that rests
+  beyond a search for a counterexample, on small values and the literals in the
+  code, which finds only some false axioms. A false axiom makes every law provable. Every law that rests
   on an axiom lists it; `--deny-axioms` refuses them all.
 - **Numbers are computed by the host.** The kernel evaluates number arithmetic
   and the admitted `Math` functions by calling JavaScript's own, on the
@@ -115,5 +115,5 @@ effects it asks for as values; the shell performs them.
 - Recursion must shrink one parameter on every call; laws may not prove each
   other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.
-- The counterexample search tries small values only. Not finding one means
-  nothing.
+- The counterexample search tries small values, and the literals in the law and its
+  code. Not finding one means nothing.

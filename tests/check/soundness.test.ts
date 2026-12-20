@@ -19,7 +19,7 @@ ${end} */ ; export const f = (x: bigint): bigint => x;
 export const target = law((x: bigint): boolean => f(x) === x);
 export const p = prove(target, (x) => refl);`;
 
-// Guarding with a large literal hides the counterexample from the search, so the kernel is on its own.
+// The search for counterexamples is not what rejects these: had the kernel accepted one, the run would say K0900.
 const attacks: Record<string, string> = {
   "a renamed binder captures a generated name": `
 export const all = (p: (x: bigint) => boolean, xs: readonly bigint[]): boolean => xs.length === 0 ? true : p(xs[0]) && all(p, xs.slice(1));
