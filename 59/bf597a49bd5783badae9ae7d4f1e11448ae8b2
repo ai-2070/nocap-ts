@@ -1,0 +1,36 @@
+src/kernel/check.ts
+  s_efa46d69d44194::t_2e14d62236071a 77-86,91
+src/claim/claim.ts
+  s_efa46d69d44194::t_4d7ac98c78147e 65,71,77,83
+  s_efa46d69d44194::t_2e14d62236071a 58-62
+  s_efa46d69d44194::t_036059c906dfcf 5,10-28,33-42,45-52,54-57,63-64,66-70,72-76,78-80,82,84-87,90,92
+src/calculus-id.ts
+  s_efa46d69d44194::t_c0f50225a072d6 4
+src/kernel/terminate.ts
+  s_efa46d69d44194::t_4d7ac98c78147e 24,28,34,36-37,39-86,91-110,112-136,138,141-164,166-167,169,171-184
+  s_efa46d69d44194::t_b2e5edeef755e0 25-27,29-33,87-90
+tests/invalid/mutual-no-shrink.ts
+  s_efa46d69d44194::t_3234e537f4a89e 1-9
+tests/invalid/mutual-swap.ts
+  s_efa46d69d44194::t_f7ade75c1ce197 1-9
+tests/kernel/terminate.test.ts
+  s_efa46d69d44194::t_d324d88f135b17 1-94
+tests/valid/mutual.ts
+  s_efa46d69d44194::t_03c2a6d0e073e6 1-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "59bf597a49bd5783badae9ae7d4f1e11448ae8b2",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
