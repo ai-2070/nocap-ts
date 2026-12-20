@@ -11,6 +11,7 @@ src/kernel/term.ts
 docs/GUIDE.md
   s_d5467bb4c3d888::t_fbc17b76149ba2 51
   s_d5467bb4c3d888::t_25b31e0ec87e70 65-66
+  s_d5467bb4c3d888::t_034a700b21e3ce 64
 src/check.ts
   s_d5467bb4c3d888::t_7bf7304d9d8a9f 10,12,104-122,133,293,321
   s_d5467bb4c3d888::t_25b31e0ec87e70 176,178,206
@@ -36,6 +37,7 @@ tests/check/soundness.test.ts
   s_d5467bb4c3d888::t_1ade3c15c76653 1-6,9,11-108,110-112,114-121,124,126,172
   s_d5467bb4c3d888::t_fbc17b76149ba2 7-8,122-123,125,127-140,142-171
   s_d5467bb4c3d888::t_25b31e0ec87e70 141
+  s_d5467bb4c3d888::t_034a700b21e3ce 10,109,113
 src/kernel/proof.ts
   s_d5467bb4c3d888::t_079edb02377a01 30,401-404
   s_d5467bb4c3d888::t_cbfb3656001e2b 93
@@ -45,6 +47,8 @@ src/kernel/proof.ts
 README.md
   s_d5467bb4c3d888::t_fbc17b76149ba2 196
   s_d5467bb4c3d888::t_d1acfa86677d7b 198
+src/calculus-id.ts
+  s_d5467bb4c3d888::t_034a700b21e3ce 4
 ---
 {
   "schema_version": "authorship/3.0.0",
