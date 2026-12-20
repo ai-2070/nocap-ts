@@ -1,0 +1,40 @@
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_b45337a0809c9d 4
+src/syntax/elaborate.ts
+  s_ce77cafc86cdfb::t_b61a643e99d5bc 127-128,1247
+tests/check/check.test.ts
+  s_ce77cafc86cdfb::t_b45337a0809c9d 180
+tests/check/cli.test.ts
+  s_ce77cafc86cdfb::t_b45337a0809c9d 1-3,29-30,59-116
+src/main.ts
+  s_ce77cafc86cdfb::t_b61a643e99d5bc 6,26-32,41-42,44,85-106,113,116,173-200,215,217-228,230-231,250-260,262
+src/check.ts
+  s_ce77cafc86cdfb::t_b45337a0809c9d 537
+  s_ce77cafc86cdfb::t_b61a643e99d5bc 81-82,506
+README.md
+  s_ce77cafc86cdfb::t_f461e758481f5b 56,59,77,82-87,117,121-123
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_58e511712c8fa3 7-14
+skills/nocap-ts/SKILL.md
+  s_ce77cafc86cdfb::t_4f414381444292 58,94-95,126,149,155-157,161-162
+tests/check/axiom.test.ts
+  s_ce77cafc86cdfb::t_5db0a94ef5f798 28
+tests/check/model.test.ts
+  s_ce77cafc86cdfb::t_38f16085e24201 33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f835e4758fcaf0a852ebd90b48c3af0cae506486",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
