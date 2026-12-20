@@ -54,7 +54,12 @@ export type Decl =
   /** A declaration outside the subset. It can be skipped unless a law mentions it. */
   | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly diag: Diagnostic; readonly at: Span };
 
-export type Module = { readonly file: string; readonly decls: readonly Decl[] };
+export type Module = {
+  readonly file: string;
+  readonly decls: readonly Decl[];
+  /** Why no declaration of the file could be read: its tokens are in doubt. */
+  readonly unreadable?: Diagnostic;
+};
 
 /** Thrown by the parser and elaborator; caught per declaration. */
 export class Reject {

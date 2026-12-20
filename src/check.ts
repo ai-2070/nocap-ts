@@ -134,7 +134,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   const laws = new Map(E.laws.map((l) => [l.decl.name, l.decl] as const));
   const badLaws = new Set(E.badLaws.map((l) => l.name));
   const hashes = hasher(E.prog);
-  const top: Diagnostic[] = E.badProofs.map((p) => p.diag);
+  const top: Diagnostic[] = [...E.unreadable, ...E.badProofs.map((p) => p.diag)];
 
   const proofsOf = new Map<string, ProofSource[]>();
   for (const p of E.proofs) {

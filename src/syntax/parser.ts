@@ -691,14 +691,20 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
   }
 };
 
-export const parseModule = (file: string, text: string): Module => ({
-  file,
-  decls: splitChunks(lex(text)).map((chunk) => parseDecl(file, chunk)),
-});
+export const parseModule = (file: string, text: string): Module => {
+  let toks: readonly Tok[];
+  try {
+    toks = lex(file, text);
+  } catch (e) {
+    if (!(e instanceof Reject)) throw e;
+    return { file, decls: [], unreadable: e.diag };
+  }
+  return { file, decls: splitChunks(toks).map((chunk) => parseDecl(file, chunk)) };
+};
 
 /** The module specifiers a file imports, for the loader. */
 export const importsOf = (file: string, text: string): readonly string[] =>
   parseModule(file, text).decls.flatMap((d) => (d.k === "import" ? [d.from] : []));
 
 /** Parses one expression, for tests and tools. */
-export const parseExpression = (file: string, text: string): Expr => parser(file, lex(text)).parseExpr();
+export const parseExpression = (file: string, text: string): Expr => parser(file, lex(file, text)).parseExpr();

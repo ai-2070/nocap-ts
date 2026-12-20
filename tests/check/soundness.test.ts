@@ -11,6 +11,14 @@ const HEAD = `import { absurd, eq, have, implies, law, prove, refl, rewrite, cas
 export type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
 `;
 
+/** Bun runs the first `f`. A lexer that lets `opener` open a comment sees only the second. */
+const hidden = (opener: string, end: string): string => `
+${opener}
+export const f = (x: bigint): bigint => x + 1n;
+${end} */ ; export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`;
+
 // Guarding with a large literal hides the counterexample from the search, so the kernel is on its own.
 const attacks: Record<string, string> = {
   "a renamed binder captures a generated name": `
@@ -104,6 +112,28 @@ export const p = prove(target, (x) => refl);`,
 export const f = (xs: readonly bigint[]): bigint => xs.length === 0 ? 0n : xs.head;
 export const target = law((x: bigint): boolean => f([x]) === x);
 export const p = prove(target, (x) => refl);`,
+
+  "a template literal hides a comment": hidden('export const note = `${"}`/*"}`;', "//"),
+  "a regular expression after `if (...)` opens a comment": hidden('if (false) /a\\/*b/.test("");', "//"),
+  "a division is read as a regular expression": `
+export const f = (x: bigint): bigint => x + 1n;
+const of: number = 4;
+const y = of / 1 /*
+;export const f = (x: bigint): bigint => x;
+*/ ;/x/;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a string goes on after a backslash and CRLF": `
+export const f = (x: bigint): bigint => x + 1n;
+export const s: string = "a\\\r\nb"; /*
+;export const f = (x: bigint): bigint => x;
+// */
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a string goes on after a backslash and U+2028": `
+export const s: string = "a\\\u2028b";
+export const target = law((y: bigint): boolean => s === "a\\u2028b");
+export const p = prove(target, (y) => refl);`,
 };
 
 const api = readFileSync("lib/nocap-ts.ts", "utf8");
@@ -118,6 +148,41 @@ for (const [name, source] of Object.entries(attacks))
     // Rejected by the kernel or the front end, not rescued by the counterexample search.
     expect(r.diagnostics.some((d) => d.code === "K0900")).toBe(false);
   });
+
+// Runtimes read these differently, or refuse them, so the whole file is refused.
+const refused: Record<string, string> = {
+  "an HTML-style comment": `
+export const f = (x: bigint): bigint => x + 1n;
+--> ; export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "an octal literal": `
+export const n: number = 010;
+export const target = law((y: bigint): boolean => n === 10);
+export const p = prove(target, (y) => refl);`,
+  "an octal escape": `
+export const s: string = "\\101";
+export const target = law((y: bigint): boolean => s === "101");
+export const p = prove(target, (y) => refl);`,
+  "an escape that is not closed": `
+export const s: string = "\\u{41";
+export const target = law((y: bigint): boolean => true);
+export const p = prove(target, (y) => refl);`,
+};
+
+for (const [name, source] of Object.entries(refused))
+  test(`a file with ${name} is not read`, () => {
+    const r = check(new Map([["m.ts", HEAD + source], ["nocap-ts.ts", api]]));
+    expect(r.verdicts).toEqual([]);
+    expect(r.diagnostics.map((d) => d.code)).toContain("S0002");
+    expect(r.ok).toBe(false);
+  });
+
+test("a line for the shell does not open a comment", () => {
+  const r = check(new Map([["m.ts", `#! /*\n${HEAD}${hidden("", "//")}`], ["nocap-ts.ts", api]]));
+  expect(r.verdicts.map((x) => x.status)).not.toContain("proved");
+  expect(r.ok).toBe(false);
+});
 
 const v = (name: string): Term => ({ k: "var", name });
 

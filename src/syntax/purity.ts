@@ -9,7 +9,7 @@ import { lex } from "./lexer.ts";
 const IMPURE_MODULE = /^(node:|bun:|bun$)/;
 
 export const effectsIn = (file: string, text: string): readonly Diagnostic[] => {
-  const toks = lex(text);
+  const toks = lex(file, text);
   const out: Diagnostic[] = [];
   const flag = (i: number, what: string): void => {
     const t = toks[i]!;

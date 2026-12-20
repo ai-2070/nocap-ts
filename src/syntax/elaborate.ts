@@ -124,6 +124,8 @@ export type Elaborated = {
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
+  /** Files that could not be read at all. */
+  readonly unreadable: readonly Diagnostic[];
   /** Definitions declared with `model(...)`: descriptions of the world, assumed rather than run. */
   readonly models: ReadonlySet<string>;
   readonly world: World;
@@ -1031,5 +1033,5 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     },
   };
 
-  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, models, world };
+  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, unreadable: modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), models, world };
 };
