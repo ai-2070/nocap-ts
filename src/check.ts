@@ -11,7 +11,7 @@ import { checkLawProof, checkProgram, checkStatement, closureOf } from "./kernel
 import { show, showType, shortName } from "./kernel/show.ts";
 import { refsOf, type LawDecl } from "./kernel/term.ts";
 import { Reject } from "./syntax/ast.ts";
-import { elaborate, type ProofSource } from "./syntax/elaborate.ts";
+import { elaborate, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
 import { refute } from "./refute/refute.ts";
@@ -76,9 +76,16 @@ type Prelim = {
 
 const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body)}`;
 
-export const check = (files: ReadonlyMap<string, string>, calculusId: string = CALCULUS_ID): Report => {
+/**
+ * `resolutions` says which loaded file each package import leads to. The
+ * loader works that out; the checker takes it as given, like the files.
+ */
+export const check = (files: ReadonlyMap<string, string>, calculusId: string = CALCULUS_ID, resolutions: Resolutions = new Map()): Report => {
   const order = new Map([...files.keys()].map((f, i) => [f, i] as const));
-  const E = elaborate([...files].map(([file, text]) => parseModule(file, text)));
+  const E = elaborate(
+    [...files].map(([file, text]) => parseModule(file, text)),
+    resolutions,
+  );
   const broken = checkProgram(E.prog);
   const laws = new Map(E.laws.map((l) => [l.decl.name, l.decl] as const));
   const badLaws = new Set(E.badLaws.map((l) => l.name));

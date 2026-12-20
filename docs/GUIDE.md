@@ -14,9 +14,11 @@ the verifier checks; it is never run. This guide is the whole language.
 - `proofs.ts`: `export const name = prove(laws.name, (x) => proof)`. One per law.
   Helper lemmas are laws too; declare them next to their proofs.
 
-Import the surface from `tsproof` (in this repository: `lib/tsproof.ts`), and
-other modules by relative path. Every file reached by a relative import is
-loaded.
+Import the surface from `tsproof` (in this repository: `lib/tsproof.ts`).
+Other modules are imported by relative path, or from a package that ships its
+TypeScript source, such as `tsproof/prelude/list.ts`. Every file reached this
+way is loaded. Import a name from the module that declares it: re-exports are
+not followed.
 
 ## The verifiable subset
 
@@ -139,7 +141,7 @@ may not rely on each other in a circle.
 Verified code performs nothing. A program with effects is a step function that
 returns the effects it asks for, as values:
 
-    import type { Step } from "prelude/effects.ts";   // { state: S, effects: readonly F[] }
+    import type { Step } from "tsproof/prelude/effects.ts";   // { state: S, effects: readonly F[] }
     export const step = (s: State, e: Event): Step<State, Effect> => ...
 
 An effect library is an ordinary module: request types with namespaced tags,

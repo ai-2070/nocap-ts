@@ -127,9 +127,23 @@ const joinPath = (from: string, spec: string): string => {
 };
 
 /** The loaded module a specifier refers to, or how it fails to. */
-export const resolveImport = (files: ReadonlySet<string>, from: string, spec: string): { k: "api" } | { k: "file"; file: string } | { k: "foreign" } | { k: "unloaded"; file: string } => {
+/** Where each package import leads: the key is the importing file and the specifier, as `resolutionKey` builds it. */
+export type Resolutions = ReadonlyMap<string, string>;
+
+export const resolutionKey = (from: string, spec: string): string => `${from}\n${spec}`;
+
+export const resolveImport = (
+  files: ReadonlySet<string>,
+  from: string,
+  spec: string,
+  resolutions: Resolutions = new Map(),
+): { k: "api" } | { k: "file"; file: string } | { k: "foreign" } | { k: "unloaded"; file: string } => {
   if (isApiSpec(spec)) return { k: "api" };
-  if (!spec.startsWith(".")) return { k: "foreign" };
+  if (!spec.startsWith(".")) {
+    // A package import is whatever file the loader found for it. The checker itself looks nothing up.
+    const found = resolutions.get(resolutionKey(from, spec));
+    return found !== undefined && files.has(found) ? { k: "file", file: found } : { k: "foreign" };
+  }
   const base = joinPath(from, spec);
   for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) if (files.has(candidate)) return { k: "file", file: candidate };
   return { k: "unloaded", file: base };
@@ -145,7 +159,7 @@ export const bind = (sc: Scope, name: string, info: Local): Scope => {
   return out;
 };
 
-export const elaborate = (modules: readonly Module[]): Elaborated => {
+export const elaborate = (modules: readonly Module[], resolutions: Resolutions = new Map()): Elaborated => {
   const files = new Set(modules.map((m) => m.file));
   const scopes = new Map<string, ModuleScope>();
   const rejected = new Map<string, Diagnostic>();
@@ -178,7 +192,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
     for (const [name] of scope.ownTypes) types.set(name, { k: "alias", file: m.file, name });
     for (const d of m.decls) {
       if (d.k !== "import") continue;
-      const target = resolveImport(files, m.file, d.from);
+      const target = resolveImport(files, m.file, d.from, resolutions);
       if (target.k === "api") {
         for (const n of d.names) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
         continue;
@@ -702,7 +716,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
           return reject("S0130", at, `the namespace \`${name}\` is not a value`, "read a declaration from it: `ns.name`");
         case "foreign":
           return reject("S0202", at, `\`${name}\` comes from \`${b.from}\`, which is not a loaded module`, "only code in verified modules can be reasoned about", [
-            "import from a relative path, and pass that file to the verifier",
+            "import from a relative path, or from a package that ships its TypeScript source",
           ]);
         case "missing":
           return reject("S0203", at, `\`${b.from}\` has no export \`${b.name}\``, "the name must be declared and exported there");
