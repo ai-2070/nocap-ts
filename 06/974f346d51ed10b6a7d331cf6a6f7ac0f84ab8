@@ -1,0 +1,27 @@
+docs/THREAT_MODEL.md
+  s_efa46d69d44194::t_6a855e4f05ba7a 81-96,99-101
+docs/plans/0003-axioms-recursion-number.md
+  s_efa46d69d44194::t_6a855e4f05ba7a 76-89
+README.md
+  s_efa46d69d44194::t_6a855e4f05ba7a 62,81,93-95,137-139
+skills/tsproof/SKILL.md
+  s_efa46d69d44194::t_6a855e4f05ba7a 25-30,44
+docs/GUIDE.md
+  s_efa46d69d44194::t_6a855e4f05ba7a 30-31,49-52,68-111,174-184,186-203,253-254,267-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "06974f346d51ed10b6a7d331cf6a6f7ac0f84ab8",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
