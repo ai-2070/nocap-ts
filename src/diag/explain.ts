@@ -241,7 +241,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     if (blocker && printable(blocker)) {
       const type = synth(typeEnv(E, ctx), blocker);
       // The fields of a set, a map or a tuple have names no proof can write.
-      const splits = type.k === "data" && (type.name === SET || type.name === MAP || isTupleName(type.name)) ? null : splitsOf(E, type);
+      const splits = type.k === "data" && (type.name === SET || type.name === MAP || type.name === "?Iterable" || isTupleName(type.name)) ? null : splitsOf(E, type);
       if (splits) {
         const isVar = blocker.k === "var";
         const taken = new Set([...ctx.vars.keys(), ...ctx.hyps.map((h) => h.name)]);

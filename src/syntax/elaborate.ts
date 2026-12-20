@@ -10,6 +10,7 @@ import {
   FALSE,
   LIST,
   LIST_DECL,
+  ITERABLE,
   MAP,
   MISSING,
   SET,
@@ -390,7 +391,8 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
           for (const f of s.pattern) ex(f.init, inArrow);
           break;
         case "return":
-          if (!(s.value.k === "id" && s.value.name === name && !inArrow)) ex(s.value, inArrow);
+          // Nothing changes it once the function returns.
+          if (inArrow) ex(s.value, inArrow);
           break;
         case "if":
           ex(s.cond, inArrow);
@@ -497,7 +499,10 @@ const isLoop = (key: string): boolean => key.includes(":'loop");
 /** A tuple: an array of a fixed length, with a type for each element. */
 export const isTuple = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && isTupleName(t.name);
 /** Data that is no object of the program: its fields are nothing a source can read as fields. */
-const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t);
+const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t) || isIterable(t);
+export const isIterable = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && t.name === ITERABLE;
+/** Whether a type mentions `Iterable`, which a law cannot hold for: a real one may never end, or change as it is read. */
+const mentionsIterable = (t: Type): boolean => (t.k === "data" ? t.name === ITERABLE || t.args.some(mentionsIterable) : t.k === "fn" ? [...t.params, t.result].some(mentionsIterable) : false);
 /** The names of their fields, which no source can write. */
 const ITEMS = "'items";
 const KEYS = "'keys";
@@ -1137,6 +1142,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "Array":
               if (te.args.length === 1) return tList(sub(te.args[0]!));
               return reject("S0125", te.at, `\`${te.name}\` takes one type argument`);
+            case "Iterable":
+              if (te.args.length === 1) {
+                if (!datas.has(ITERABLE)) datas.set(ITERABLE, { name: ITERABLE, tparams: ["T"], ctors: [{ tag: ITERABLE, fields: [{ name: ITEMS, type: tList(T) }] }] });
+                return { k: "data", name: ITERABLE, args: [sub(te.args[0]!)] };
+              }
+              return reject("S0125", te.at, "`Iterable` takes one type argument");
             case "ReadonlySet":
             case "Set":
               if (te.args.length === 1) return setType(sub(te.args[0]!), te.at);
@@ -2103,6 +2114,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const listed = e.k === "call" && e.fn.k === "member" && !e.fn.optional && e.args.length === 0 && ["keys", "values"].includes(e.fn.name) ? e.fn : null;
       const from = listed ? listed.obj : e;
       const type = typeOfExpr(from, sc);
+      if (isIterable(type) && !listed) return part(expr(from, sc), type, ITEMS, e.at);
       if (!isCollection(type)) return null;
       if (type.name === MAP && !listed) return reject("S0118", e.at, "spreading a map is outside the verifiable subset", "it gives pairs, and arrays of a fixed length are not read", ["spread `m.keys()` or `m.values()`"]);
       return part(expr(from, sc), type, type.name === SET ? ITEMS : listed!.name === "keys" ? KEYS : VALUES, e.at);
@@ -2222,6 +2234,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const cases = declOf(have)!.ctors;
         if (!cases.every((c) => declOf(want)!.ctors.some((w) => w.tag === c.tag))) return t;
         return { k: "match", scrut: t, arms: cases.map((c) => ({ tag: c.tag, binders: [], body: { k: "ctor", tag: c.tag, fields: [] } as Term })), at };
+      }
+      // An array, a set or a map given where an `Iterable` is wanted: what it would go through.
+      if (isIterable(want) && have.k === "data" && (have.name === LIST || isCollection(have))) {
+        const elems = have.name === LIST ? { list: t, of: have.args[0]! } : have.name === SET ? { list: part(t, have, ITEMS, at), of: have.args[0]! } : { list: setCall("pairs", [part(t, have, KEYS, at), part(t, have, VALUES, at)], at), of: tupleType([have.args[0]!, have.args[1]!]) };
+        return typed({ k: "ctor", tag: ITERABLE, fields: [[ITEMS, convert(elems.list, tList(elems.of), tList(want.args[0]!))]], at }, want);
       }
       if (isCollection(have) && isCollection(want) && have.name === want.name) {
         // Literals read as strings stay apart, so nothing comes together and the order stays.
@@ -3159,7 +3176,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const t = expr(from, sc);
       const type = typeOf(t, sc);
       if (type?.k === "data" && type.name === LIST) return { items: t, elem: type.args[0]! };
-      if (type?.k === "data" && type.name === SET) return { items: part(t, type, ITEMS, e.at), elem: type.args[0]! };
+      if (type?.k === "data" && (type.name === SET || type.name === ITERABLE)) return { items: part(t, type, ITEMS, e.at), elem: type.args[0]! };
       if (type?.k === "data" && type.name === MAP) {
         const how = from === e ? "entries" : listed!.name;
         if (how === "keys") return { items: part(t, type, KEYS, e.at), elem: type.args[0]! };
@@ -3417,6 +3434,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (odd) reject("L0110", odd.at, "the parameters of a law have plain names, without defaults", "they are the values that it holds for");
           if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
+          const endless = arrow.params.find((_, i) => mentionsIterable(params[i]!.type));
+          if (endless) reject("L0110", endless.at, `${which === "law" ? "a law" : "an axiom"} over any \`Iterable\` is outside the verifiable subset`, "a real one may never end, or give other values when it is read again", ["state it for an array: `readonly T[]`"]);
           known = { params };
           rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
           laws.push({ decl: { name: key, params, body: shallow(E.bodyOf(arrow, inner, tBool), d.nameAt), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });

@@ -108,6 +108,9 @@ from the function. A set, a map or an array that the function makes itself can b
 function (`const out = new Set<string>();`, `[]`), and only be read through its own methods,
 `[...out]`, `for (const x of out)` or `return out`, and not inside an arrow function: those
 could see it before and after a change, where JavaScript shows them the same object.
+Once the function returns, nothing changes it, so `return keep(out)` may use it as it likes.
+`Iterable<T>` is read as what a loop or `[...x]` goes through: an array, a set or a map can be
+given for one. A law cannot hold for any `Iterable`, as a real one may never end.
 `while`, `do`, `for (let ...)` and `for ... in` are not read.
 A `const` cannot reuse a name that is already in scope.
 

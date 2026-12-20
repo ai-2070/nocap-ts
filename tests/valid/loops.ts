@@ -42,6 +42,20 @@ export const kept = (pairs: ReadonlyMap<string, number>): readonly string[] => {
   return out;
 };
 
+// Sets given where an `Iterable` is wanted, and a set returned by its name once nothing changes it.
+export type Agent = { readonly id: string; readonly paused: boolean };
+export const awake = (wanted: readonly string[], agents: readonly Agent[], sender: string): readonly string[] => {
+  const live = new Map(agents.map((a) => [a.id, a]));
+  const keep = (ids: Iterable<string>): readonly string[] => [...ids].filter((id) => live.get(id)?.paused === false);
+  const out = new Set<string>();
+  for (const id of wanted) out.add(id);
+  out.delete(sender);
+  return keep(out);
+};
+
+export const awakeOnly = law((): boolean => eq(awake(["1", "2", "3", "1"], [{ id: "1", paused: false }, { id: "2", paused: true }, { id: "3", paused: false }], "3"), ["1"]));
+export const awakeOnlyProof = prove(awakeOnly, () => refl);
+
 export const words = law((): boolean => firstWord("stop") === "stop" && firstWord("go") === null);
 export const wordsProof = prove(words, () => refl);
 
