@@ -1,0 +1,63 @@
+src/syntax/elaborate.ts
+  s_efa46d69d44194::t_76bbd233d1ccca 18,25,43-68,303,517-597,611,643-647,658-659,670-676,686-687,696,700,702,704,706,708,712,716,720-721,723-727,739-742,778-787
+src/diag/explain.ts
+  s_efa46d69d44194::t_e614277d3f91dd 41
+src/refute/refute.ts
+  s_efa46d69d44194::t_e614277d3f91dd 22-23,47-48
+src/kernel/show.ts
+  s_efa46d69d44194::t_e614277d3f91dd 4,16-17,81-82,123-150
+lib/tsproof.ts
+  s_efa46d69d44194::t_e614277d3f91dd 76-80,82-83
+src/kernel/terminate.ts
+  s_efa46d69d44194::t_e614277d3f91dd 94
+tests/syntax/frontend.test.ts
+  s_efa46d69d44194::t_e09fe20a9c8c14 63-64
+  s_efa46d69d44194::t_aecbe4968c4972 39
+src/kernel/types.ts
+  s_efa46d69d44194::t_e614277d3f91dd 15,55,213-235,258-259,302,305,309-332
+  s_efa46d69d44194::t_678dd343419c9b 333-335,350
+src/kernel/norm.ts
+  s_efa46d69d44194::t_e614277d3f91dd 25-79,210-215,256-257
+examples/number/laws.ts
+  s_efa46d69d44194::t_eca45731188f0b 1-22
+examples/number/proofs.ts
+  s_efa46d69d44194::t_399c6284cfae96 1-20
+examples/number/shapes.ts
+  s_efa46d69d44194::t_a1a9aa7727bf6b 1-19
+src/calculus-id.ts
+  s_efa46d69d44194::t_0c8ba6f519c5bd 4
+src/kernel/term.ts
+  s_efa46d69d44194::t_44888a9e128352 10-11,17-23,40,93-96,126,142,173-174,223,283,344,380
+src/syntax/proofs.ts
+  s_efa46d69d44194::t_7a19d1eb5cdfbc 5-6,29-38,104-109
+tests/invalid/number-assoc.ts
+  s_efa46d69d44194::t_e3a370fd38addf 1-5
+tests/invalid/number-order.ts
+  s_efa46d69d44194::t_333efd2fb5ada2 1-6
+tests/invalid/number-reflexive.ts
+  s_efa46d69d44194::t_58913d98e7a519 1-5
+tests/invalid/number-zero.ts
+  s_efa46d69d44194::t_dfc6b890373a96 1-5
+tests/number/number.test.ts
+  s_efa46d69d44194::t_2bc086f261794f 1-124
+tests/refute/differential.test.ts
+  s_efa46d69d44194::t_94155943ef2c6e 16-18,25,65-75,84-90,93
+tests/valid/numbers.ts
+  s_efa46d69d44194::t_8310364541de7a 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e6a616280884959c8499a9618a2e9c0a404569e3",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
