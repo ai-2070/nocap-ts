@@ -33,8 +33,9 @@ That's it. The skill tells your agent how to set up and run nocap-ts. You need
 
 ## What it does
 
-You say what must **always** be true. Your agent proves it. nocap-ts checks the
-proof.
+You say what must **always** be true. Your agent writes a mathematical proof of
+it, and nocap-ts checks that proof. A test tries a few inputs; a proof covers
+every one.
 
 ```ts
 // max.ts
