@@ -1,0 +1,29 @@
+prelude/effects.ts
+  s_efa46d69d44194::t_0b7c7b8f94fd28 1-22
+prelude/list.ts
+  s_efa46d69d44194::t_c0294b81ab34ef 30-32
+src/calculus-id.ts
+  s_efa46d69d44194::t_508056b35f2eb4 4
+tests/prelude/effects.test.ts
+  s_efa46d69d44194::t_a5cfc9680c8dcf 1-49
+tests/refute/differential.test.ts
+  s_efa46d69d44194::t_db2d28ad459033 15,61,67
+tests/syntax/frontend.test.ts
+  s_efa46d69d44194::t_08a7e4d90e9c1f 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "47db001dc31677cfa47c2103ddb337b8c2fa3a46",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
