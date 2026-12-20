@@ -1,0 +1,21 @@
+tests/invalid/downcast.ts
+  s_efa46d69d44194::t_3ac4c882466ed5 8
+tests/invalid/forged-effect.ts
+  s_efa46d69d44194::t_b937d11c31db05 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9cd203524f1dd95c2700df9012c3cedb4f2cd6c",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
