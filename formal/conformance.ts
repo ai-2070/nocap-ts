@@ -16,6 +16,7 @@
 import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { expand } from "../src/auto.ts";
 import { check } from "../src/check.ts";
 import { admit, checkLawProof, checkProgram, checkStatement } from "../src/kernel/check.ts";
 import { decideArith } from "../src/kernel/arith.ts";
@@ -122,7 +123,8 @@ const read = (from: string, { files, resolutions }: Files): Case => {
     const law = laws.get(e.world.lawRef(p.file, p.law) ?? "");
     if (!law) continue;
     try {
-      const { names, proof } = elaborateProof(e.world, p, law);
+      const { names, proof: written, autos } = elaborateProof(e.world, p, law);
+      const { proof } = expand({ prog: admit(e.prog).prog, laws, law, names }, written, autos);
       entries.push({ law, names, proof });
     } catch (x) {
       if (!(x instanceof Reject)) throw x;

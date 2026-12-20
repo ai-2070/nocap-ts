@@ -42,7 +42,7 @@ import { ctorFields, hasFn, synth } from "../kernel/types.ts";
 import { hasApiName } from "./api.ts";
 import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
-export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "auto", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
 export const EFFECTS = new Set([
   "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",

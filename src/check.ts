@@ -16,6 +16,7 @@ import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
+import { expand, unfinished } from "./auto.ts";
 import { refute, searchKey } from "./refute/refute.ts";
 
 export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-proof";
@@ -344,9 +345,18 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const text = files.get(source.file) ?? "";
     const proof = sha256Hex(text.slice(source.span.start, source.span.end));
     try {
-      const { names, proof: term } = elaborateProof(E.world, source, law);
-      const lawName = (key: string): string | null => (key !== law.name && reliesOn(key, law.name) ? null : nameIn(source.file, key));
-      const result = checkLawProof(prog, laws, law, names, term, source.at);
+      const { names, proof: written, autos } = elaborateProof(E.world, source, law);
+      const { proof: term, stuck } = expand({ prog, laws, law, names }, written, autos);
+      // A law that is not proved may be false, and then it fits almost anywhere.
+      const lawName = (key: string): string | null => (key !== law.name && (reliesOn(key, law.name) || !stands(key)) ? null : nameIn(source.file, key));
+      const checked = checkLawProof(prog, laws, law, names, term, source.at);
+      const result = {
+        ...checked,
+        holes: checked.holes.map((h) => {
+          const at = [...stuck.keys()].find((s) => s.start === h.at?.start);
+          return at ? unfinished(h, stuck.get(at)!) : h;
+        }),
+      };
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       const prelim: Prelim = { ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [] };
       prelims.push(prelim);
@@ -371,6 +381,12 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     }
     return false;
   }
+  /** Is this an axiom, or a law with a proof that uses only such laws? */
+  function stands(key: string, path: readonly string[] = []): boolean {
+    if (axiomInfo.has(key)) return axiomInfo.get(key)!.status === "assumed";
+    const law = byKey.get(key);
+    return law?.status === "proved" && !path.includes(key) && law.deps.every((dep) => stands(dep, [...path, key]));
+  }
   for (const { prelim, input, result } of unexplained) {
     if (options.focus !== undefined && options.focus !== prelim.key) {
       prelim.diags = [...result.errors, ...result.holes].map(fromFailure);
@@ -381,7 +397,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const usable = (name: string): boolean => bound.some((b) => b.k === "api" && b.name === name);
     prelim.diags = [...errors, ...holes].map(fromFailure).map((d) => {
       if (!d.fix) return d;
-      const needs = [...new Set(d.fix.text.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
+      const needs = [...new Set(d.fix.text.match(/\b(?:refl|auto|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
       return needs.length ? { ...d, fix: { ...d.fix, needs }, help: [...d.help, `this needs ${needs.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
     });
   }

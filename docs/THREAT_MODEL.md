@@ -36,8 +36,9 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   its `exports`. Nothing checks that they agree. For the prelude, the build takes
   the types off and changes nothing else.
 
-Not trusted: the explainer, the counterexample search and the renderer. None
-of them can turn a law into `proved`. The author of a proof is not trusted
+Not trusted: the explainer, the search behind `auto`, the counterexample search
+and the renderer. None of them can turn a law into `proved`: what `auto` finds is
+a proof like any other, and the kernel checks all of it. The author of a proof is not trusted
 either: a proof is data, it is never run, and it cannot add assumptions.
 
 ## Programs with effects

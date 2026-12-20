@@ -59,6 +59,8 @@ export const refl: Proof = term("refl");
 export const absurd: Proof = term("absurd");
 /** The goal follows from linear integer arithmetic over the facts in scope. */
 export const arith: Proof = term("arith");
+/** Splits on whatever evaluation is waiting for, until every case holds by evaluation, arithmetic or contradiction. It uses no laws and no induction. */
+export const auto: Proof = term("auto");
 /** A gap. The verifier reports the goal here and leaves the law open. */
 export const hole = (): Proof => term("hole");
 

@@ -2,12 +2,14 @@
 // shown false: enumerate values of its parameters and evaluate the statement.
 // Small values come first, smallest first. A bug often hangs on one value that
 // the code names, such as "admin" or a limit of 1000n, so a second pass uses the
-// literals in the law and in the definitions it mentions. The order is fixed
+// literals in the law and in the definitions it mentions. A law over large records
+// has too many combinations for either, so a third pass starts from unknown
+// values and fills in only what evaluation asks for. The order is fixed
 // and nothing is random, so the same law always yields the same counterexample.
 
-import { gaveUp, normalizer } from "../kernel/norm.ts";
+import { gaveUp, normalizer, rootBlocker } from "../kernel/norm.ts";
 import { sha256Hex } from "../claim/sha256.ts";
-import { CONS, LIST, NIL, childrenOf, dataOf, numText, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
+import { CONS, LIST, NIL, childrenOf, dataOf, freeVars, numText, subst, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 
 /** Evaluation steps for one instance, and for the whole search of one law. */
@@ -15,6 +17,10 @@ const INSTANCE_FUEL = 50_000;
 const SEARCH_FUEL = 1_500_000;
 /** The pass with literals gets less: it goes through its combinations fairly, so what it finds it finds early. */
 const LITERAL_FUEL = 400_000;
+/** What the pass that fills in values on demand may spend, and how much it tries for one unknown. */
+const DEMAND_FUEL = 200_000;
+const MAX_DEMANDS = 2_000;
+const PER_UNKNOWN = 12;
 const MAX_INSTANCES = 3_000;
 const MAX_DEPTH = 4;
 const PER_TYPE = 40;
@@ -172,7 +178,86 @@ export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
   const small = search(prog, law, seen);
   if (small) return small;
   const literals = literalsOf(prog, law);
-  return literals.ints.length + literals.strings.length + literals.numbers.length > 0 ? search(prog, law, seen, literals) : null;
+  const named = literals.ints.length + literals.strings.length + literals.numbers.length > 0 ? search(prog, law, seen, literals) : null;
+  return named ?? onDemand(prog, law, literals);
+};
+
+/**
+ * Evaluates the statement on unknown values. When evaluation waits for one,
+ * tries the cases of its type, or a few values, with the cheapest choices
+ * first. Fields that decide nothing are never looked at, which is what makes
+ * laws over records with many of them searchable.
+ */
+const onDemand = (prog: Program, law: LawDecl, literals: Literals): Counterexample | null => {
+  type State = { readonly args: readonly Term[]; readonly unknown: ReadonlyMap<string, { readonly type: Type; readonly depth: number }> };
+  let count = 0;
+  const fresh = (): string => `?${++count}`;
+  const start = law.params.map((p) => ({ name: fresh(), type: p.type }));
+  // Waiting states by cost: the sum of how far down its list each choice was.
+  const waiting: State[][] = [[{ args: start.map((p) => ({ k: "var", name: p.name }) as Term), unknown: new Map(start.map((p) => [p.name, { type: p.type, depth: 0 }])) }]];
+  let spent = 0;
+  let demands = 0;
+
+  /** The values to try for an unknown, with the unknowns that they bring. */
+  const choices = (type: Type, depth: number): readonly { readonly value: Term; readonly parts: readonly (readonly [string, Type])[] }[] => {
+    const decl = type.k === "data" ? dataOf(prog, type.name) : undefined;
+    if (type.k !== "data") return valuesOf(prog, type, MAX_DEPTH, PER_UNKNOWN, literals).map((value) => ({ value, parts: [] }));
+    if (!decl) return [];
+    return decl.ctors.flatMap((ctor) => {
+      const fields = ctorFields(decl, ctor, type.args).map((f) => ({ field: f.name, name: fresh(), type: f.type }));
+      if (fields.length > 0 && depth > 2 * MAX_DEPTH) return [];
+      return [{ value: { k: "ctor", tag: ctor.tag, fields: fields.map((f) => [f.field, { k: "var", name: f.name }] as const) } as Term, parts: fields.map((f) => [f.name, f.type] as const) }];
+    });
+  };
+
+  /** The arguments with the smallest value for everything that is still unknown, if the statement is false for them. */
+  const settled = (state: State): Counterexample | null => {
+    const map = new Map<string, Term>();
+    for (const [name, { type }] of state.unknown) {
+      let value: Term | undefined;
+      for (let depth = 0; depth <= MAX_DEPTH && value === undefined; depth++) value = valuesOf(prog, type, depth, 1)[0];
+      if (value === undefined) return null;
+      map.set(name, value);
+    }
+    const budget = { fuel: INSTANCE_FUEL };
+    const n = normalizer(prog, new Map(), budget);
+    const args = state.args.map((a) => n.norm(subst(a, map)));
+    const result = n.norm(law.body, new Map(law.params.map((p, i) => [p.name, args[i]!] as const)));
+    return result.k === "bool" && !result.v ? { values: law.params.map((p, i) => [p.name, args[i]!] as const) } : null;
+  };
+
+  for (let cost = 0; cost < waiting.length; cost++)
+    // The list grows while it is read: a first choice costs nothing.
+    for (let i = 0; i < (waiting[cost]?.length ?? 0); i++) {
+      if (demands++ >= MAX_DEMANDS || spent >= DEMAND_FUEL) return null;
+      const state = waiting[cost]![i]!;
+      const budget = { fuel: INSTANCE_FUEL };
+      try {
+        const n = normalizer(prog, new Map(), budget, state.unknown);
+        const result = n.norm(law.body, new Map(law.params.map((p, j) => [p.name, state.args[j]!] as const)));
+        if (result.k === "bool") {
+          if (result.v) continue;
+          const found = settled(state);
+          if (found) return found;
+          continue;
+        }
+        const of = (t: Term | null): string | undefined => (t ? [...freeVars(t)].find((name) => state.unknown.has(name)) : undefined);
+        const name = of(rootBlocker(n, result)) ?? of(result);
+        if (name === undefined) continue;
+        const { type, depth } = state.unknown.get(name)!;
+        choices(type, depth).forEach(({ value, parts }, k) => {
+          const unknown = new Map(state.unknown);
+          unknown.delete(name);
+          for (const [part, partType] of parts) unknown.set(part, { type: partType, depth: depth + 1 });
+          (waiting[cost + k] ??= []).push({ args: state.args.map((a) => subst(a, new Map([[name, value]]))), unknown });
+        });
+      } catch (e) {
+        if (!gaveUp(e)) throw e;
+      } finally {
+        spent += INSTANCE_FUEL - Math.max(0, budget.fuel);
+      }
+    }
+  return null;
 };
 
 /** One pass, with steps and instances of its own. `seen` holds what has been tried. */

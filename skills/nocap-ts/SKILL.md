@@ -68,6 +68,8 @@ When the request is as short as "add proof, nocap":
 4. If a `help:` line starts with `verified:`, apply it exactly as written. The
    kernel has already accepted that step in that place.
 5. Otherwise make one step and leave `hole()` for the rest:
+   - only cases are left, however many: `auto`. If it fails, `P0801` shows the case
+     that needs an idea;
    - evaluation is stuck on a variable or a condition: `cases` on it;
    - the goal needs an induction hypothesis: `rewrite(laws.thisLaw(smaller), ...)`;
      for a bigint, split on its guard (`cases(n <= 0n, ...)`) first;

@@ -2,14 +2,18 @@
 // a kernel proof term. Nothing here is executed.
 
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
-import { CONS, LIST, LIST_DECL, NIL, literalTag, type LawDecl, type Type } from "../kernel/term.ts";
+import { CONS, LIST, LIST_DECL, NIL, literalTag, type LawDecl, type Span, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 import { MAX_PROOF_NESTING, Reject, reject, tooDeep, type Expr } from "./ast.ts";
 import { API_NAMES, bind, isLiteralType, isMaybe, type ProofSource, type Scope, type World } from "./elaborate.ts";
 
-const FORMS = "`refl`, `arith`, `absurd`, `hole()`, `rewrite(fact, proof)`, `rewriteBack(fact, proof)`, `cases(value, { ... })`, `have(claim, proof, (h) => proof)`";
+const FORMS = "`refl`, `auto`, `arith`, `absurd`, `hole()`, `rewrite(fact, proof)`, `rewriteBack(fact, proof)`, `cases(value, { ... })`, `have(claim, proof, (h) => proof)`";
 
-export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { readonly names: readonly string[]; readonly proof: Proof } => {
+/**
+ * `autos` are the places of the holes that were written as `auto`. The kernel has
+ * no such step: to it they are goals without a proof until one is put there.
+ */
+export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { readonly names: readonly string[]; readonly proof: Proof; readonly autos: readonly Span[] } => {
   const file = src.file;
   if (src.body.k !== "arrow")
     return reject("L0301", src.body.at, "the second argument of `prove` is the proof, as an arrow function", "its parameters stand for the law's, in order", [
@@ -53,6 +57,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     ]);
   };
 
+  const autos: Span[] = [];
   let nesting = 0;
   const proof = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): Proof => {
     if (++nesting > MAX_PROOF_NESTING) throw new Reject(tooDeep(src.at, MAX_PROOF_NESTING));
@@ -64,6 +69,10 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
   const step = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): Proof => {
     const name = world.api(file, e.k === "call" ? e.fn : e);
     if (e.k !== "call" && (name === "refl" || name === "absurd" || name === "arith" || name === "hole")) return { k: name, at: e.at };
+    if (e.k !== "call" && name === "auto") {
+      autos.push(e.at);
+      return { k: "hole", at: e.at };
+    }
     if (e.k === "call" && name !== null) {
       const arity = (n: number, shape: string): void => {
         if (e.args.length !== n) reject("L0303", e.at, `\`${name}\` takes ${n} argument(s), found ${e.args.length}`, undefined, [`write \`${shape}\``]);
@@ -73,6 +82,7 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
           arity(0, "hole()");
           return { k: "hole", at: e.at };
         case "refl":
+        case "auto":
         case "absurd":
         case "arith":
           return reject("L0303", e.at, `\`${name}\` is a proof by itself, not a function`, undefined, [`write \`${name}\` without parentheses`]);
@@ -146,5 +156,5 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     return reject("L0301", e.at, "this is not a proof", "a proof is built only from the proof forms", [`the forms are ${FORMS}`]);
   };
 
-  return { names, proof: proof(src.body.body as Expr, sc, new Set()) };
+  return { names, proof: proof(src.body.body as Expr, sc, new Set()), autos };
 };

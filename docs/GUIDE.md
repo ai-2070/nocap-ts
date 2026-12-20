@@ -152,6 +152,7 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
     rewrite(fact, proof)                   replace the fact's left side by its right side in the goal
     rewriteBack(fact, proof)               the other direction
     have(claim, proof, (h) => proof)       prove a claim, then use it as the fact h
+    auto                                   split on whatever evaluation is waiting for, until every case closes
     arith                                  the goal follows from the facts by linear integer arithmetic
     absurd                                 the facts in scope contradict each other
     hole()                                 a gap: reports the goal here, leaves the law open
@@ -169,6 +170,13 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
 
 The first parameter is a pattern over the case's fields; `{ pred: p }` renames.
 Facts from `cases` and `have` are used by evaluation automatically.
+
+`auto` is the proof for a goal that only needs its cases looked at. It splits,
+again and again, on what evaluation is waiting for, and closes each case with
+`refl`, `arith` or `absurd`. It uses the facts in scope, but no laws and no
+induction, so it often stands at the end of a step:
+`rewrite(laws.f(tail), auto)`. The search for the cases is not trusted: the kernel
+checks every one. When a case does not close, `P0801` shows it.
 
 A fact is a hypothesis `h`, or a law called with arguments: `laws.addZero(p)`.
 If the fact is an equation, `rewrite` uses it left to right. A fact with a
@@ -269,7 +277,8 @@ accepted in that exact place: apply it as written. Other `help:` lines are
 advice.
 
 `nocap-ts check --fix` applies these steps for you, again and again, until a law
-is proved. It also starts a proof for a law that has none, at the end of a file
+is proved, or until that has taken too many steps. It uses only laws that are proved
+themselves. It also starts a proof for a law that has none, at the end of a file
 that imports `prove` and the law, and adds what the steps need to the import. It
 writes a proof only when the law ends up `proved`, and never touches a law. What
 it cannot finish usually needs a lemma, and that is for you to find.
@@ -328,4 +337,4 @@ proved now (`K0002`) or if the report was made under other rules (`K0001`).
 - `A....` axioms: `A0001` used under `--deny-axioms`, `A0002` false, `A0003`
   proves a false law.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
-  facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith.
+  facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith, `P08..` auto.

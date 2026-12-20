@@ -10,6 +10,7 @@ import { armKey, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, t
 import { show } from "../kernel/show.ts";
 import type { LawDecl, Program, Span, Term, Type } from "../kernel/term.ts";
 import { assignable, synth } from "../kernel/types.ts";
+import { solve } from "../auto.ts";
 
 export type ExplainInput = {
   readonly prog: Program;
@@ -17,13 +18,15 @@ export type ExplainInput = {
   readonly law: LawDecl;
   readonly names: readonly string[];
   readonly proof: Proof;
-  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, or the law relies on this one. */
+  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, the law relies on this one, or it is not proved itself. */
   readonly lawName: (key: string) => string | null;
 };
 
 /** Evaluation steps one trial may use, and how many trials one failure gets. */
 const TRIAL_FUEL = 200_000;
 const MAX_TRIALS = 400;
+/** What looking for an `auto` may use. One that is written down gets more: recursion can go on giving cases that only induction would end. */
+const AUTO_LIMITS = { steps: 400_000, inside: 18 };
 const MAX_INSTANCES = 48;
 /** How many other failing steps a suggestion is checked around. */
 const MAX_OTHERS = 20;
@@ -169,9 +172,9 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     return f;
   }
 
-  const kind: Proof["k"] | null = f.code === "P0001" ? "hole" : f.code === "P0201" || f.code === "P0203" ? "refl" : f.code === "P0701" ? "arith" : null;
+  const kind: Proof["k"] | null = f.code === "P0001" || f.code === "P0801" ? "hole" : f.code === "P0201" || f.code === "P0203" ? "refl" : f.code === "P0701" ? "arith" : null;
   if (kind === null) return f;
-  const verb = kind === "hole" ? "fill this hole with" : "replace this step with";
+  const verb = f.code === "P0001" ? "fill this hole with" : "replace this step with";
 
   // ---- one closing step --------------------------------------------------
 
@@ -220,6 +223,13 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
 
   // ---- a case split on what evaluation is waiting for ------------------------
 
+  /** `auto`, where it finds a proof. It would not help in place of one that failed. */
+  const automatic = (): ProofFailure | null => {
+    if (f.code === "P0801") return null;
+    const found = solve(input, ctx, f.at, AUTO_LIMITS);
+    return found.proof && confirmed(kind, found.proof) ? help([`verified: ${verb} \`auto\``], "auto") : null;
+  };
+
   try {
     const E = env();
     const n = normalizer(prog, rulesOf(E, ctx).rules, E.budget, ctx.vars);
@@ -265,6 +275,9 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
               return `${armKey(arm.tag)}: (${params}) => ${texts[i]}`;
             });
             const done = texts.every((t) => t !== "hole()");
+            // One split that closes everything says more than `auto` does. Beyond that, the cases are only noise.
+            const all = done ? null : automatic();
+            if (all) return all;
             const split = `cases(${show(blocker, true)}, { ${armText.join(", ")} })`;
             return help([`${done ? "verified" : "verified: evaluation is waiting on `" + show(blocker) + "`"}: ${verb} \`${split}\``], split);
           }
@@ -274,7 +287,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   } catch {
     // The explainer never fails a check: without a suggestion, the failure stands as it is.
   }
-  return f;
+  // What evaluation waits for cannot always be written in a proof file. `auto` does not have to write it.
+  return automatic() ?? f;
 };
 
 /** Adds verified suggestions to every failure of a proof result. */

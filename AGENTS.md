@@ -32,6 +32,7 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | `src/syntax/` | TypeScript source to core terms | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
+| `src/auto.ts` | The search behind `auto`; the kernel checks what it finds | no |
 | `src/searched.ts` | What is remembered between runs: searches that found nothing | no |
 | `src/fix.ts` | Applies suggested steps for `--fix`; the result is checked again | no |
 | `src/doctor.ts` | What is in the subset, and what keeps the rest out | no |

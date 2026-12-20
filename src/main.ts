@@ -322,7 +322,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
         if (cache !== null && [...known].some((key) => !before.has(key))) writeCache(cache, known);
         if (write) update(job.files, write);
         if (fixed?.length) console.error(`proved ${fixed.join(", ")}; wrote ${[...write!.keys()].join(", ")}\n`);
-        else if (job.fix) console.error("nothing to fix\n");
+        else if (job.fix) console.error(`nothing to fix${[...job.files.keys()].some(editable) ? "" : ": --fix only writes files in the folder it is run from, and none of these are"}\n`);
         console.log(out);
         return { ok, read: [...job.files.keys()] };
       };
