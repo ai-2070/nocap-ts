@@ -1,0 +1,26 @@
+.github/workflows/ci.yml
+  s_3fb2c21081db3e::t_c038e55361ac24 24,28-33
+  s_3fb2c21081db3e::t_78b79673784d5c 34
+.github/workflows/release.yml
+  s_3fb2c21081db3e::t_a6efa449001c7f 29-31,40
+  s_3fb2c21081db3e::t_c038e55361ac24 33-37,39
+  s_3fb2c21081db3e::t_632567b50566b3 32
+renovate.json
+  s_3fb2c21081db3e::t_b60c57170e3822 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b045f538b4a85da54af7a4cf832256a8b12b3d7f",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
