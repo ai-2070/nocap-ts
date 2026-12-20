@@ -26,9 +26,37 @@ proved  sortSorted    examples/sort/laws.ts  claim <hash>
 ok: 5 proved (calculus 1, <hash>)
 ```
 
-Requires Bun 1.5 or later. There are no runtime dependencies.
+There are no runtime dependencies.
+
+## Install
+
+With Bun 1.5 or later, from npm:
+
+    bun add -d tsproof
+    bunx tsproof check laws.ts proofs.ts --text
+
+Or download a standalone binary, which needs no Bun, from
+[GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
+or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
+are not notarized; if macOS blocks one you downloaded in a browser, run
+`xattr -d com.apple.quarantine tsproof`.
+
+Law and proof files import from `"tsproof"`. The verifier understands that import
+by itself; add the package too if you want your editor to type-check them.
+
+The list functions in the [prelude](prelude/list.ts) are ordinary code to be
+verified, so import them by relative path. From a file at the project root:
+
+```ts
+import { append, length } from "./node_modules/tsproof/prelude/list.ts";
+```
+
+`"tsproof/prelude/list.ts"` does not work: the verifier only loads relative
+imports. The binaries do not include the prelude.
 
 ## Use
+
+From a source checkout:
 
     bun install                      # type definitions only
     bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--against report.json]
@@ -96,8 +124,7 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
 
 The plan this was built from is in [`docs/plans/0001-verifier-foundation.md`](docs/plans/0001-verifier-foundation.md).
 
-To release, set the version in `package.json`, `src/main.ts` and
-`tests/check/cli.test.ts`, then push the tag `v<version>`.
+To release, set the version in `package.json`, then push the tag `v<version>`.
 [`release.yml`](.github/workflows/release.yml) builds the binaries, publishes the
 GitHub Release and publishes the package to npm with the `NPM_TOKEN` secret.
 
