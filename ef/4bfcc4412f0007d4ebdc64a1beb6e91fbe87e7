@@ -1,0 +1,41 @@
+src/kernel/check.ts
+  s_efa46d69d44194::t_77ce75c89e691f 114
+src/kernel/arith.ts
+  s_efa46d69d44194::t_77ce75c89e691f 67,143,150
+src/kernel/proof.ts
+  s_efa46d69d44194::t_77ce75c89e691f 178,186-191
+src/kernel/terminate.ts
+  s_efa46d69d44194::t_77ce75c89e691f 7-8,69-82,105-113,116-117,120,123,126-128,132,136,146-147,151,160,170,199,204,209
+src/calculus-id.ts
+  s_efa46d69d44194::t_39280d8bddf6cc 4
+tests/invalid/induction-same-int.ts
+  s_efa46d69d44194::t_4759ba5db4b677 1-6
+tests/invalid/induction-unguarded.ts
+  s_efa46d69d44194::t_60fc36774c4b54 1-6
+tests/invalid/induction-upward.ts
+  s_efa46d69d44194::t_62248e6097f866 1-6
+tests/invalid/int-grows.ts
+  s_efa46d69d44194::t_1926183349c675 1-6
+tests/invalid/int-no-bound.ts
+  s_efa46d69d44194::t_1fd30824a09b36 1-6
+tests/kernel/terminate.test.ts
+  s_efa46d69d44194::t_51ea377cebd2a7 95-124
+tests/valid/integers.ts
+  s_efa46d69d44194::t_4e33f4cec4b2ae 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ef4bfcc4412f0007d4ebdc64a1beb6e91fbe87e7",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
