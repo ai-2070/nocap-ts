@@ -1,0 +1,25 @@
+tests/check/tested.test.ts
+  s_76e9218a6ba5d3::t_409561def1ac8f 110-133
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_f4971901dd7e5a 403-405
+src/tested.ts
+  s_76e9218a6ba5d3::t_94cb9ed36ec2e0 52-53,302-339,395-404,437
+docs/THREAT_MODEL.md
+  s_76e9218a6ba5d3::t_00dbd3a35d40d2 84-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7b2098f393d2e1fb5d1b15a0e593aeb3bfeaec48",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
