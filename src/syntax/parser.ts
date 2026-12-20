@@ -749,11 +749,31 @@ const parser = (file: string, toks: readonly Tok[]) => {
           expect("}");
           return { k: "switch", subject, cases, ...(fallback ? { fallback } : {}), at: span(start, prevEnd()) };
         }
-        case "for":
-        case "while":
-        case "do":
+        case "for": {
+          // `for (const x of xs)`: as a recursive function over `xs`. Other loops need state that changes.
+          if (is("(", 1) && is("const", 2) && (peek(3).kind === "id" || is("[", 3) || is("{", 3))) {
+            i += 3;
+            const pattern = is("[") || is("{") ? parsePattern() : undefined;
+            const name = pattern ? "" : ident().text;
+            if (!is("of")) return reject("S0103", at(t), "only `for (const x of xs)` loops are in the verifiable subset", "`for ... in` goes through the names of fields", ["go through `Object.keys(...)`, or an array"]);
+            i++;
+            const of = parseExpr();
+            expect(")");
+            const body = parseBody();
+            return { k: "for", name, ...(pattern ? { pattern } : {}), of, body, at: span(start, prevEnd()) };
+          }
+          return reject("S0103", at(t), "`for` loops are outside the verifiable subset", "a loop needs state that changes", ["write `for (const x of xs)`, or a recursive function over an array"]);
+        }
         case "break":
         case "continue":
+          if (is(";", 1) || is("}", 1) || peek(1).nl) {
+            i++;
+            eat(";");
+            return { k: t.text, at: at(t) };
+          }
+          return reject("S0103", at(t), `\`${t.text}\` with a label is outside the verifiable subset`);
+        case "while":
+        case "do":
           return reject("S0103", at(t), `\`${t.text}\` loops are outside the verifiable subset`, "a loop needs state that changes", [
             "write the loop as a recursive function over a tagged union or an array",
           ]);
@@ -771,6 +791,11 @@ const parser = (file: string, toks: readonly Tok[]) => {
     }
     if (is("{")) reject("S0001", at(t), "nested blocks are outside the verifiable subset", "a block here would only scope names");
     const e = parseExpr();
+    // Filling in a set, a map or an array of the function. Whether it is one is for the elaborator to see.
+    if (e.k === "call" && e.fn.k === "member" && e.fn.obj.k === "id" && !e.fn.optional && ["add", "set", "push", "delete", "clear"].includes(e.fn.name)) {
+      eat(";");
+      return { k: "change", target: e.fn.obj.name, method: e.fn.name, args: e.args, at: e.at };
+    }
     if (e.k === "call" && e.fn.k === "member") {
       const method = e.fn.name;
       return reject("S0104", e.at, `calling \`${method}\` as a statement is outside the verifiable subset`, "a statement that returns nothing can only act by changing something", [

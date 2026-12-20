@@ -20,7 +20,6 @@ test("everything that keeps a function out is reported at once", () => {
 }`),
   ).toEqual([
     "3: `let` is outside the verifiable subset",
-    "4: `for` loops are outside the verifiable subset",
     "4: assignment is outside the verifiable subset",
     "5: `==` is outside the verifiable subset",
     "5: `throw` is outside the verifiable subset",

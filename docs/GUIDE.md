@@ -97,7 +97,18 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
   to missing of the same kind, and numbers are compared as numbers, so `0 === -0`.
 
 Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
-`switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
+`switch (x.kind) { case "a": return ...; }`, `return e;`, and `for (const x of xs) ...` with
+`break` and `continue`. Every path returns.
+
+A `for ... of` loop goes through an array, a set, or a map's `keys()`, `values()` or pairs
+(`for (const [k, v] of m)`). It is read as a recursive function of its own, so it ends as
+any other does; the function it is in needs a result type. Inside it, `return` returns
+from the function. A set, a map or an array that the function makes itself can be filled in:
+`out.add(x)`, `out.delete(x)`, `counts.set(k, n)`, `xs.push(x)`. It must be made in that
+function (`const out = new Set<string>();`, `[]`), and only be read through its own methods,
+`[...out]`, `for (const x of out)` or `return out`, and not inside an arrow function: those
+could see it before and after a change, where JavaScript shows them the same object.
+`while`, `do`, `for (let ...)` and `for ... in` are not read.
 A `const` cannot reuse a name that is already in scope.
 
 Taking data apart:
@@ -144,7 +155,7 @@ type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
 ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
-Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
+Not in the subset: `let`, assignment, loops other than `for ... of`, classes, `this`, `throw`, `async`,
 methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
 other than `new Set` and `new Map`,
 `/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every

@@ -39,7 +39,9 @@ test("the gate names what is outside the subset", () => {
     ["export const f = (x: bigint): bigint => x + 1n;", "ok"],
     ["export const f = (x: number): number => x + 1;", "ok"],
     ["export const f = (x: bigint): bigint => { let y = x; y += 1n; return y; };", "S0101"],
-    ["export const f = (xs: readonly bigint[]): readonly bigint[] => { const out: bigint[] = []; out.push(1n); return out; };", "S0104"],
+    // An array that the function makes can be filled in; one that it is given cannot: the caller would see the change.
+    ["export const f = (xs: readonly bigint[]): readonly bigint[] => { const out: bigint[] = []; out.push(1n); return out; };", "ok"],
+    ["export const f = (xs: bigint[]): bigint => { xs.push(1n); return 1n; };", "S0104"],
     ["export const f = (x: bigint): bigint => { for (;;) {} };", "S0103"],
     ["export const f = (x: bigint): bigint => { throw new Error('no'); };", "S0106"],
     ["export const f = (x: bigint): bigint => { console.log(x); return x; };", "S0104"],
