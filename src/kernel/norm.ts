@@ -7,7 +7,7 @@
 // Evaluation is bounded by fuel, never by time, so the result depends on the
 // input alone.
 
-import { FALSE, LIST_DECL, TRUE, contains, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
+import { FALSE, LIST_DECL, TRUE, childrenOf, contains, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
 
 /** Steps allowed for checking one law. Part of the calculus. */
 export const FUEL = 2_000_000;
@@ -30,6 +30,27 @@ export const gaveUp = (e: unknown): boolean => e instanceof OutOfFuel || e insta
  */
 const MAX_INT = 1n << 65_536n;
 const MAX_TEXT = 65_536;
+
+/**
+ * The largest term that a name may stand for, counted as it would be printed.
+ * A name used twice shares its value, so `{ l: a, r: a }` again and again is
+ * cheap to build, but comparing it takes as long as printing it.
+ */
+const MAX_SIZE = 100_000;
+
+const sizes = new WeakMap<Term, number>();
+const sizeOf = (t: Term): number => {
+  const known = sizes.get(t);
+  if (known !== undefined) return known;
+  let size = 1;
+  for (const child of childrenOf(t)) size += sizeOf(child);
+  sizes.set(t, size);
+  return size;
+};
+const bounded = (t: Term): Term => {
+  if (sizeOf(t) > MAX_SIZE) throw new OutOfFuel();
+  return t;
+};
 
 const int = (value: bigint): Term => {
   if (value > MAX_INT || value < -MAX_INT) throw new OutOfFuel();
@@ -252,14 +273,14 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
   const apply = (fn: Term, args: readonly Term[], unfolding: boolean): Term => {
     if (fn.k === "lam" && fn.params.length === args.length) {
       const env = new Map<string, Term>();
-      fn.params.forEach((p, i) => env.set(p.name, args[i]!));
+      fn.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
       return norm(fn.body, env, unfolding);
     }
     if (fn.k === "ref") {
       const def = prog.defs.get(fn.name);
       if (def && def.params !== null && def.params.length === args.length) {
         const env = new Map<string, Term>();
-        def.params.forEach((p, i) => env.set(p.name, args[i]!));
+        def.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
         try {
           return norm(def.body, env, true);
         } catch (e) {
@@ -300,7 +321,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
       }
       case "let": {
         const inner = new Map(env);
-        inner.set(t.name, norm(t.value, env, unfolding));
+        inner.set(t.name, bounded(norm(t.value, env, unfolding)));
         return norm(t.body, inner, unfolding);
       }
       case "if": {

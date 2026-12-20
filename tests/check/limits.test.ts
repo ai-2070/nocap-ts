@@ -32,7 +32,16 @@ export const p = prove(target, () => refl);`;
 export const dbl = (n: bigint, s: string): string => n <= 0n ? s : dbl(n - 1n, concat(s, s));
 export const target = law((): boolean => dbl(60n, "ab") !== "");
 export const p = prove(target, () => refl);`;
-  expect([codes(number), codes(text)]).toEqual([["P0900"], ["P0900"]]);
+  // Each name is used twice, so the value is small to build and huge to compare.
+  const tree = `export type Tree = { readonly tag: "leaf" } | { readonly tag: "node"; readonly l: Tree; readonly r: Tree };
+export const grow = (n: bigint, t: Tree): Tree => n <= 0n ? t : grow(n - 1n, { tag: "node", l: t, r: t });
+export const target = law((): boolean => eq(grow(40n, { tag: "leaf" }), grow(40n, { tag: "leaf" })));
+export const p = prove(target, () => refl);`;
+  const consts = `export type Tree = { readonly tag: "leaf" } | { readonly tag: "node"; readonly l: Tree; readonly r: Tree };
+export const same = (a0: Tree): boolean => { ${Array.from({ length: 40 }, (_, i) => `const a${i + 1}: Tree = { tag: "node", l: a${i}, r: a${i} };`).join(" ")} return eq(a40, a40); };
+export const target = law((t: Tree): boolean => same(t));
+export const p = prove(target, (t) => refl);`;
+  expect([number, text, tree, consts].map(codes)).toEqual([["P0900"], ["P0900"], ["P0900"], ["P0900"]]);
 });
 
 test("source nested too deeply is refused, declaration by declaration", () => {
