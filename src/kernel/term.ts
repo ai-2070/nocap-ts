@@ -143,16 +143,17 @@ export const typeKey = (t: Type, opts: KeyOpts = {}): string => {
     case "never":
       return t.k;
     case "tvar":
-      return `'${t.name}`;
+      return `'${JSON.stringify(t.name)}`;
     case "data":
-      return `(${opts.data ? opts.data(t.name) : t.name}${t.args.map((a) => " " + typeKey(a, opts)).join("")})`;
+      return `(${JSON.stringify(opts.data ? opts.data(t.name) : t.name)}${t.args.map((a) => " " + typeKey(a, opts)).join("")})`;
     case "fn":
       return `(fn [${t.params.map((p) => typeKey(p, opts)).join(" ")}] ${typeKey(t.result, opts)})`;
   }
 };
 
 /**
- * Canonical text of a term. Two terms have the same key exactly when they are
+ * Canonical text of a term. Every name is quoted, so that no name can be read
+ * as structure. Two terms have the same key exactly when they are
  * equal up to the names of bound variables, field order and source spans.
  */
 export const termKey = (term: Term, opts: KeyOpts = {}): string => {
@@ -160,10 +161,10 @@ export const termKey = (term: Term, opts: KeyOpts = {}): string => {
     switch (t.k) {
       case "var": {
         const level = scope.get(t.name);
-        return level === undefined ? `v:${t.name}` : `#${level}`;
+        return level === undefined ? `v:${JSON.stringify(t.name)}` : `#${level}`;
       }
       case "ref":
-        return `r:${opts.ref ? opts.ref(t.name) : t.name}`;
+        return `r:${JSON.stringify(opts.ref ? opts.ref(t.name) : t.name)}`;
       case "int":
         return `i${t.v}`;
       case "bool":
@@ -173,7 +174,7 @@ export const termKey = (term: Term, opts: KeyOpts = {}): string => {
       case "num":
         return `n${numText(t.v)}`;
       case "ctor":
-        return `(c ${JSON.stringify(t.tag)}${sortFields(t.fields).map(([n, f]) => ` ${n}=${go(f, scope, depth)}`).join("")})`;
+        return `(c ${JSON.stringify(t.tag)}${sortFields(t.fields).map(([n, f]) => ` ${JSON.stringify(n)}=${go(f, scope, depth)}`).join("")})`;
       case "lam": {
         const s = new Map(scope);
         t.params.forEach((p, i) => s.set(p.name, depth + i));
@@ -187,14 +188,12 @@ export const termKey = (term: Term, opts: KeyOpts = {}): string => {
       case "if":
         return `(if ${go(t.cond, scope, depth)} ${go(t.then, scope, depth)} ${go(t.else, scope, depth)})`;
       case "match": {
-        const arms = [...t.arms]
-          .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
-          .map((arm) => {
-            const s = new Map(scope);
-            const binders = sortFields(arm.binders);
-            binders.forEach(([, name], i) => s.set(name, depth + i));
-            return `(arm ${JSON.stringify(arm.tag)} [${binders.map(([f]) => f).join(" ")}] ${go(arm.body, s, depth + binders.length)})`;
-          });
+        // Arms and binders keep their order: the elaborator always writes them in declaration order.
+        const arms = t.arms.map((arm) => {
+          const s = new Map(scope);
+          arm.binders.forEach(([, name], i) => s.set(name, depth + i));
+          return `(arm ${JSON.stringify(arm.tag)} [${arm.binders.map(([f]) => JSON.stringify(f)).join(" ")}] ${go(arm.body, s, depth + arm.binders.length)})`;
+        });
         return `(match ${go(t.scrut, scope, depth)} ${arms.join(" ")})`;
       }
       case "let": {
@@ -254,16 +253,19 @@ export const freeVars = (term: Term): ReadonlySet<string> => {
   return out;
 };
 
-/** Capture-avoiding substitution of free variables. */
+/**
+ * Capture-avoiding substitution of free variables. `avoid` holds every name
+ * that is free in something still to be put in place. A renamed binder joins
+ * it, so that no binder further in can capture the new name.
+ */
 export const subst = (term: Term, map: ReadonlyMap<string, Term>): Term => {
   if (map.size === 0) return term;
-  const avoid = new Set<string>();
-  for (const t of map.values()) for (const n of freeVars(t)) avoid.add(n);
+  const outer = new Set<string>();
+  for (const t of map.values()) for (const n of freeVars(t)) outer.add(n);
 
-  const rename = (name: string, body: readonly Term[]): string => {
+  const rename = (name: string, body: Term, avoid: ReadonlySet<string>): string => {
     if (!avoid.has(name)) return name;
-    const taken = new Set(avoid);
-    for (const b of body) for (const n of freeVars(b)) taken.add(n);
+    const taken = new Set([...avoid, ...freeVars(body)]);
     const base = name.split("'")[0] ?? name;
     for (let i = 1; ; i++) {
       const candidate = `${base}'${i}`;
@@ -271,7 +273,18 @@ export const subst = (term: Term, map: ReadonlyMap<string, Term>): Term => {
     }
   };
 
-  const go = (t: Term, m: ReadonlyMap<string, Term>): Term => {
+  /** Enters a binder: its new name, with `next` and `avoid` updated for the body. */
+  const enter = (name: string, body: Term, next: Map<string, Term>, avoid: Set<string>): string => {
+    const renamed = rename(name, body, avoid);
+    if (renamed === name) next.delete(name);
+    else {
+      next.set(name, v(renamed));
+      avoid.add(renamed);
+    }
+    return renamed;
+  };
+
+  const go = (t: Term, m: ReadonlyMap<string, Term>, avoid: ReadonlySet<string>): Term => {
     if (m.size === 0) return t;
     switch (t.k) {
       case "var":
@@ -283,53 +296,51 @@ export const subst = (term: Term, map: ReadonlyMap<string, Term>): Term => {
       case "num":
         return t;
       case "ctor":
-        return { ...t, fields: t.fields.map(([n, f]) => [n, go(f, m)] as const) };
+        return { ...t, fields: t.fields.map(([n, f]) => [n, go(f, m, avoid)] as const) };
       case "lam": {
         const next = new Map(m);
-        const params = t.params.map((p) => {
-          const name = rename(p.name, [t.body]);
-          if (name === p.name) next.delete(p.name);
-          else next.set(p.name, v(name));
-          return { name, type: p.type };
-        });
-        return { ...t, params, body: go(t.body, next) };
+        const inner = new Set(avoid);
+        const params = t.params.map((p) => ({ name: enter(p.name, t.body, next, inner), type: p.type }));
+        return { ...t, params, body: go(t.body, next, inner) };
       }
       case "app":
-        return { ...t, fn: go(t.fn, m), args: t.args.map((a) => go(a, m)) };
+        return { ...t, fn: go(t.fn, m, avoid), args: t.args.map((a) => go(a, m, avoid)) };
       case "prim":
-        return { ...t, args: t.args.map((a) => go(a, m)) };
+        return { ...t, args: t.args.map((a) => go(a, m, avoid)) };
       case "if":
-        return { ...t, cond: go(t.cond, m), then: go(t.then, m), else: go(t.else, m) };
+        return { ...t, cond: go(t.cond, m, avoid), then: go(t.then, m, avoid), else: go(t.else, m, avoid) };
       case "match":
         return {
           ...t,
-          scrut: go(t.scrut, m),
+          scrut: go(t.scrut, m, avoid),
           arms: t.arms.map((arm) => {
             const next = new Map(m);
-            const binders = arm.binders.map(([field, name]) => {
-              const renamed = rename(name, [arm.body]);
-              if (renamed === name) next.delete(name);
-              else next.set(name, v(renamed));
-              return [field, renamed] as const;
-            });
-            return { tag: arm.tag, binders, body: go(arm.body, next) };
+            const inner = new Set(avoid);
+            const binders = arm.binders.map(([field, name]) => [field, enter(name, arm.body, next, inner)] as const);
+            return { tag: arm.tag, binders, body: go(arm.body, next, inner) };
           }),
         };
       case "let": {
         const next = new Map(m);
-        const name = rename(t.name, [t.body]);
-        if (name === t.name) next.delete(t.name);
-        else next.set(t.name, v(name));
-        return { ...t, name, value: go(t.value, m), body: go(t.body, next) };
+        const inner = new Set(avoid);
+        const name = enter(t.name, t.body, next, inner);
+        return { ...t, name, value: go(t.value, m, avoid), body: go(t.body, next, inner) };
       }
     }
   };
-  return go(term, map);
+  return go(term, map, outer);
 };
 
-/** Replaces every subterm whose key is `fromKey` with `to`. Returns the count too. */
-export const replaceAll = (term: Term, fromKey: string, to: Term): { readonly term: Term; readonly count: number } => {
+/**
+ * Replaces every subterm with the same key as `from` by `to`. Returns the
+ * count too. Under a binder that reuses a name free in `from` or `to`, that
+ * name means something else, so nothing there is replaced.
+ */
+export const replaceAll = (term: Term, from: Term, to: Term): { readonly term: Term; readonly count: number } => {
   let count = 0;
+  const fromKey = termKey(from);
+  const free = new Set([...freeVars(from), ...freeVars(to)]);
+  const under = (names: readonly string[], body: Term): Term => (names.some((n) => free.has(n)) ? body : go(body));
   const go = (t: Term): Term => {
     if (termKey(t) === fromKey) {
       count++;
@@ -346,7 +357,7 @@ export const replaceAll = (term: Term, fromKey: string, to: Term): { readonly te
       case "ctor":
         return { ...t, fields: t.fields.map(([n, f]) => [n, go(f)] as const) };
       case "lam":
-        return { ...t, body: go(t.body) };
+        return { ...t, body: under(t.params.map((p) => p.name), t.body) };
       case "app":
         return { ...t, fn: go(t.fn), args: t.args.map(go) };
       case "prim":
@@ -354,16 +365,44 @@ export const replaceAll = (term: Term, fromKey: string, to: Term): { readonly te
       case "if":
         return { ...t, cond: go(t.cond), then: go(t.then), else: go(t.else) };
       case "match":
-        return { ...t, scrut: go(t.scrut), arms: t.arms.map((arm) => ({ ...arm, body: go(arm.body) })) };
+        return { ...t, scrut: go(t.scrut), arms: t.arms.map((arm) => ({ ...arm, body: under(arm.binders.map(([, n]) => n), arm.body) })) };
       case "let":
-        return { ...t, value: go(t.value), body: go(t.body) };
+        return { ...t, value: go(t.value), body: under([t.name], t.body) };
     }
   };
   const out = go(term);
   return { term: out, count };
 };
 
-export const containsKey = (term: Term, key: string): boolean => replaceAll(term, key, TRUE).count > 0;
+/** Does `part` occur in `term`? */
+export const contains = (term: Term, part: Term): boolean => replaceAll(term, part, TRUE).count > 0;
+
+/** Does a term compare anything for equality? */
+export const hasEq = (t: Term): boolean => {
+  switch (t.k) {
+    case "var":
+    case "ref":
+    case "int":
+    case "bool":
+    case "str":
+    case "num":
+      return false;
+    case "ctor":
+      return t.fields.some(([, f]) => hasEq(f));
+    case "lam":
+      return hasEq(t.body);
+    case "app":
+      return hasEq(t.fn) || t.args.some(hasEq);
+    case "prim":
+      return t.op === "eq" || t.op === "eqPrim" || t.args.some(hasEq);
+    case "if":
+      return hasEq(t.cond) || hasEq(t.then) || hasEq(t.else);
+    case "match":
+      return hasEq(t.scrut) || t.arms.some((arm) => hasEq(arm.body));
+    case "let":
+      return hasEq(t.value) || hasEq(t.body);
+  }
+};
 
 /** Every definition a term refers to. */
 export const refsOf = (term: Term): ReadonlySet<string> => {

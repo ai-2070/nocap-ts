@@ -145,7 +145,9 @@ export const checkTermination = (prog: Program, def: Def): void => {
           const root = fieldRoot(t.value);
           if (root !== null) for (let i = 0; i < params.length; i++) if (same[i]!.has(root) || smaller[i]!.has(root)) m[i]!.add(t.name);
           const inner = shadow(path, [t.name]);
-          walk(t.body, s, m, { facts: inner.facts, lets: new Map([...inner.lets, [t.name, subst(t.value, path.lets)]]) });
+          const value = subst(t.value, path.lets);
+          // A value that mentions the name it is bound to means an older variable of that name: it is not recorded.
+          walk(t.body, s, m, freeVars(value).has(t.name) ? inner : { facts: inner.facts, lets: new Map([...inner.lets, [t.name, value]]) });
           return;
         }
         case "match": {

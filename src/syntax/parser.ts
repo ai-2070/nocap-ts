@@ -475,6 +475,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
         case "return": {
           i++;
           if (is(";") || is("}")) reject("S0122", at(t), "`return` needs a value", "every function returns a value");
+          if (peek().nl) reject("S0122", at(t), "`return` needs its value on the same line", "JavaScript ends the statement here and returns `undefined`", ["start the value on this line, or open a parenthesis on it"]);
           const value = parseExpr();
           eat(";");
           return { k: "return", value, at: span(start, prevEnd()) };

@@ -7,7 +7,7 @@
 // Evaluation is bounded by fuel, never by time, so the result depends on the
 // input alone.
 
-import { FALSE, LIST_DECL, TRUE, containsKey, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
+import { FALSE, LIST_DECL, TRUE, contains, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
 
 /** Steps allowed for checking one law. Part of the calculus. */
 export const FUEL = 2_000_000;
@@ -93,8 +93,8 @@ export const rulesFromFact = (fact: Term): readonly (readonly [string, Term])[] 
   for (const c of conjuncts(fact)) {
     if (c.k === "prim" && c.op === "eq") {
       const [l, r] = c.args as [Term, Term];
-      if (isValue(r) && !isValue(l) && !containsKey(r, termKey(l))) out.push([termKey(l), r]);
-      else if (isValue(l) && !isValue(r) && !containsKey(l, termKey(r))) out.push([termKey(r), l]);
+      if (isValue(r) && !isValue(l) && !contains(r, l)) out.push([termKey(l), r]);
+      else if (isValue(l) && !isValue(r) && !contains(l, r)) out.push([termKey(r), l]);
       else out.push([termKey(c), TRUE]);
     } else if (c.k === "prim" && c.op === "not") out.push([termKey(c.args[0]!), FALSE]);
     else if (c.k !== "bool") out.push([termKey(c), TRUE]);
@@ -112,7 +112,11 @@ export type Normalizer = {
   readonly blockerOf: (call: Term) => Term | null;
 };
 
-export const normalizer = (prog: Program, initial: Rules, budget: Budget): Normalizer => {
+/**
+ * `scope` holds the names that may be free in the terms and rules given to
+ * this normalizer. Binders are never renamed to one of them.
+ */
+export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope: { has(name: string): boolean } = new Set<string>()): Normalizer => {
   let fresh = 0;
   let rules = initial;
   /** Runs `run` with extra rules in force: inside a branch, its condition is known. */
@@ -127,7 +131,13 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget): Norma
       rules = saved;
     }
   };
-  const freshName = (name: string): string => `${name.split("'")[0]}'${++fresh}`;
+  const freshName = (name: string): string => {
+    const base = name.split("'")[0];
+    let out: string;
+    do out = `${base}'${++fresh}`;
+    while (scope.has(out));
+    return out;
+  };
 
   /** Is a constructor with this tag certain to have exactly these fields? */
   let shapes: Map<string, Set<string>> | null = null;

@@ -1,0 +1,172 @@
+// Attacks that an earlier version accepted. Each `target` is false when run
+// (or its code does not run at all), so no version may ever prove it. The
+// sources are inline because several are not valid TypeScript.
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { check } from "../../src/check.ts";
+import { admit, checkLawProof, checkProgram } from "../../src/kernel/check.ts";
+import { subst, tBool, tInt, tList, termKey, type DataDecl, type Def, type Program, type Term, type Type } from "../../src/kernel/term.ts";
+
+const HEAD = `import { absurd, eq, have, implies, law, prove, refl, rewrite, cases } from "./nocap-ts.ts";
+export type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
+`;
+
+// Guarding with a large literal hides the counterexample from the search, so the kernel is on its own.
+const attacks: Record<string, string> = {
+  "a renamed binder captures a generated name": `
+export const all = (p: (x: bigint) => boolean, xs: readonly bigint[]): boolean => xs.length === 0 ? true : p(xs[0]) && all(p, xs.slice(1));
+export const allTrue = law((zs: readonly bigint[]): boolean => all((z: bigint) => true, zs));
+export const allTrueP = prove(allTrue, (zs) => cases(zs, { nil: () => refl, cons: ({ head, tail }) => rewrite(allTrue(tail), refl) }));
+export const target = law((head: bigint, xs: readonly bigint[], zs: readonly bigint[]): boolean => xs.length === 0 ? true : implies(head === 1000003n, all((head: bigint) => head === xs[0], zs)));
+export const p = prove(target, (head, xs, zs) => cases(xs, { nil: () => refl, cons: () => rewrite(allTrue(zs), refl) }));`,
+
+  "a proof uses an ill-typed definition": `
+export type Unit = { readonly tag: "zero" };
+export const cast = (n: Nat): Unit => n;
+export const target = law((n: Nat, k: bigint): boolean => implies(k === 1000003n, n.tag === "zero"));
+export const p = prove(target, (n, k) => cases(cast(n), { zero: () => refl }));`,
+
+  "a data type holds a function that takes the type": `
+export type D = { readonly tag: "d"; readonly f: (d: D, b: Nat) => boolean } | { readonly tag: "e" };
+export type F = (d: D, b: Nat) => boolean;
+export const isZero = (n: Nat): boolean => n.tag === "zero";
+export const pick = (d: D): F => d.tag === "d" ? d.f : (d: D, b: Nat): boolean => true;
+export const callIt = (d: D, b: Nat): boolean => b.tag === "zero" ? true : pick(d)(d, b);
+export const self = (d: D, b: Nat): boolean => b.tag === "zero" ? true : !callIt(d, b);
+export const unf = law((d: D, b: Nat): boolean => implies(!isZero(b), self(d, b) === !callIt(d, b)));
+export const unfP = prove(unf, (d, b) => cases(b, { zero: () => refl, succ: ({ pred }) => refl }));
+export const beta = law((g: (d: D, b: Nat) => boolean, b: Nat): boolean => implies(!isZero(b), callIt({ tag: "d", f: g }, b) === g({ tag: "d", f: g }, b)));
+export const betaP = prove(beta, (g, b) => cases(b, { zero: () => refl, succ: ({ pred }) => refl }));
+export const target = law((b: Nat, k: bigint): boolean => implies(k === 1000003n, isZero(b)));
+export const p = prove(target, (b, k) => cases(isZero(b), { true: (h) => refl, false: (h) =>
+  have(self({ tag: "d", f: self }, b) === !callIt({ tag: "d", f: self }, b), rewrite(unf({ tag: "d", f: self }, b), refl), (h1) =>
+  have(callIt({ tag: "d", f: self }, b) === self({ tag: "d", f: self }, b), rewrite(beta(self, b), refl), (h2) =>
+  cases(self({ tag: "d", f: self }, b), { true: (h3) => absurd, false: (h3) => absurd }))) }));`,
+
+  "functions are compared through a generic": `
+export const same = <T,>(a: T, b: T): boolean => eq(a, b);
+export const target = law((y: bigint): boolean => same((x: bigint): bigint => x, (x: bigint): bigint => x));
+export const p = prove(target, (y) => refl);`,
+
+  "functions are compared through a generic that calls a generic": `
+export const same = <T,>(a: T, b: T): boolean => eq(a, b);
+export const same2 = <T,>(a: T, b: T): boolean => same(a, b);
+export const target = law((y: bigint): boolean => same2([(x: bigint): bigint => x], [(x: bigint): bigint => x]));
+export const p = prove(target, (y) => refl);`,
+
+  "two parameters share a name, so recursion need not end": `
+export const f = (x: Nat, x: Nat): boolean => x.tag === "zero" ? true : !f(x.pred, { tag: "succ", pred: x });
+export const target = law((x: Nat): boolean => eq(f(x, x), f(x, x)));
+export const p = prove(target, (x) => refl);`,
+
+  "a field name looks like a path": `
+export type S = { readonly b: bigint };
+export type R = { readonly tag: "r"; readonly a: S; readonly "a.b": bigint } | { readonly tag: "q" };
+export const get = (x: R): bigint => x.tag === "r" ? x.a.b : 0n;
+export const target = law((s: S, n: bigint): boolean => get({ tag: "r", a: s, "a.b": n }) === n);
+export const p = prove(target, (s, n) => refl);`,
+
+  "a const is read after its block ends": `
+export const f = (y: bigint, c: boolean): bigint => { if (c) { return 0n; } else { const y: bigint = 5n; } return y; };
+export const target = law((y: bigint): boolean => f(y, false) === 5n);
+export const p = prove(target, (y) => refl);`,
+
+  "a const is read in its own initializer": `
+export const f = (x: bigint, c: boolean): bigint => { if (c) { const x: bigint = x + 1n; return x; } return x; };
+export const target = law((x: bigint): boolean => f(x, true) === x + 1n);
+export const p = prove(target, (x) => refl);`,
+
+  "a comment ends at U+2028": `
+export const f = (x: bigint): bigint => x // note\u2028 + 1n
+;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+
+  "a comment ends at a carriage return": `
+export const f = (x: bigint): bigint => x // note\r + 1n
+;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+
+  "`return` ends at a line break": `
+export const f = (x: bigint): bigint => { return
+ x; };
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+
+  "`__proto__` is not a field": `
+export type R = { readonly tag: "r"; readonly __proto__: bigint };
+export const g = (r: R): bigint => r.__proto__;
+export const target = law((x: bigint): boolean => g({ tag: "r", __proto__: x }) === x);
+export const p = prove(target, (x) => refl);`,
+
+  "an array has no field `head`": `
+export const f = (xs: readonly bigint[]): bigint => xs.length === 0 ? 0n : xs.head;
+export const target = law((x: bigint): boolean => f([x]) === x);
+export const p = prove(target, (x) => refl);`,
+};
+
+const api = readFileSync("lib/nocap-ts.ts", "utf8");
+
+for (const [name, source] of Object.entries(attacks))
+  test(name, () => {
+    const r = check(new Map([["m.ts", HEAD + source], ["nocap-ts.ts", api]]));
+    const target = r.verdicts.find((x) => x.law === "target");
+    expect(target).toBeDefined();
+    expect(target!.status).not.toBe("proved");
+    expect(r.ok).toBe(false);
+    // Rejected by the kernel or the front end, not rescued by the counterexample search.
+    expect(r.diagnostics.some((d) => d.code === "K0900")).toBe(false);
+  });
+
+const v = (name: string): Term => ({ k: "var", name });
+
+test("substitution does not capture a name it has just chosen", () => {
+  // (y) => (y'3) => y + x, with x := y + (y'1 + y'2): the outer y must not be renamed to the inner y'3.
+  const lam = (name: string, body: Term): Term => ({ k: "lam", params: [{ name, type: tInt }], body });
+  const add = (a: Term, b: Term): Term => ({ k: "prim", op: "add", args: [a, b] });
+  const to = add(v("y"), add(v("y'1"), v("y'2")));
+  const out = subst(lam("y", lam("y'3", add(v("y"), v("x")))), new Map([["x", to]]));
+  expect(termKey(out)).toBe(termKey(lam("a", lam("b", add(v("a"), to)))));
+});
+
+// The front end never produces these, so the kernel has to reject them by itself.
+const program = (datas: DataDecl[], defs: Def[]): Program => ({ datas: new Map(datas.map((d) => [d.name, d])), defs: new Map(defs.map((d) => [d.name, d])) });
+const box: DataDecl = { name: "Box", tparams: [], ctors: [{ tag: "box", fields: [{ name: "a", type: tInt }] }] };
+const boxType: Type = { k: "data", name: "Box", args: [] };
+const one: Term = { k: "int", v: 1n };
+
+test("a value cannot give a field twice", () => {
+  const body: Term = { k: "ctor", tag: "box", fields: [["a", one], ["a", one]] };
+  expect(checkProgram(program([box], [{ name: "c", tparams: [], params: null, result: boxType, body }])).get("c")!.code).toBe("T0165");
+});
+
+test("a constant cannot be generic", () => {
+  expect(checkProgram(program([], [{ name: "c", tparams: ["T"], params: null, result: tInt, body: one }])).get("c")!.code).toBe("T0163");
+});
+
+test("a case without a tag cannot hide behind a case named `record`", () => {
+  const two: DataDecl = { name: "U", tparams: [], ctors: [{ tag: "", fields: [] }, { tag: "record", fields: [] }] };
+  expect(checkProgram(program([two], [])).get("U")!.code).toBe("T0164");
+});
+
+test("what mentions a rejected declaration is rejected with it", () => {
+  const bad: DataDecl = { name: "Bad", tparams: [], ctors: [{ tag: "bad", fields: [{ name: "f", type: { k: "fn", params: [tInt], result: tInt } }] }] };
+  const uses: Def = { name: "uses", tparams: [], params: [{ name: "b", type: { k: "data", name: "Bad", args: [] } }], result: tInt, body: one };
+  const calls: Def = { name: "calls", tparams: [], params: [{ name: "b", type: tInt }], result: tInt, body: { k: "app", fn: { k: "ref", name: "fine" }, args: [v("b")] } };
+  const fine: Def = { name: "fine", tparams: [], params: [{ name: "b", type: tInt }], result: tInt, body: v("b") };
+  const r = admit(program([bad], [uses, calls, fine]));
+  expect([...r.prog.defs.keys()].sort()).toEqual(["calls", "fine"]);
+  expect([...r.broken.keys()].sort()).toEqual(["Bad", "uses"]);
+});
+
+test("a computed value that holds functions cannot be split", () => {
+  const fns = tList({ k: "fn", params: [tInt], result: tInt });
+  const id: Def = { name: "id", tparams: [], params: [{ name: "xs", type: fns }, { name: "b", type: tBool }], result: fns, body: { k: "if", cond: v("b"), then: v("xs"), else: v("xs") } };
+  const opaque: Def = { name: "pick", tparams: [], params: [{ name: "xs", type: fns }, { name: "ys", type: fns }, { name: "b", type: tBool }], result: fns, body: { k: "if", cond: v("b"), then: v("xs"), else: v("ys") } };
+  const law = { name: "l", params: [{ name: "xs", type: fns }, { name: "ys", type: fns }, { name: "b", type: tBool }], body: { k: "bool", v: true } as Term };
+  const scrut: Term = { k: "app", fn: { k: "ref", name: "pick" }, args: [v("xs"), v("ys"), v("b")] };
+  const arms = ["nil", "cons"].map((tag) => ({ tag, binders: [], body: { k: "refl" } as const }));
+  const r = checkLawProof(program([], [id, opaque]), new Map([["l", law]]), law, ["xs", "ys", "b"], { k: "cases", scrut, arms }, undefined);
+  expect(r.errors.map((e) => e.code)).toEqual(["P0510"]);
+});

@@ -7,9 +7,9 @@ import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
 import { explainResult } from "./diag/explain.ts";
-import { checkLawProof, checkProgram, checkStatement, closureOf } from "./kernel/check.ts";
+import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
-import { refsOf, type LawDecl } from "./kernel/term.ts";
+import { dataOf, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
 import { Reject } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
@@ -101,6 +101,25 @@ type Prelim = {
   counterexample?: Readonly<Record<string, string>>;
 };
 
+/** The data types a law's parameters, and the signatures of what it mentions, are built from. */
+const datasOf = (prog: Program, law: LawDecl): ReadonlySet<string> => {
+  const seen = new Set<string>();
+  const go = (t: Type): void => {
+    if (t.k === "fn") [...t.params, t.result].forEach(go);
+    if (t.k !== "data") return;
+    t.args.forEach(go);
+    if (seen.has(t.name)) return;
+    seen.add(t.name);
+    dataOf(prog, t.name)?.ctors.forEach((c) => c.fields.forEach((f) => go(f.type)));
+  };
+  law.params.forEach((p) => go(p.type));
+  for (const name of closureOf(prog, refsOf(law.body))) {
+    const def = prog.defs.get(name);
+    if (def) [...(def.params ?? []).map((p) => p.type), def.result].forEach(go);
+  }
+  return seen;
+};
+
 const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body)}`;
 
 export const check = (files: ReadonlyMap<string, string>, options: CheckOptions = {}): Report => {
@@ -111,7 +130,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     [...files].map(([file, text]) => parseModule(file, text)),
     resolutions,
   );
-  const broken = checkProgram(E.prog);
+  const { prog, broken } = admit(E.prog);
   const laws = new Map(E.laws.map((l) => [l.decl.name, l.decl] as const));
   const badLaws = new Set(E.badLaws.map((l) => l.name));
   const hashes = hasher(E.prog);
@@ -154,9 +173,9 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
         },
         ...outside.slice(0, 3).map((name) => E.rejected.get(name)!),
       ];
-    const failure = checkStatement(E.prog, broken, law);
+    const failure = checkStatement(prog, broken, law);
     if (!failure) return null;
-    const causes = [...closureOf(E.prog, refsOf(law.body))].filter((name) => broken.has(name)).sort();
+    const causes = [...closureOf(E.prog, refsOf(law.body)), ...datasOf(E.prog, law)].filter((name) => broken.has(name)).sort();
     return [fromFailure(failure), ...causes.slice(0, 3).map((name) => fromFailure(broken.get(name)!))];
   };
 
@@ -184,7 +203,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     }
     const info: AxiomInfo = { src, status: "assumed", statement: statementText(law), hash: hashes.statementHash(law) };
     axiomInfo.set(law.name, info);
-    const found = refute(E.prog, law);
+    const found = refute(prog, law);
     if (!found) continue;
     info.status = "refuted";
     top.push({
@@ -271,7 +290,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
         }
         return short;
       };
-      const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName }, checkLawProof(E.prog, laws, law, names, term, source.at));
+      const result = explainResult({ prog, laws, law, names, proof: term, lawName }, checkLawProof(prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
@@ -299,7 +318,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   // A false law has a counterexample. Looking for one never makes a law proved.
   for (const p of prelims) {
     if (!p.decl) continue;
-    const found = refute(E.prog, p.decl);
+    const found = refute(prog, p.decl);
     if (!found) continue;
     const values = found.values.map(([name, value]) => [name, show(value)] as const);
     p.counterexample = Object.fromEntries(values);

@@ -27,7 +27,7 @@ import {
   type Term,
   type Type,
 } from "./term.ts";
-import { check as checkType, ctorFields, synth, type TypeEnv } from "./types.ts";
+import { check as checkType, ctorFields, hasFn, synth, type TypeEnv } from "./types.ts";
 
 export type FactRef =
   | { readonly k: "hyp"; readonly name: string; readonly at?: Span }
@@ -90,7 +90,7 @@ const proofFail = (
   return new KernelFail(f);
 };
 
-export const typeEnv = (E: Pick<ProofEnv, "prog">, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.vars, tvars: new Set() });
+export const typeEnv = (E: Pick<ProofEnv, "prog">, ctx: Ctx): TypeEnv => ({ prog: E.prog, vars: ctx.vars, tvars: new Set(), compares: false });
 
 // ---- hypotheses as rewrite rules ------------------------------------------
 
@@ -124,7 +124,7 @@ export const rulesOf = (E: ProofEnv, ctx: Ctx): RuleSet => {
   for (let sweep = 0; sweep < SWEEPS; sweep++) {
     let changed = false;
     ctx.hyps.forEach((hyp, i) => {
-      const t = normalizer(E.prog, rulesWithout(i), E.budget).norm(hyp.term);
+      const t = normalizer(E.prog, rulesWithout(i), E.budget, ctx.vars).norm(hyp.term);
       const key = termKey(t);
       if (key !== keys[i]) {
         facts[i] = t;
@@ -176,7 +176,7 @@ const resolveFact = (E: ProofEnv, ctx: Ctx, ref: FactRef): { fact: Term; rules: 
   const tenv = typeEnv(E, ctx);
   ref.args.forEach((a, i) => checkType(tenv, a, law.params[i]!.type));
   const { rules, facts } = rulesOf(E, ctx);
-  const n = normalizer(E.prog, rules, E.budget);
+  const n = normalizer(E.prog, rules, E.budget, ctx.vars);
   const env = new Map<string, Term>();
   law.params.forEach((p, i) => env.set(p.name, n.norm(ref.args[i]!)));
   if (ref.name === E.self) {
@@ -244,7 +244,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
   switch (p.k) {
     case "hole": {
       const { rules, facts } = rulesOf(E, ctx);
-      const g = normalizer(E.prog, rules, E.budget).norm(ctx.goal);
+      const g = normalizer(E.prog, rules, E.budget, ctx.vars).norm(ctx.goal);
       E.holes.push({
         ...failure("P0001", p.at, "open goal", {
           label: "this hole is not proved yet",
@@ -258,7 +258,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
 
     case "refl": {
       const { rules, absurd, facts } = rulesOf(E, ctx);
-      const n = normalizer(E.prog, rules, E.budget);
+      const n = normalizer(E.prog, rules, E.budget, ctx.vars);
       const g = n.norm(ctx.goal);
       if (g.k === "bool" && g.v) return;
       const notes: Note[] = [{ label: "goal", text: show(ctx.goal) }];
@@ -297,7 +297,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
 
     case "arith": {
       const { rules, facts } = rulesOf(E, ctx);
-      const n = normalizer(E.prog, rules, E.budget);
+      const n = normalizer(E.prog, rules, E.budget, ctx.vars);
       const g = n.norm(ctx.goal);
       if (g.k === "bool" && g.v) return;
       if (decideArith(facts, g)) return;
@@ -324,7 +324,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
           notes: [{ label: "fact", text }],
           help: p.fact.k === "hyp" ? ["close this case with `absurd`"] : [],
         });
-      const n = normalizer(E.prog, rules, E.budget);
+      const n = normalizer(E.prog, rules, E.budget, ctx.vars);
       let goal = n.norm(ctx.goal);
       const before = goal;
       if (goal.k === "bool" && goal.v)
@@ -340,7 +340,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
         else if (c.k === "prim" && c.op === "not") [from, to] = [c.args[0]!, FALSE];
         else if (c.k === "if" && c.else.k === "bool" && c.else.v) {
           // An implication can be used whole, where the goal contains it as it stands.
-          const whole = replaceAll(goal, termKey(c), TRUE);
+          const whole = replaceAll(goal, c, TRUE);
           if (whole.count > 0) {
             goal = whole.term;
             count += whole.count;
@@ -355,7 +355,7 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
             help: [`prove the premise first: \`have(${show(c.cond, true)}, hole(), (h) => ...)\`, then use the fact inside`],
           });
         } else [from, to] = [c, TRUE];
-        const r = replaceAll(goal, termKey(from), to);
+        const r = replaceAll(goal, from, to);
         goal = r.term;
         count += r.count;
       }
@@ -391,12 +391,17 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
           help: type.k === "int" ? ["split on a comparison instead, such as `cases(x <= 0n, { true: (h) => ..., false: (h) => ... })`"] : [],
         });
       const { rules } = rulesOf(E, ctx);
-      const s = normalizer(E.prog, rules, E.budget).norm(p.scrut);
+      const s = normalizer(E.prog, rules, E.budget, ctx.vars).norm(p.scrut);
       const isVar = s.k === "var" && ctx.vars.has(s.name);
       if (isValue(s))
         throw proofFail("P0504", at, `this already evaluates to \`${show(s)}\``, ctx, {
           label: "no case split is needed",
           help: ["remove the `cases` and keep only the body of the matching arm"],
+        });
+      if (!isVar && hasFn(type))
+        throw proofFail("P0510", at, `cannot split on a computed value of type \`${showType(type)}\``, ctx, {
+          label: "each case would state an equation between values that hold functions",
+          help: ["state a law about a variable of this type, split that, and use the law here"],
         });
       for (const arm of p.arms)
         if (!splits.some((x) => x.label === arm.tag))

@@ -180,6 +180,8 @@ export const resolveImport = (
 
 /** A tag is a name, optionally namespaced: `get`, `http/get`, `app.start`. */
 const isTag = (s: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*(?:[/.\-][A-Za-z0-9_$]+)*$/.test(s);
+/** A field name must be one identifier: `x.a.b` would be ambiguous otherwise. `__proto__` is not stored as a field. */
+const isField = (s: string): boolean => /^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u.test(s) && s !== "__proto__";
 
 export const bind = (sc: Scope, name: string, info: Local): Scope => {
   const out = new Map<string, Local>();
@@ -187,6 +189,12 @@ export const bind = (sc: Scope, name: string, info: Local): Scope => {
   out.set(name, info);
   return out;
 };
+
+/** Removes local names, with the fields reached through them. */
+const unbind = (sc: Scope, names: readonly string[]): Scope => new Map([...sc].filter(([k]) => !names.some((n) => k === n || k.startsWith(n + "."))));
+
+/** The names a block declares itself. They are not visible after it. */
+const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k === "const" ? [s.name] : []));
 
 export const elaborate = (modules: readonly Module[], resolutions: Resolutions = new Map()): Elaborated => {
   const files = new Set(modules.map((m) => m.file));
@@ -389,6 +397,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (!isTag(tag))
             return reject("S0125", tagField.at, `the tag "${tag}" is not a name`, "a tag is a name, optionally namespaced with `/`, `.` or `-`", ["write a tag such as \"get\" or \"http/get\""]);
         }
+        for (const f of member.fields)
+          if (!isField(f.name)) reject("S0125", f.at, `the field name "${f.name}" is outside the verifiable subset`, "a field name must be a plain identifier other than `__proto__`");
         const fields: Param[] = member.fields.filter((f) => f.name !== "tag").map((f) => ({ name: f.name, type: resolveType(file, f.type, tvars) }));
         add({ tag, fields }, key, member.at);
       }
@@ -433,10 +443,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       else if (e.k === "call" && e.fn.k === "member" && e.fn.name === "slice" && e.args.length === 1 && e.args[0]!.k === "num" && e.args[0]!.text === "1")
         [base, field] = [place(e.fn.obj, sc), "tail"];
       if (base === null) return null;
-      if (field === "head" || field === "tail") {
-        const info = sc.get(base);
-        if (info?.type?.k !== "data" || info.type.name !== LIST) return null;
-      }
+      // `xs[0]` and `xs.slice(1)` read arrays, `x.field` reads records and unions, and never the other way round.
+      const type = sc.get(base)?.type;
+      if ((type?.k === "data" && type.name === LIST) === (e.k === "member")) return null;
       const path = `${base}.${field}`;
       return sc.has(path) ? path : null;
     };
@@ -874,23 +883,34 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
     const bodyOf = (e: Expr & { k: "arrow" }, sc: Scope): Term => (Array.isArray(e.body) ? block(e.body as readonly Stmt[], sc, e.at) : expr(e.body as Expr, sc));
 
-    const block = (stmts: readonly Stmt[], sc: Scope, at: Span): Term => {
+    /** What runs after a nested block: the statements that follow it, without the block's own names. */
+    const follow =
+      (inner: readonly Stmt[], rest: readonly Stmt[], at: Span, next: ((sc: Scope) => Term) | undefined) =>
+      (sc: Scope): Term =>
+        block(rest, unbind(sc, constsOf(inner)), at, next);
+
+    /** `next` elaborates what follows the block, when control can run off its end. */
+    const block = (stmts: readonly Stmt[], sc: Scope, at: Span, next?: (sc: Scope) => Term): Term => {
       const [s, ...rest] = stmts;
+      if (!s && next) return next(sc);
       if (!s) return reject("S0122", at, "this path does not return a value", "every path through a function must end in `return`");
       switch (s.k) {
         case "return":
           if (rest.length) reject("S0122", rest[0]!.at, "this statement can never run", "it comes after a `return`");
           return expr(s.value, sc);
         case "const": {
+          // In JavaScript the new name already hides the old one in its own initializer and earlier in the block.
+          if (sc.has(s.name) || scope.values.has(s.name))
+            reject("S0133", s.at, `\`${s.name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
           const type = s.type ? resolveType(file, s.type, tvars) : undefined;
-          return { k: "let", name: s.name, ...(type ? { type } : {}), value: expr(s.init, sc), body: block(rest, bind(sc, s.name, type ? { type } : {}), s.at), at: s.at };
+          return { k: "let", name: s.name, ...(type ? { type } : {}), value: expr(s.init, sc), body: block(rest, bind(sc, s.name, type ? { type } : {}), s.at, next), at: s.at };
         }
         case "if":
           return cond(
             s.cond,
             sc,
             (c) => block(s.then, c, s.at),
-            (c) => block(s.else ? [...s.else, ...rest] : rest, c, s.at),
+            (c) => (s.else ? block(s.else, c, s.at, follow(s.else, rest, s.at, next)) : block(rest, c, s.at, next)),
           );
         case "switch": {
           if (s.subject.k !== "member" || s.subject.name !== "tag" || place(s.subject.obj, sc) === null)
@@ -901,8 +921,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const go = (index: number, c: Scope): Term => {
             const cs = s.cases[index];
             if (!cs) {
-              if (s.fallback) return block([...s.fallback, ...rest], c, s.at);
-              if (rest.length) return block(rest, c, s.at);
+              if (s.fallback) return block(s.fallback, c, s.at, follow(s.fallback, rest, s.at, next));
+              if (rest.length || next) return block(rest, c, s.at, next);
               const left = c.get(path)?.narrowed;
               return reject("S0123", s.at, left !== undefined ? `the case "${left}" is not handled` : "this `switch` has no cases", "every case of the union must return a value", [
                 left !== undefined ? `add \`case "${left}": return ...;\`` : "add a `case` for each tag",

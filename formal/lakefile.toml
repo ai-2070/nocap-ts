@@ -1,0 +1,9 @@
+name = "TsProof"
+defaultTargets = ["TsProof"]
+
+[[lean_lib]]
+name = "TsProof"
+
+[[lean_exe]]
+name = "conform"
+root = "Conform"

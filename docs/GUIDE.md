@@ -48,6 +48,7 @@ parameters, `{ tag: "succ", pred: n }`, `[]`, `[x, ...rest]`.
 
 Statements in a block body: `const x: T = e;`, `if (c) ... else ...`,
 `switch (x.tag) { case "a": return ...; }`, `return e;`. Every path returns.
+A `const` cannot reuse a name that is already in scope.
 
 Taking data apart:
 
@@ -60,8 +61,9 @@ Taking data apart:
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
 
-From nocap-ts: `eq(a, b)` is structural equality on any data ("the same
-value"), `implies(a, b)`, `concat(a, b)` joins strings.
+From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
+that holds no functions (a generic function that uses it cannot be called at a
+type that does), `implies(a, b)`, `concat(a, b)` joins strings.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
 methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
