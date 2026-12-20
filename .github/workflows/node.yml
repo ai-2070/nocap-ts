@@ -1,0 +1,43 @@
+name: Node
+
+# Runs the npm package on every supported version of Node: the same reports as
+# Bun, byte for byte, the same files as Node itself loads, and the modules that
+# programs import. Called by CI and by Release.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 25, 26]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Builds the package, and gives the reports to compare with.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # With NOCAP_NODE set, a missing or older Node fails instead of skipping.
+      - name: Test on Node ${{ matrix.node }}
+        env:
+          NOCAP_NODE: node
+        run: |
+          node --version | grep '^v${{ matrix.node }}\.'
+          bun test tests/node
