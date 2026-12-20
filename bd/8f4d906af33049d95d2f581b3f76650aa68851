@@ -1,0 +1,25 @@
+README.md
+  s_efa46d69d44194::t_3acde97bbaaa8f 69-87,102-103,105-106
+docs/GUIDE.md
+  s_efa46d69d44194::t_a7b3ec9adaa7b6 30-37,55-56,100,137-165,185-186
+docs/THREAT_MODEL.md
+  s_efa46d69d44194::t_c0345069731340 1-87
+skills/tsproof/SKILL.md
+  s_efa46d69d44194::t_affb9b9f57246d 43-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd8f4d906af33049d95d2f581b3f76650aa68851",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
