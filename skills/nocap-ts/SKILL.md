@@ -93,3 +93,46 @@ detect a law that silently stopped being proved, save a report and compare:
 
     nocap-ts check laws.ts proofs.ts > report.json
     nocap-ts check laws.ts proofs.ts --against report.json
+
+## Checking in CI
+
+A proof only protects code that is checked again when it changes. Once a project
+has proved laws, offer to run the check in its CI. Do not add it unasked: "add
+proof, nocap" is not a request to change the CI.
+
+If the project has a workflow that runs on pull requests, add the last step to
+it. Otherwise, for GitHub Actions on Node:
+
+```yaml
+# .github/workflows/nocap.yml
+name: nocap
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx nocap-ts check laws.ts proofs.ts --text
+```
+
+On Bun, use `oven-sh/setup-bun@v2`, `bun install --frozen-lockfile` and `bunx`.
+
+- Use what the project runs on and its own install command. nocap-ts has to be
+  in its dev dependencies and its lockfile, so that every run uses one version.
+- Name every file that holds laws or proofs. A file that is neither named nor
+  imported is not checked, and the run passes without it.
+- The step fails by itself when a law is not proved. Do not hide that with
+  `|| true` or `continue-on-error`.
+- CI cannot tell that a law was deleted or weakened. Tell the human to review
+  every change to the laws, for example with a `CODEOWNERS` entry for `laws.ts`.
+- Leave `--against` out of it. It also fails when a law is still proved but the
+  code it is about has changed, which most pull requests do.
