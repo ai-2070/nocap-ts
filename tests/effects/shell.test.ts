@@ -89,3 +89,12 @@ test("a program that never settles is stopped", async () => {
   });
   await expect(forever).rejects.toThrow("the shell stopped after 50 steps");
 });
+
+test("an effect without a handler is an error, also when its tag names something every object has", async () => {
+  type Odd = { readonly tag: "toString" } | { readonly tag: "__proto__" } | { readonly tag: "constructor" };
+  for (const tag of ["toString", "__proto__", "constructor"] as const) {
+    const handlers = {} as Parameters<typeof runShell<number, null, Odd>>[0]["handlers"];
+    const ran = runShell<number, null, Odd>({ step: (state) => ({ state, effects: [{ tag }] }), initial: 0, events: [null], handlers });
+    await expect(ran).rejects.toThrow(`no handler for the effect "${tag}"`);
+  }
+});

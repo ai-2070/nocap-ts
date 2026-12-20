@@ -45,7 +45,8 @@ export const runShell = async <S, E, F extends { readonly tag: string }>(options
     const result = options.step(state, queue.shift() as E);
     state = result.state;
     for (const effect of result.effects) {
-      const handler = handlers[effect.tag];
+      // A tag such as "toString" must not find what every object has.
+      const handler = Object.hasOwn(handlers, effect.tag) ? handlers[effect.tag] : undefined;
       if (!handler) throw new Error(`no handler for the effect "${effect.tag}"`);
       performed.push(effect);
       await handler(effect, (event) => queue.push(event));
