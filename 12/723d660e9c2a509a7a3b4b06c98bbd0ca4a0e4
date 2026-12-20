@@ -1,0 +1,36 @@
+src/kernel/types.ts
+  s_efa46d69d44194::t_6ed53489996f0c 48,59-62,67-68,73,88,92,96,100-101,167,200,206,297,314,321,402,413
+  s_efa46d69d44194::t_0816d2f2ed133e 16,421,438-452
+  s_efa46d69d44194::t_45458e934a4e67 453-456
+src/syntax/elaborate.ts
+  s_efa46d69d44194::t_0816d2f2ed133e 136-137,211-231,286,295-334,336-350,352-357,359-361,461-473,526,599
+src/kernel/term.ts
+  s_efa46d69d44194::t_6ed53489996f0c 40-41,47-48
+tests/valid/unions.ts
+  s_efa46d69d44194::t_fa787b23e01950 1-41
+tests/syntax/unions.test.ts
+  s_efa46d69d44194::t_fa787b23e01950 1-53
+src/diag/explain.ts
+  s_efa46d69d44194::t_6ed53489996f0c 125
+  s_efa46d69d44194::t_0816d2f2ed133e 9,233
+src/calculus-id.ts
+  s_efa46d69d44194::t_0816d2f2ed133e 4
+src/kernel/proof.ts
+  s_efa46d69d44194::t_0816d2f2ed133e 225-227,233,415-416
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12723d660e9c2a509a7a3b4b06c98bbd0ca4a0e4",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
