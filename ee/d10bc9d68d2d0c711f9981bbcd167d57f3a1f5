@@ -1,0 +1,50 @@
+src/tested.ts
+  s_76e9218a6ba5d3::t_c230498b4da8d5 237
+  s_76e9218a6ba5d3::t_615d260274b84f 1-13,15-16,18-48,51-72,77-90,111-112,125-136,138-142,144-151,153-229,232-236,238-276,279-286,295-299,302,304-306,308,310-318,324-341,343-360,363-372,374-380
+  s_76e9218a6ba5d3::t_b5c09639194c0a 14,17,91-110,113-124,137,143,152,307
+  s_76e9218a6ba5d3::t_a1c2515f1a9baa 73-76
+  s_76e9218a6ba5d3::t_23b45781285fca 287-294,303
+  s_76e9218a6ba5d3::t_661b08cacd08fb 49-50,230-231,277-278,300-301,309,319-323,342,361-362,373
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_a7c1e39978279b 166,2728,2770,2783,2822,2936
+tests/node/node.test.ts
+  s_76e9218a6ba5d3::t_000fdfc5072129 62-70
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 376-396
+skills/nocap-ts/SKILL.md
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 91-95
+AGENTS.md
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 37
+tests/check/tested.test.ts
+  s_76e9218a6ba5d3::t_661b08cacd08fb 7,132-150,162,164-166,173
+  s_76e9218a6ba5d3::t_fcffc09caa61d4 80
+  s_76e9218a6ba5d3::t_b5c09639194c0a 158
+  s_76e9218a6ba5d3::t_c230498b4da8d5 1-6,8-79,81-131,151-157,159-161,163,167-172
+src/main.ts
+  s_76e9218a6ba5d3::t_a1c2515f1a9baa 9,45-47,53-54,160,203,205-215,217-218,220-221,228-229,265,410-418
+  s_76e9218a6ba5d3::t_23b45781285fca 17,194-202,204,216,219,222-227,230-264,366,455,458-461
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 4,13
+src/refute/refute.ts
+  s_76e9218a6ba5d3::t_a7c1e39978279b 54
+README.md
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 166-168
+docs/THREAT_MODEL.md
+  s_76e9218a6ba5d3::t_cbbcf95ff66067 77-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eed10bc9d68d2d0c711f9981bbcd167d57f3a1f5",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
