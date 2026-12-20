@@ -1,0 +1,104 @@
+// Counterexample search. Laws are executable, so a law that is false can be
+// shown false: enumerate small values of its parameters, smallest first, and
+// evaluate the statement. The order is fixed and nothing is random, so the
+// same law always yields the same counterexample.
+
+import { OutOfFuel, normalizer } from "../kernel/norm.ts";
+import { dataOf, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
+import { ctorFields } from "../kernel/types.ts";
+
+/** Evaluation steps for one instance, and for the whole search of one law. */
+const INSTANCE_FUEL = 50_000;
+const SEARCH_FUEL = 1_500_000;
+const MAX_INSTANCES = 3_000;
+const MAX_DEPTH = 4;
+const PER_TYPE = 40;
+
+const INTS: readonly bigint[] = [0n, 1n, 2n, -1n, 3n, -2n];
+const STRINGS: readonly string[] = ["", "a", "b", "ab"];
+
+const product = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
+  let out: T[][] = [[]];
+  for (const list of lists) {
+    const next: T[][] = [];
+    for (const prefix of out) for (const item of list) if (next.length < cap) next.push([...prefix, item]);
+    out = next;
+  }
+  return out;
+};
+
+/** Closed values of a type, smallest first, built from at most `depth` nested constructors. */
+export const valuesOf = (prog: Program, type: Type, depth: number, cap: number = PER_TYPE): readonly Term[] => {
+  switch (type.k) {
+    case "int":
+      return INTS.slice(0, Math.min(cap, depth + 2)).map((v) => ({ k: "int", v }) as Term);
+    case "bool":
+      return [
+        { k: "bool", v: true },
+        { k: "bool", v: false },
+      ];
+    case "str":
+      return STRINGS.slice(0, Math.min(cap, depth + 1)).map((v) => ({ k: "str", v }) as Term);
+    case "never":
+    case "tvar":
+      return [];
+    case "fn": {
+      // Constant functions are enough to refute many laws about higher-order code.
+      const results = valuesOf(prog, type.result, depth, 2);
+      return results.map((body) => ({ k: "lam", params: type.params.map((p, i) => ({ name: `a${i}`, type: p })), body }) as Term);
+    }
+    case "data": {
+      const decl = dataOf(prog, type.name);
+      if (!decl) return [];
+      const out: Term[] = [];
+      for (const ctor of decl.ctors) {
+        const fields = ctorFields(decl, ctor, type.args);
+        if (fields.length === 0) {
+          out.push({ k: "ctor", tag: ctor.tag, fields: [] });
+          continue;
+        }
+        if (depth <= 0) continue;
+        const choices = fields.map((f) => valuesOf(prog, f.type, depth - 1, cap));
+        for (const combo of product(choices, cap)) {
+          if (out.length >= cap) break;
+          out.push({ k: "ctor", tag: ctor.tag, fields: fields.map((f, i) => [f.name, combo[i]!] as const) });
+        }
+      }
+      return out.slice(0, cap);
+    }
+  }
+};
+
+export type Counterexample = { readonly values: readonly (readonly [string, Term])[] };
+
+/** Searches for arguments that make the law's statement evaluate to `false`. */
+export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
+  let spent = 0;
+  let tried = 0;
+  const seen = new Set<string>();
+  for (let depth = 0; depth <= MAX_DEPTH; depth++) {
+    const choices = law.params.map((p) => valuesOf(prog, p.type, depth));
+    if (choices.some((c) => c.length === 0)) continue;
+    for (const combo of product(choices, MAX_INSTANCES)) {
+      if (tried >= MAX_INSTANCES || spent >= SEARCH_FUEL) return null;
+      const budget = { fuel: INSTANCE_FUEL };
+      const n = normalizer(prog, new Map(), budget);
+      const env = new Map<string, Term>();
+      try {
+        const args = combo.map((value) => n.norm(value));
+        const id = args.map((a) => JSON.stringify(a, (_, x) => (typeof x === "bigint" ? `${x}n` : x))).join("|");
+        if (seen.has(id)) continue;
+        seen.add(id);
+        tried++;
+        law.params.forEach((p, i) => env.set(p.name, args[i]!));
+        const result = n.norm(law.body, env);
+        if (result.k === "bool" && !result.v) return { values: law.params.map((p, i) => [p.name, args[i]!] as const) };
+      } catch (e) {
+        if (!(e instanceof OutOfFuel)) throw e;
+      } finally {
+        spent += INSTANCE_FUEL - Math.max(0, budget.fuel);
+      }
+    }
+  }
+  return null;
+};

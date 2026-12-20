@@ -1,0 +1,254 @@
+// The explainer: turns a proof failure into concrete next steps.
+//
+// It is not trusted. It searches for a step, and prints one only after the
+// kernel has accepted the whole proof with that step in place. A suggestion
+// marked "verified" is therefore safe to apply as written.
+
+import { checkLawProof } from "../kernel/check.ts";
+import { normalizer, rootBlocker } from "../kernel/norm.ts";
+import { rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
+import { show } from "../kernel/show.ts";
+import type { LawDecl, Program, Span, Term, Type } from "../kernel/term.ts";
+import { assignable, synth } from "../kernel/types.ts";
+
+export type ExplainInput = {
+  readonly prog: Program;
+  readonly laws: ReadonlyMap<string, LawDecl>;
+  readonly law: LawDecl;
+  readonly names: readonly string[];
+  readonly proof: Proof;
+  /** How the proof file refers to a law, such as `laws.addZero`. */
+  readonly lawName: (key: string) => string;
+};
+
+/** Evaluation steps one trial may use, and how many trials one failure gets. */
+const TRIAL_FUEL = 200_000;
+const MAX_TRIALS = 400;
+const MAX_INSTANCES = 48;
+
+const isIdent = (name: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
+const sameSpan = (a: Span | undefined, b: Span | undefined): boolean => !!a && !!b && a.file === b.file && a.start === b.start && a.end === b.end;
+
+/** Can this term be written in a proof file as printed? */
+const printable = (t: Term): boolean => {
+  switch (t.k) {
+    case "var":
+      return isIdent(t.name);
+    case "ref":
+    case "int":
+    case "bool":
+    case "str":
+      return true;
+    case "ctor":
+      return t.fields.every(([, f]) => printable(f));
+    case "app":
+      return printable(t.fn) && t.args.every(printable);
+    case "prim":
+      return t.args.every(printable);
+    case "if":
+      return t.else.k === "bool" && t.else.v && printable(t.cond) && printable(t.then);
+    default:
+      return false;
+  }
+};
+
+const replaceNode = (p: Proof, match: (p: Proof) => boolean, make: (p: Proof) => Proof): Proof => {
+  if (match(p)) return make(p);
+  switch (p.k) {
+    case "rewrite":
+      return { ...p, then: replaceNode(p.then, match, make) };
+    case "have":
+      return { ...p, by: replaceNode(p.by, match, make), then: replaceNode(p.then, match, make) };
+    case "cases":
+      return { ...p, arms: p.arms.map((arm) => ({ ...arm, body: replaceNode(arm.body, match, make) })) };
+    default:
+      return p;
+  }
+};
+
+type Step = { readonly fact: FactRef; readonly back: boolean; readonly text: string };
+type Closer = { readonly proof: Proof; readonly text: string };
+
+const CLOSERS: readonly Closer[] = [
+  { proof: { k: "refl" }, text: "refl" },
+  { proof: { k: "arith" }, text: "arith" },
+  { proof: { k: "absurd" }, text: "absurd" },
+];
+
+const product = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
+  let out: T[][] = [[]];
+  for (const list of lists) {
+    const next: T[][] = [];
+    for (const prefix of out) for (const item of list) if (next.length < cap) next.push([...prefix, item]);
+    out = next;
+  }
+  return out;
+};
+
+export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
+  const ctx = f.ctx;
+  if (!ctx || !f.at) return f;
+  const { prog, laws, law } = input;
+  let trials = 0;
+
+  const env = (): ProofEnv => ({ prog, laws, self: law.name, budget: { fuel: TRIAL_FUEL }, holes: [], selfUses: [], deps: new Set() });
+
+  /** Does `proof` check in the failing step's own context? */
+  const local = (proof: Proof, allowHoles = false): boolean => {
+    if (trials++ >= MAX_TRIALS) return false;
+    const E = env();
+    try {
+      return runProof(E, ctx, proof) === null && (allowHoles || E.holes.length === 0);
+    } catch {
+      return false;
+    }
+  };
+
+  /** Does the whole proof check at this step once it is replaced? */
+  const confirmed = (kind: Proof["k"], replacement: Proof): boolean => {
+    const at = f.at;
+    const whole = replaceNode(
+      input.proof,
+      (p) => (p.k === kind && sameSpan(p.at, at)) || (kind === "rewrite" && p.k === "rewrite" && sameSpan(p.fact.at ?? p.at, at)),
+      () => replacement,
+    );
+    let result: ProofResult;
+    try {
+      result = checkLawProof(prog, laws, law, input.names, whole, undefined);
+    } catch {
+      return false;
+    }
+    return result.errors.every((e) => !sameSpan(e.at, at) && e.code !== "P0401");
+  };
+
+  const help = (lines: readonly string[]): ProofFailure => (lines.length ? { ...f, help: [...f.help, ...lines] } : f);
+  const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(t, type)).map(([name]) => ({ k: "var", name }) as Term);
+
+  // ---- a rewrite that goes the wrong way --------------------------------
+
+  if (f.code === "P0312") {
+    let found: Proof | null = null;
+    replaceNode(
+      input.proof,
+      (p) => p.k === "rewrite" && sameSpan(p.fact.at ?? p.at, f.at),
+      (p) => (found = p),
+    );
+    const node = found as (Proof & { k: "rewrite" }) | null;
+    if (node && confirmed("rewrite", { ...node, back: !node.back }))
+      return help([`verified: the fact applies in the other direction; use \`${node.back ? "rewrite" : "rewriteBack"}\` here`]);
+    return f;
+  }
+
+  const kind: Proof["k"] | null = f.code === "P0001" ? "hole" : f.code === "P0201" || f.code === "P0203" ? "refl" : f.code === "P0701" ? "arith" : null;
+  if (kind === null) return f;
+  const verb = kind === "hole" ? "fill this hole with" : "replace this step with";
+
+  // ---- one closing step --------------------------------------------------
+
+  for (const closer of CLOSERS) {
+    if (closer.proof.k === kind) continue;
+    if (local(closer.proof) && confirmed(kind, closer.proof)) return help([`verified: ${verb} \`${closer.text}\``]);
+  }
+
+  // ---- facts in scope, then a closing step ---------------------------------
+
+  const facts: { fact: FactRef; text: string }[] = [];
+  for (const h of ctx.hyps) if (isIdent(h.name) && !h.name.startsWith("_")) facts.push({ fact: { k: "hyp", name: h.name }, text: h.name });
+  const ordered = [law, ...[...laws.values()].filter((l) => l.name !== law.name)];
+  for (const other of ordered) {
+    const self = other.name === law.name;
+    const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type)));
+    const lists = self
+      ? // An inductive use must shrink one parameter: try each parameter that has smaller variables.
+        other.params.flatMap((_, i) => (ctx.smaller[i]?.size ? [other.params.map((p, j) => (j === i ? choices[i]! : varsOf(p.type)))] : []))
+      : [choices];
+    for (const list of lists)
+      for (const args of product(list, MAX_INSTANCES))
+        facts.push({ fact: { k: "law", name: other.name, args }, text: `${input.lawName(other.name)}(${args.map((a) => show(a, true)).join(", ")})` });
+  }
+
+  const steps: Step[] = facts.flatMap(({ fact, text }) => [
+    { fact, back: false, text: `rewrite(${text}, ` },
+    { fact, back: true, text: `rewriteBack(${text}, ` },
+  ]);
+  const applies = steps.filter((s) => local({ k: "rewrite", fact: s.fact, back: s.back, then: { k: "hole" } }, true));
+
+  for (const s of applies)
+    for (const closer of CLOSERS.slice(0, 2)) {
+      const proof: Proof = { k: "rewrite", fact: s.fact, back: s.back, then: closer.proof };
+      if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${s.text}${closer.text})\``]);
+    }
+
+  if (applies.length <= 16)
+    for (const a of applies)
+      for (const b of steps) {
+        const proof: Proof = { k: "rewrite", fact: a.fact, back: a.back, then: { k: "rewrite", fact: b.fact, back: b.back, then: { k: "refl" } } };
+        if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${a.text}${b.text}refl))\``]);
+      }
+
+  // ---- a case split on what evaluation is waiting for ------------------------
+
+  try {
+    const E = env();
+    const n = normalizer(prog, rulesOf(E, ctx).rules, E.budget);
+    const blocker = rootBlocker(n, f.residual ?? n.norm(ctx.goal));
+    if (blocker && printable(blocker)) {
+      const type = synth(typeEnv(E, ctx), blocker);
+      const splits = splitsOf(E, type);
+      if (splits) {
+        const isVar = blocker.k === "var";
+        const taken = new Set([...ctx.vars.keys(), ...ctx.hyps.map((h) => h.name)]);
+        const fresh = (base: string): string => {
+          let name = base;
+          for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
+          taken.add(name);
+          return name;
+        };
+        const hyp = isVar ? undefined : fresh("h");
+        const arms: ProofArm[] = splits.map((s) => ({
+          tag: s.label,
+          binders: s.fields.map((field) => [field.name, fresh(field.name)] as const),
+          ...(hyp !== undefined ? { hyp } : {}),
+          body: { k: "hole" } as Proof,
+        }));
+        const withBodies = (bodies: readonly Proof[]): Proof => ({ k: "cases", scrut: blocker, arms: arms.map((arm, i) => ({ ...arm, body: bodies[i]! })) });
+        const holes: Proof[] = arms.map(() => ({ k: "hole" }));
+        if (local(withBodies(holes), true)) {
+          const bodies = [...holes];
+          const texts = arms.map(() => "hole()");
+          arms.forEach((_, i) => {
+            for (const closer of CLOSERS) {
+              const trial = bodies.map((b, j) => (j === i ? closer.proof : b));
+              if (local(withBodies(trial), true)) {
+                bodies[i] = closer.proof;
+                texts[i] = closer.text;
+                break;
+              }
+            }
+          });
+          if (confirmed(kind, withBodies(bodies))) {
+            const armText = arms.map((arm, i) => {
+              const fields = arm.binders.length ? `{ ${arm.binders.map(([field, name]) => (field === name ? field : `${field}: ${name}`)).join(", ")} }` : hyp !== undefined && splits[i]!.fields.length === 0 && type.k !== "bool" ? "{}" : "";
+              const params = [fields, hyp ?? ""].filter(Boolean).join(", ");
+              return `${arm.tag}: (${params}) => ${texts[i]}`;
+            });
+            const done = texts.every((t) => t !== "hole()");
+            return help([
+              `${done ? "verified" : "verified: evaluation is waiting on `" + show(blocker) + "`"}: ${verb} \`cases(${show(blocker, true)}, { ${armText.join(", ")} })\``,
+            ]);
+          }
+        }
+      }
+    }
+  } catch {
+    // The explainer never fails a check: without a suggestion, the failure stands as it is.
+  }
+  return f;
+};
+
+/** Adds verified suggestions to every failure of a proof result. */
+export const explainResult = (input: ExplainInput, result: ProofResult): ProofResult => ({
+  ...result,
+  errors: result.errors.map((f) => explain(input, f)),
+  holes: result.holes.map((f) => explain(input, f)),
+});

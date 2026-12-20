@@ -1,0 +1,79 @@
+// The surface that laws and proofs are written in. The verifier reads these
+// files as data and never runs them; this module exists so that they
+// type-check and can still be imported like any other TypeScript.
+
+declare const proofBrand: unique symbol;
+declare const factBrand: unique symbol;
+
+/** A proof term. Only the verifier gives it meaning. */
+export type Proof = { readonly [proofBrand]: true };
+
+/** Something known to be true at this point of a proof. */
+export type Fact = { readonly [factBrand]: true };
+
+/** A law is used in a proof by calling it: `laws.name(args)` is a fact. */
+export type Law<A extends readonly unknown[]> = {
+  (...args: A): Fact;
+  /** The statement itself, as an ordinary function. */
+  readonly holds: (...args: A) => boolean;
+};
+
+export type Proved = { readonly proved: true };
+
+type ArmsOf<T> = [T] extends [boolean]
+  ? { readonly true: (h: Fact) => Proof; readonly false: (h: Fact) => Proof }
+  : T extends readonly (infer E)[]
+    ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
+    : T extends { readonly tag: string }
+      ? { readonly [K in T["tag"]]: (fields: Omit<Extract<T, { readonly tag: K }>, "tag">, h: Fact) => Proof }
+      : T extends object
+        ? { readonly record: (fields: T, h: Fact) => Proof }
+        : never;
+
+const term = (kind: string): Proof => ({ kind }) as unknown as Proof;
+const FACT = {} as Fact;
+
+/** States that `statement` returns `true` for every argument. */
+export const law = <A extends readonly unknown[]>(statement: (...args: A) => boolean): Law<A> =>
+  Object.assign((..._args: A): Fact => FACT, { holds: statement });
+
+/** Pairs a law with its proof. The proof's parameters stand for the law's, in order. */
+export const prove = <A extends readonly unknown[]>(_law: Law<A>, _proof: (...args: A) => Proof): Proved => ({ proved: true });
+
+/** The goal holds by evaluation. */
+export const refl: Proof = term("refl");
+/** The facts in scope contradict each other, so this case cannot happen. */
+export const absurd: Proof = term("absurd");
+/** The goal follows from linear integer arithmetic over the facts in scope. */
+export const arith: Proof = term("arith");
+/** A gap. The verifier reports the goal here and leaves the law open. */
+export const hole = (): Proof => term("hole");
+
+/** Uses `fact` left to right in the goal, then continues. */
+export const rewrite = (_fact: Fact, _then: Proof): Proof => term("rewrite");
+/** Uses `fact` right to left in the goal, then continues. */
+export const rewriteBack = (_fact: Fact, _then: Proof): Proof => term("rewriteBack");
+/** Proves `claim` with `by`, then continues with it as the fact `h`. */
+export const have = (_claim: boolean, _by: Proof, _then: (h: Fact) => Proof): Proof => term("have");
+/** Splits on the cases of a boolean, a tagged union or an array. */
+export const cases = <T>(_scrutinee: T, _arms: ArmsOf<T>): Proof => term("cases");
+
+/** Structural equality. In verified code, `===` is only for bigint, boolean and string. */
+export const eq = <T>(a: T, b: T): boolean => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((x, i) => eq(x, b[i]));
+  }
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
+  return ka.every((k) => eq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+};
+
+/** `a` implies `b`. */
+export const implies = (a: boolean, b: boolean): boolean => !a || b;
+
+/** String concatenation. In verified code, `+` is only for bigint. */
+export const concat = (a: string, b: string): string => a + b;

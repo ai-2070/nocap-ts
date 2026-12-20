@@ -1,0 +1,141 @@
+// Printing of terms and types. "goal" notation is compact and is what
+// diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
+
+import { CONS, LIST, NIL, type Term, type Type } from "./term.ts";
+
+export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
+
+export const showType = (t: Type): string => {
+  switch (t.k) {
+    case "int":
+      return "bigint";
+    case "bool":
+      return "boolean";
+    case "str":
+      return "string";
+    case "never":
+      return "never";
+    case "tvar":
+      return t.name;
+    case "fn":
+      return `(${t.params.map(showType).join(", ")}) => ${showType(t.result)}`;
+    case "data": {
+      if (t.name === LIST) {
+        const elem = t.args[0] ?? { k: "never" };
+        const inner = showType(elem);
+        return `readonly ${elem.k === "fn" ? `(${inner})` : inner}[]`;
+      }
+      const args = t.args.length ? `<${t.args.map(showType).join(", ")}>` : "";
+      return shortName(t.name) + args;
+    }
+  }
+};
+
+const enum P {
+  Cond = 1,
+  Or,
+  And,
+  Eq,
+  Cmp,
+  Add,
+  Mul,
+  Unary,
+  Atom,
+}
+
+const isBool = (t: Term, value: boolean): boolean => t.k === "bool" && t.v === value;
+
+export const show = (term: Term, ts = false): string => {
+  const paren = (s: string, own: P, min: P): string => (own < min ? `(${s})` : s);
+
+  const list = (t: Term): string | null => {
+    const items: string[] = [];
+    let cur = t;
+    for (;;) {
+      if (cur.k !== "ctor") break;
+      if (cur.tag === NIL) return `[${items.join(", ")}]`;
+      if (cur.tag !== CONS) break;
+      const head = cur.fields.find(([n]) => n === "head");
+      const tail = cur.fields.find(([n]) => n === "tail");
+      if (!head || !tail) return null;
+      items.push(go(head[1], P.Cond));
+      cur = tail[1];
+    }
+    return items.length ? `[${items.join(", ")}, ...${go(cur, P.Unary)}]` : null;
+  };
+
+  const go = (t: Term, min: P): string => {
+    switch (t.k) {
+      case "var":
+        return t.name;
+      case "ref":
+        return shortName(t.name);
+      case "int":
+        return t.v < 0n ? paren(`${t.v}n`, P.Unary, min) : `${t.v}n`;
+      case "bool":
+        return String(t.v);
+      case "str":
+        return JSON.stringify(t.v);
+      case "ctor": {
+        const asList = list(t);
+        if (asList !== null) return asList;
+        const fields = t.fields.map(([n, f]) => [n, go(f, P.Cond)] as const);
+        if (ts || t.tag === "") {
+          const parts = [...(t.tag === "" ? [] : [`tag: ${JSON.stringify(t.tag)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
+          return `{ ${parts.join(", ")} }`;
+        }
+        if (fields.length === 0) return t.tag;
+        if (fields.length === 1) return `${t.tag}(${fields[0]![1]})`;
+        return `${t.tag}{${fields.map(([n, f]) => `${n}: ${f}`).join(", ")}}`;
+      }
+      case "lam":
+        return paren(`(${t.params.map((p) => (ts ? `${p.name}: ${showType(p.type)}` : p.name)).join(", ")}) => ${go(t.body, P.Cond)}`, P.Cond, min);
+      case "app":
+        return `${go(t.fn, P.Atom)}(${t.args.map((a) => go(a, P.Cond)).join(", ")})`;
+      case "prim": {
+        const [a, b] = t.args;
+        const bin = (op: string, own: P): string => paren(`${go(a!, own)} ${op} ${go(b!, (own + 1) as P)}`, own, min);
+        switch (t.op) {
+          case "add":
+            return bin("+", P.Add);
+          case "sub":
+            return bin("-", P.Add);
+          case "mul":
+            return bin("*", P.Mul);
+          case "lt":
+            return bin("<", P.Cmp);
+          case "le":
+            return bin("<=", P.Cmp);
+          case "eqPrim":
+            return bin("===", P.Eq);
+          case "eq":
+            return ts ? `eq(${go(a!, P.Cond)}, ${go(b!, P.Cond)})` : bin("===", P.Eq);
+          case "neg":
+            return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
+          case "not":
+            return paren(`!${go(a!, P.Unary)}`, P.Unary, min);
+          case "concat":
+            return `concat(${go(a!, P.Cond)}, ${go(b!, P.Cond)})`;
+        }
+      }
+      // falls through is impossible: every prim case returns
+      case "if": {
+        if (isBool(t.else, true)) return `implies(${go(t.cond, P.Cond)}, ${go(t.then, P.Cond)})`;
+        if (isBool(t.else, false)) return paren(`${go(t.cond, P.And)} && ${go(t.then, (P.And + 1) as P)}`, P.And, min);
+        if (isBool(t.then, true)) return paren(`${go(t.cond, P.Or)} || ${go(t.else, (P.Or + 1) as P)}`, P.Or, min);
+        return paren(`${go(t.cond, P.Or)} ? ${go(t.then, P.Cond)} : ${go(t.else, P.Cond)}`, P.Cond, min);
+      }
+      case "match": {
+        const arms = t.arms.map((arm) => {
+          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : arm.tag;
+          const binders = arm.binders.length ? `(${arm.binders.map(([, n]) => n).join(", ")})` : "";
+          return `${tag}${binders} => ${go(arm.body, P.Cond)}`;
+        });
+        return `match ${go(t.scrut, P.Atom)} { ${arms.join(", ")} }`;
+      }
+      case "let":
+        return paren(`let ${t.name} = ${go(t.value, P.Cond)} in ${go(t.body, P.Cond)}`, P.Cond, min);
+    }
+  };
+  return go(term, P.Cond);
+};

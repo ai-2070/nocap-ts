@@ -1,0 +1,389 @@
+// Core language of the kernel: types, terms, declarations, and the pure
+// structural operations on them (canonical keys, substitution, replacement).
+
+export type Span = { readonly file: string; readonly start: number; readonly end: number };
+
+export type Type =
+  | { readonly k: "int" }
+  | { readonly k: "bool" }
+  | { readonly k: "str" }
+  | { readonly k: "never" }
+  | { readonly k: "data"; readonly name: string; readonly args: readonly Type[] }
+  | { readonly k: "fn"; readonly params: readonly Type[]; readonly result: Type }
+  | { readonly k: "tvar"; readonly name: string };
+
+export type PrimOp = "add" | "sub" | "mul" | "neg" | "lt" | "le" | "eq" | "eqPrim" | "not" | "concat";
+
+export type Param = { readonly name: string; readonly type: Type };
+
+/** One arm of a match: `binders` pairs a field name with the variable bound to it. */
+export type Arm = {
+  readonly tag: string;
+  readonly binders: readonly (readonly [string, string])[];
+  readonly body: Term;
+};
+
+export type Term =
+  | { readonly k: "var"; readonly name: string; readonly at?: Span }
+  | { readonly k: "ref"; readonly name: string; readonly at?: Span }
+  | { readonly k: "int"; readonly v: bigint; readonly at?: Span }
+  | { readonly k: "bool"; readonly v: boolean; readonly at?: Span }
+  | { readonly k: "str"; readonly v: string; readonly at?: Span }
+  | { readonly k: "ctor"; readonly tag: string; readonly fields: readonly (readonly [string, Term])[]; readonly at?: Span }
+  | { readonly k: "lam"; readonly params: readonly Param[]; readonly body: Term; readonly at?: Span }
+  | { readonly k: "app"; readonly fn: Term; readonly args: readonly Term[]; readonly at?: Span }
+  | { readonly k: "prim"; readonly op: PrimOp; readonly args: readonly Term[]; readonly at?: Span }
+  | { readonly k: "if"; readonly cond: Term; readonly then: Term; readonly else: Term; readonly at?: Span }
+  | { readonly k: "match"; readonly scrut: Term; readonly arms: readonly Arm[]; readonly at?: Span }
+  | { readonly k: "let"; readonly name: string; readonly type?: Type; readonly value: Term; readonly body: Term; readonly at?: Span };
+
+export type Ctor = { readonly tag: string; readonly fields: readonly Param[] };
+
+export type DataDecl = {
+  readonly name: string;
+  readonly tparams: readonly string[];
+  readonly ctors: readonly Ctor[];
+  readonly at?: Span;
+};
+
+/** A top-level definition. `params === null` marks a constant. */
+export type Def = {
+  readonly name: string;
+  readonly tparams: readonly string[];
+  readonly params: readonly Param[] | null;
+  readonly result: Type;
+  readonly body: Term;
+  readonly at?: Span;
+};
+
+export type Program = {
+  readonly datas: ReadonlyMap<string, DataDecl>;
+  readonly defs: ReadonlyMap<string, Def>;
+};
+
+/** A law: for all `params`, `body` (a boolean term) is `true`. */
+export type LawDecl = {
+  readonly name: string;
+  readonly params: readonly Param[];
+  readonly body: Term;
+  readonly at?: Span;
+};
+
+// ---- builtins -------------------------------------------------------------
+
+export const LIST = "List";
+export const NIL = "[]";
+export const CONS = "::";
+
+export const tInt: Type = { k: "int" };
+export const tBool: Type = { k: "bool" };
+export const tStr: Type = { k: "str" };
+export const tNever: Type = { k: "never" };
+export const tList = (elem: Type): Type => ({ k: "data", name: LIST, args: [elem] });
+
+export const LIST_DECL: DataDecl = {
+  name: LIST,
+  tparams: ["T"],
+  ctors: [
+    { tag: NIL, fields: [] },
+    { tag: CONS, fields: [{ name: "head", type: { k: "tvar", name: "T" } }, { name: "tail", type: tList({ k: "tvar", name: "T" }) }] },
+  ],
+};
+
+export const dataOf = (prog: Program, name: string): DataDecl | undefined =>
+  name === LIST ? LIST_DECL : prog.datas.get(name);
+
+// ---- constructors ---------------------------------------------------------
+
+export const TRUE: Term = { k: "bool", v: true };
+export const FALSE: Term = { k: "bool", v: false };
+export const v = (name: string): Term => ({ k: "var", name });
+export const prim = (op: PrimOp, ...args: Term[]): Term => ({ k: "prim", op, args });
+
+const byName = (a: readonly [string, unknown], b: readonly [string, unknown]): number =>
+  a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+
+export const sortFields = <T>(fields: readonly (readonly [string, T])[]): readonly (readonly [string, T])[] =>
+  [...fields].sort(byName);
+
+export const isValue = (t: Term): boolean =>
+  t.k === "int" || t.k === "bool" || t.k === "str" || t.k === "ctor" || t.k === "lam";
+
+// ---- canonical keys -------------------------------------------------------
+
+export type KeyOpts = {
+  /** Maps a definition name to what stands for it (a content hash, for claims). */
+  readonly ref?: (name: string) => string;
+  /** Maps a data type name likewise. */
+  readonly data?: (name: string) => string;
+};
+
+export const typeKey = (t: Type, opts: KeyOpts = {}): string => {
+  switch (t.k) {
+    case "int":
+    case "bool":
+    case "str":
+    case "never":
+      return t.k;
+    case "tvar":
+      return `'${t.name}`;
+    case "data":
+      return `(${opts.data ? opts.data(t.name) : t.name}${t.args.map((a) => " " + typeKey(a, opts)).join("")})`;
+    case "fn":
+      return `(fn [${t.params.map((p) => typeKey(p, opts)).join(" ")}] ${typeKey(t.result, opts)})`;
+  }
+};
+
+/**
+ * Canonical text of a term. Two terms have the same key exactly when they are
+ * equal up to the names of bound variables, field order and source spans.
+ */
+export const termKey = (term: Term, opts: KeyOpts = {}): string => {
+  const go = (t: Term, scope: ReadonlyMap<string, number>, depth: number): string => {
+    switch (t.k) {
+      case "var": {
+        const level = scope.get(t.name);
+        return level === undefined ? `v:${t.name}` : `#${level}`;
+      }
+      case "ref":
+        return `r:${opts.ref ? opts.ref(t.name) : t.name}`;
+      case "int":
+        return `i${t.v}`;
+      case "bool":
+        return t.v ? "T" : "F";
+      case "str":
+        return `s${JSON.stringify(t.v)}`;
+      case "ctor":
+        return `(c ${JSON.stringify(t.tag)}${sortFields(t.fields).map(([n, f]) => ` ${n}=${go(f, scope, depth)}`).join("")})`;
+      case "lam": {
+        const s = new Map(scope);
+        t.params.forEach((p, i) => s.set(p.name, depth + i));
+        const types = t.params.map((p) => typeKey(p.type, opts)).join(" ");
+        return `(lam [${types}] ${go(t.body, s, depth + t.params.length)})`;
+      }
+      case "app":
+        return `(app ${go(t.fn, scope, depth)}${t.args.map((a) => " " + go(a, scope, depth)).join("")})`;
+      case "prim":
+        return `(${t.op === "eqPrim" ? "eq" : t.op}${t.args.map((a) => " " + go(a, scope, depth)).join("")})`;
+      case "if":
+        return `(if ${go(t.cond, scope, depth)} ${go(t.then, scope, depth)} ${go(t.else, scope, depth)})`;
+      case "match": {
+        const arms = [...t.arms]
+          .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
+          .map((arm) => {
+            const s = new Map(scope);
+            const binders = sortFields(arm.binders);
+            binders.forEach(([, name], i) => s.set(name, depth + i));
+            return `(arm ${JSON.stringify(arm.tag)} [${binders.map(([f]) => f).join(" ")}] ${go(arm.body, s, depth + binders.length)})`;
+          });
+        return `(match ${go(t.scrut, scope, depth)} ${arms.join(" ")})`;
+      }
+      case "let": {
+        const s = new Map(scope);
+        s.set(t.name, depth);
+        return `(let ${go(t.value, scope, depth)} ${go(t.body, s, depth + 1)})`;
+      }
+    }
+  };
+  return go(term, new Map(), 0);
+};
+
+// ---- variables and substitution -------------------------------------------
+
+export const freeVars = (term: Term): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const go = (t: Term, bound: ReadonlySet<string>): void => {
+    switch (t.k) {
+      case "var":
+        if (!bound.has(t.name)) out.add(t.name);
+        return;
+      case "ref":
+      case "int":
+      case "bool":
+      case "str":
+        return;
+      case "ctor":
+        t.fields.forEach(([, f]) => go(f, bound));
+        return;
+      case "lam":
+        go(t.body, new Set([...bound, ...t.params.map((p) => p.name)]));
+        return;
+      case "app":
+        go(t.fn, bound);
+        t.args.forEach((a) => go(a, bound));
+        return;
+      case "prim":
+        t.args.forEach((a) => go(a, bound));
+        return;
+      case "if":
+        go(t.cond, bound);
+        go(t.then, bound);
+        go(t.else, bound);
+        return;
+      case "match":
+        go(t.scrut, bound);
+        t.arms.forEach((arm) => go(arm.body, new Set([...bound, ...arm.binders.map(([, n]) => n)])));
+        return;
+      case "let":
+        go(t.value, bound);
+        go(t.body, new Set([...bound, t.name]));
+        return;
+    }
+  };
+  go(term, new Set());
+  return out;
+};
+
+/** Capture-avoiding substitution of free variables. */
+export const subst = (term: Term, map: ReadonlyMap<string, Term>): Term => {
+  if (map.size === 0) return term;
+  const avoid = new Set<string>();
+  for (const t of map.values()) for (const n of freeVars(t)) avoid.add(n);
+
+  const rename = (name: string, body: readonly Term[]): string => {
+    if (!avoid.has(name)) return name;
+    const taken = new Set(avoid);
+    for (const b of body) for (const n of freeVars(b)) taken.add(n);
+    const base = name.split("'")[0] ?? name;
+    for (let i = 1; ; i++) {
+      const candidate = `${base}'${i}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  };
+
+  const go = (t: Term, m: ReadonlyMap<string, Term>): Term => {
+    if (m.size === 0) return t;
+    switch (t.k) {
+      case "var":
+        return m.get(t.name) ?? t;
+      case "ref":
+      case "int":
+      case "bool":
+      case "str":
+        return t;
+      case "ctor":
+        return { ...t, fields: t.fields.map(([n, f]) => [n, go(f, m)] as const) };
+      case "lam": {
+        const next = new Map(m);
+        const params = t.params.map((p) => {
+          const name = rename(p.name, [t.body]);
+          if (name === p.name) next.delete(p.name);
+          else next.set(p.name, v(name));
+          return { name, type: p.type };
+        });
+        return { ...t, params, body: go(t.body, next) };
+      }
+      case "app":
+        return { ...t, fn: go(t.fn, m), args: t.args.map((a) => go(a, m)) };
+      case "prim":
+        return { ...t, args: t.args.map((a) => go(a, m)) };
+      case "if":
+        return { ...t, cond: go(t.cond, m), then: go(t.then, m), else: go(t.else, m) };
+      case "match":
+        return {
+          ...t,
+          scrut: go(t.scrut, m),
+          arms: t.arms.map((arm) => {
+            const next = new Map(m);
+            const binders = arm.binders.map(([field, name]) => {
+              const renamed = rename(name, [arm.body]);
+              if (renamed === name) next.delete(name);
+              else next.set(name, v(renamed));
+              return [field, renamed] as const;
+            });
+            return { tag: arm.tag, binders, body: go(arm.body, next) };
+          }),
+        };
+      case "let": {
+        const next = new Map(m);
+        const name = rename(t.name, [t.body]);
+        if (name === t.name) next.delete(t.name);
+        else next.set(t.name, v(name));
+        return { ...t, name, value: go(t.value, m), body: go(t.body, next) };
+      }
+    }
+  };
+  return go(term, map);
+};
+
+/** Replaces every subterm whose key is `fromKey` with `to`. Returns the count too. */
+export const replaceAll = (term: Term, fromKey: string, to: Term): { readonly term: Term; readonly count: number } => {
+  let count = 0;
+  const go = (t: Term): Term => {
+    if (termKey(t) === fromKey) {
+      count++;
+      return to;
+    }
+    switch (t.k) {
+      case "var":
+      case "ref":
+      case "int":
+      case "bool":
+      case "str":
+        return t;
+      case "ctor":
+        return { ...t, fields: t.fields.map(([n, f]) => [n, go(f)] as const) };
+      case "lam":
+        return { ...t, body: go(t.body) };
+      case "app":
+        return { ...t, fn: go(t.fn), args: t.args.map(go) };
+      case "prim":
+        return { ...t, args: t.args.map(go) };
+      case "if":
+        return { ...t, cond: go(t.cond), then: go(t.then), else: go(t.else) };
+      case "match":
+        return { ...t, scrut: go(t.scrut), arms: t.arms.map((arm) => ({ ...arm, body: go(arm.body) })) };
+      case "let":
+        return { ...t, value: go(t.value), body: go(t.body) };
+    }
+  };
+  const out = go(term);
+  return { term: out, count };
+};
+
+export const containsKey = (term: Term, key: string): boolean => replaceAll(term, key, TRUE).count > 0;
+
+/** Every definition a term refers to. */
+export const refsOf = (term: Term): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const go = (t: Term): void => {
+    switch (t.k) {
+      case "ref":
+        out.add(t.name);
+        return;
+      case "var":
+      case "int":
+      case "bool":
+      case "str":
+        return;
+      case "ctor":
+        t.fields.forEach(([, f]) => go(f));
+        return;
+      case "lam":
+        go(t.body);
+        return;
+      case "app":
+        go(t.fn);
+        t.args.forEach(go);
+        return;
+      case "prim":
+        t.args.forEach(go);
+        return;
+      case "if":
+        go(t.cond);
+        go(t.then);
+        go(t.else);
+        return;
+      case "match":
+        go(t.scrut);
+        t.arms.forEach((arm) => go(arm.body));
+        return;
+      case "let":
+        go(t.value);
+        go(t.body);
+        return;
+    }
+  };
+  go(term);
+  return out;
+};
