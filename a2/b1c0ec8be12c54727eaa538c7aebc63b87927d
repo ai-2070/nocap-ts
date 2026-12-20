@@ -1,0 +1,27 @@
+docs/THREAT_MODEL.md
+  s_ce77cafc86cdfb::t_5aca8460b5da80 106-108
+formal/README.md
+  s_ce77cafc86cdfb::t_e6bf0d3854d480 65-66
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_041b627da8082b 4
+src/kernel/norm.ts
+  s_ce77cafc86cdfb::t_9e79c7393fbc83 10,34-54,276,283,324
+tests/check/limits.test.ts
+  s_ce77cafc86cdfb::t_934aaa89cc2a78 35-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a2b1c0ec8be12c54727eaa538c7aebc63b87927d",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "unknown"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
