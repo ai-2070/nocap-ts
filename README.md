@@ -95,6 +95,11 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
 
 The plan this was built from is in [`docs/plans/0001-verifier-foundation.md`](docs/plans/0001-verifier-foundation.md).
 
+To release, set the version in `package.json`, `src/main.ts` and
+`tests/check/cli.test.ts`, then push the tag `v<version>`.
+[`release.yml`](.github/workflows/release.yml) builds the binaries, publishes the
+GitHub Release and publishes the package to npm with the `NPM_TOKEN` secret.
+
 ## License
 
 Licensed under either of
