@@ -4,24 +4,15 @@
 
 ```
 >be me
->ask AI agent for a sort function
->"done! all tests pass"
->look inside
->agent wrote the tests
+>ask AI to write code
+>AI: "it works, trust me bro"
+>it does not work
 >mfw
->install nocap-ts
->write law: output is sorted, no exceptions
->tell agent: prove it or it doesn't ship
->agent: "trust me bro"
->verifier: kek. no proof, no pass
->agent seethes
->agent writes an actual proof
->proved
->tfw the code does the thing
->next day write a law that's straight up false
->verifier drops a counterexample
->mfw I was the cap all along
->pure TypeScript only, we don't do side quests
+>get nocap-ts
+>say what must always be true
+>AI has to prove it
+>no proof, no pass
+>tfw code actually does what I said
 >many such cases
 ```
 
@@ -52,31 +43,34 @@ The binaries do not include the prelude, so add the package to use it.
 
 ## What it does
 
-A formal verifier for pure TypeScript, built for AI agents to use. You state a
-law as a boolean function; an agent writes a proof; the verifier accepts the
-change only if every law is proved.
+You say what must **always** be true. Your agent proves it. nocap-ts checks the
+proof.
 
 ```ts
-// laws.ts: what must always hold
-export const sortSorted = law((xs: readonly bigint[]): boolean => isSorted(sort(xs)));
+// max.ts
+import { arith, cases, law, prove } from "nocap-ts";
 
-// proofs.ts: why it holds, checked and never run
-export const sortSorted = prove(laws.sortSorted, (xs) =>
-  cases(xs, {
-    nil: () => refl,
-    cons: ({ head, tail }) =>
-      have(isSorted(sort(tail)), rewrite(laws.sortSorted(tail), refl), () => rewrite(laws.insertSorted(head, sort(tail)), refl)),
-  }),
-);
+export const max = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+
+// the law: must be true for EVERY a and b (you write this)
+export const maxIsBigger = law((a: bigint, b: bigint): boolean => max(a, b) >= a);
+
+// the proof: check both sides of the `if` (your agent writes this)
+export const proof = prove(maxIsBigger, (a, b) => cases(a > b, { true: () => arith, false: () => arith }));
 ```
 
 ```
-$ bun src/main.ts check examples/sort/laws.ts examples/sort/proofs.ts --text
-proved  insertSorted  examples/sort/laws.ts  claim <hash>
-proved  sortSorted    examples/sort/laws.ts  claim <hash>
-...
-ok: 5 proved (calculus 1, <hash>)
+$ bunx nocap-ts check max.ts --text
+proved  maxIsBigger  max.ts  claim <hash>
+
+ok: 1 proved (calculus 1, <hash>)
 ```
+
+Now change `>=` to `>` in the law. That's false, and you get told why:
+`a = 0, b = 0`.
+
+Bigger examples, with laws and proofs in separate files, are in
+[`examples/`](examples).
 
 There are no runtime dependencies.
 
