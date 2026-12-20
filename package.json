@@ -13,6 +13,7 @@
     "ai-agents",
     "agent-skills",
     "bun",
+    "nodejs",
     "cli"
   ],
   "license": "MIT OR Apache-2.0",
@@ -22,31 +23,55 @@
   },
   "type": "module",
   "engines": {
-    "bun": ">=1.5.0"
+    "bun": ">=1.5.0",
+    "node": ">=24"
   },
   "files": [
     "src",
     "lib",
     "prelude",
     "effects",
+    "build",
     "docs/GUIDE.md",
     "skills",
     "LICENSE-APACHE",
     "LICENSE-MIT"
   ],
   "bin": {
-    "nocap-ts": "src/main.ts"
+    "nocap-ts": "build/nocap-ts.js"
   },
   "exports": {
-    ".": "./lib/nocap-ts.ts",
-    "./shell": "./lib/shell.ts",
-    "./prelude/*": "./prelude/*",
-    "./effects/*": "./effects/*"
+    ".": {
+      "types": "./lib/nocap-ts.ts",
+      "nocap-ts": "./lib/nocap-ts.ts",
+      "bun": "./lib/nocap-ts.ts",
+      "default": "./build/lib/nocap-ts.js"
+    },
+    "./shell": {
+      "types": "./lib/shell.ts",
+      "nocap-ts": "./lib/shell.ts",
+      "bun": "./lib/shell.ts",
+      "default": "./build/lib/shell.js"
+    },
+    "./prelude/*.ts": {
+      "types": "./prelude/*.ts",
+      "nocap-ts": "./prelude/*.ts",
+      "bun": "./prelude/*.ts",
+      "default": "./build/prelude/*.js"
+    },
+    "./effects/*.ts": {
+      "types": "./effects/*.ts",
+      "nocap-ts": "./effects/*.ts",
+      "bun": "./effects/*.ts",
+      "default": "./build/effects/*.js"
+    }
   },
   "scripts": {
     "test": "bun test",
     "check": "bun check",
     "calculus-id": "bun scripts/gen-calculus-id.ts",
+    "build:js": "bun scripts/build-js.ts",
+    "prepack": "bun scripts/build-js.ts",
     "build": "bun build --compile --trim src/main.ts --outfile dist/nocap-ts"
   },
   "devDependencies": {

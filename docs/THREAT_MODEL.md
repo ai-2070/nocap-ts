@@ -27,7 +27,13 @@ counterexample is a concrete input on which the statement evaluates to `false`.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to
   which law, and when a law that relies on others counts as proved.
-- **Bun and JavaScriptCore**, which run both the verifier and the program.
+- **Bun and JavaScriptCore, or Node and V8**, which run both the verifier and the
+  program. The verifier reads the files that the one it runs on would load. A
+  program that is run by the other, or put through a bundler, may load others.
+- **The build of a package.** Node runs a package's JavaScript, and the verifier
+  reads the TypeScript that the package names under the condition `nocap-ts` in
+  its `exports`. Nothing checks that they agree. For the prelude, the build takes
+  the types off and changes nothing else.
 
 Not trusted: the explainer, the counterexample search and the renderer. None
 of them can turn a law into `proved`. The author of a proof is not trusted
@@ -76,7 +82,7 @@ effects it asks for as values; the shell performs them.
 
 - A hostile command line: whoever chooses the files and flags chooses what is
   checked. Run the final check somewhere the author of the change cannot alter.
-- Hostile code outside the subset, hostile dependencies, or a compromised Bun.
+- Hostile code outside the subset, hostile dependencies, or a compromised Bun or Node.
   Assigning to a function or to `Math` is noticed only within the same module.
 - Laws that were weakened. Compare reports with `--against`, and review
   changes to the laws file.

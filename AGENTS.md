@@ -10,13 +10,14 @@ Rejecting a true law is an inconvenience. When in doubt, reject.
 
 ## Commands
 
-Needs Bun 1.5 or later. There are no runtime dependencies; do not add any.
+Needs Bun 1.5 or later, also to work on what runs on Node. There are no runtime dependencies; do not add any.
 
     bun install --frozen-lockfile
     bun test                   # all tests; one file: bun test tests/kernel/arith.test.ts
     bun check                  # type-check
     bun lint                   # errors fail CI, warnings do not
     bun run calculus-id        # see below
+    NOCAP_NODE=node bun test tests/node    # the npm package on Node 24 or later
     bun src/main.ts check examples/nat/laws.ts examples/nat/proofs.ts --text
 
 The Lean proof needs [elan](https://github.com/leanprover/elan):
@@ -31,7 +32,9 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | `src/syntax/` | TypeScript source to core terms | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
-| `src/main.ts` | The command line | |
+| `src/main.ts` | The command line, on Bun and on Node | |
+| `src/node-resolve.ts` | Which file Node loads for an import | yes |
+| `build/` | What the npm package runs on Node; `bun run build:js` makes it | |
 | `lib/`, `prelude/`, `effects/` | What users import | |
 | `formal/` | Lean model of the kernel and its soundness proof | |
 | `tests/valid/` | Files in which every law must be proved | |
@@ -52,6 +55,8 @@ Code that is not trusted must not be able to turn a law into `proved`.
 - **Mean what JavaScript means.** If a construct cannot be read exactly as
   JavaScript runs it, reject it in `src/syntax` with a diagnostic that says what
   to write instead.
+- **The same report everywhere.** Bun and Node must print the same bytes. What
+  bounds the work is counted, never left to the stack, the clock or memory.
 - **Diagnostics have stable codes** (`S0125`, `T0140`, `P0301`). Search `src` for
   a code before using it for something new.
 - **Do not edit `src/calculus-id.ts` by hand.**
@@ -96,8 +101,7 @@ and that evaluation matches JavaScript are tested, not proved.
 
 ## CI
 
-Pull requests run the type check, lint, all tests, the Lean proof, and the
-comparison on one fixed seed and one that changes. A nightly job compares on 100
-seeds. A failing comparison prints the command that repeats it. A release
-needs the type check, the tests, the proof and the comparison to pass; how to make
-one is in [`README.md`](README.md#development).
+Pull requests run the type check, lint, all tests, the npm package on Node 24, 25
+and 26, the Lean proof, and the comparison on one fixed seed and one that changes.
+A nightly job compares on 100 seeds. A failing comparison prints the command that
+repeats it. A release needs all of these but lint to pass; how to make one is in [`README.md`](README.md#development).

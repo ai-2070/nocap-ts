@@ -99,12 +99,12 @@ export type Binding =
   | { readonly k: "ns"; readonly file: string }
   /** `import * as n from "nocap-ts"` */
   | { readonly k: "api-ns" }
-  | { readonly k: "foreign"; readonly from: string }
+  | { readonly k: "foreign"; readonly from: string; readonly spec: string }
   | { readonly k: "missing"; readonly from: string; readonly name: string };
 
 type TypeBinding =
   | { readonly k: "alias"; readonly file: string; readonly name: string }
-  | { readonly k: "foreign"; readonly from: string }
+  | { readonly k: "foreign"; readonly from: string; readonly spec: string }
   | { readonly k: "missing"; readonly from: string; readonly name: string };
 
 export type ModuleScope = {
@@ -217,6 +217,12 @@ const shallow = (term: Term, at: Span): Term => {
   return term;
 };
 
+/** What to do about an import that led to no TypeScript file. */
+const loadHelp = (spec: string): readonly string[] =>
+  spec.startsWith(".") && !spec.endsWith(".ts")
+    ? [`name the file in full, as in \`./name.ts\`: Node adds no extension, and only TypeScript files are read`]
+    : ["import from a relative path, or from a package that ships its TypeScript source"];
+
 const IGNORED = "'ignored";
 
 /** Evaluates `value`, drops it and goes on with `then`. What is already evaluated this way inside `value` is not repeated. */
@@ -292,10 +298,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (target.k !== "file") {
         const from = target.k === "unloaded" ? target.file : d.from;
         for (const n of d.names) {
-          if (!n.typeOnly) values.set(n.as, { k: "foreign", from });
-          types.set(n.as, { k: "foreign", from });
+          if (!n.typeOnly) values.set(n.as, { k: "foreign", from, spec: d.from });
+          types.set(n.as, { k: "foreign", from, spec: d.from });
         }
-        if (d.star) values.set(d.star, { k: "foreign", from });
+        if (d.star) values.set(d.star, { k: "foreign", from, spec: d.from });
         continue;
       }
       const other = scopes.get(target.file)!;
@@ -386,7 +392,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               return reject("S0201", te.at, `unknown type \`${te.name}\``, "not declared or imported in this module");
           }
         }
-        if (binding.k === "foreign") return reject("S0202", te.at, `type \`${te.name}\` comes from \`${binding.from}\`, which is not a loaded module`, "only types declared in verified modules can be used");
+        if (binding.k === "foreign") return reject("S0202", te.at, `type \`${te.name}\` comes from \`${binding.from}\`, which is not a loaded module`, "only types declared in verified modules can be used", loadHelp(binding.spec));
         if (binding.k === "missing") return reject("S0203", te.at, `\`${binding.from}\` has no exported type \`${binding.name}\``);
         const key = keyOf(binding.file, binding.name);
         const bad = rejectedTypes.get(key);
@@ -960,9 +966,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "api-ns":
           return reject("S0130", at, `the namespace \`${name}\` is not a value`, "read a declaration from it: `ns.name`");
         case "foreign":
-          return reject("S0202", at, `\`${name}\` comes from \`${b.from}\`, which is not a loaded module`, "only code in verified modules can be reasoned about", [
-            "import from a relative path, or from a package that ships its TypeScript source",
-          ]);
+          return reject("S0202", at, `\`${name}\` comes from \`${b.from}\`, which is not a loaded module`, "only code in verified modules can be reasoned about", loadHelp(b.spec));
         case "missing":
           return reject("S0203", at, `\`${b.from}\` has no export \`${b.name}\``, "the name must be declared and exported there");
       }

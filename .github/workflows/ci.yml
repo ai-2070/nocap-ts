@@ -46,6 +46,11 @@ jobs:
       - name: Test
         run: bun test
 
+  # The npm package on every supported version of Node.
+  node:
+    name: Node
+    uses: ./.github/workflows/node.yml
+
   # The Lean proof, and the kernel against the model that it is about.
   formal:
     name: Formal
