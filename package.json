@@ -24,7 +24,10 @@
     "tsproof": "src/main.ts"
   },
   "exports": {
-    ".": "./lib/tsproof.ts"
+    ".": "./lib/tsproof.ts",
+    "./shell": "./lib/shell.ts",
+    "./prelude/*": "./prelude/*",
+    "./effects/*": "./effects/*"
   },
   "scripts": {
     "test": "bun test",

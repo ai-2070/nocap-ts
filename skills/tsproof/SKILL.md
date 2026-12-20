@@ -40,6 +40,20 @@ Read the full language first. It is short and it is the only reference:
    - a case is impossible: `absurd`.
 6. Repeat from 1 until every law is `proved`.
 
+## Programs with effects
+
+Verified code never performs an effect. Write the program as
+`step(state, event)` returning `{ state, effects }`, with effects as tagged
+values from effect libraries (`httpGet(url)`), and let the shell perform them.
+
+- State laws over whole runs: `run(step, s, events)` for every `s` and `events`.
+- Prove them by induction on `events`, with one lemma about a single `step` and
+  one about `append`. `examples/retry` shows the pattern.
+- Do not put `fetch`, `console` or any other effect inside code that laws
+  mention; return a request value instead.
+- A law that mentions a `model(...)` is only as true as the model. Prefer laws
+  that quantify over every answer.
+
 ## When the code changes
 
 Rerun the check after every edit to code that laws mention. A proof written for

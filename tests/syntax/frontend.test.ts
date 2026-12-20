@@ -11,7 +11,7 @@ test("the examples and the prelude are in the subset and pass the kernel", () =>
   const e = fromDisk("examples/nat/nat.ts", "examples/sort/sort.ts", "prelude/list.ts");
   expect([...e.rejected]).toEqual([]);
   expect([...checkProgram(e.prog)].map(([k, f]) => `${k}: ${f.code} ${f.title}`)).toEqual([]);
-  expect(names(e.prog.defs)).toEqual(["add", "all", "append", "filter", "foldr", "insert", "isEven", "isSorted", "length", "map", "mul", "reverse", "sort", "succ", "sum", "zero"]);
+  expect(names(e.prog.defs)).toEqual(["add", "all", "append", "count", "filter", "foldr", "insert", "isEven", "isSorted", "length", "map", "mul", "reverse", "sort", "succ", "sum", "zero"]);
 });
 
 test("elaborated code evaluates like the source", () => {

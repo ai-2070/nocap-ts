@@ -37,12 +37,15 @@ export type Term =
   | { readonly k: "match"; readonly scrut: Term; readonly arms: readonly Arm[]; readonly at?: Span }
   | { readonly k: "let"; readonly name: string; readonly type?: Type; readonly value: Term; readonly body: Term; readonly at?: Span };
 
-export type Ctor = { readonly tag: string; readonly fields: readonly Param[] };
+/** One case of a tagged union. `from` names the type a case was taken from, when a union is built out of other unions. */
+export type Ctor = { readonly tag: string; readonly fields: readonly Param[]; readonly from?: string };
 
 export type DataDecl = {
   readonly name: string;
   readonly tparams: readonly string[];
   readonly ctors: readonly Ctor[];
+  /** The unions this one is built out of. A value of any of them is a value of this type. */
+  readonly includes?: readonly string[];
   readonly at?: Span;
 };
 

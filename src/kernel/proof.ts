@@ -222,12 +222,15 @@ export const splitsOf = (E: Pick<ProofEnv, "prog">, type: Type): readonly Split[
   }));
 };
 
+/** How a case is written as the key of an arm: quoted unless it is a plain name. */
+export const armKey = (label: string): string => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(label) ? label : JSON.stringify(label));
+
 const skeleton = (splits: readonly Split[], withHyp: boolean): string =>
   `{ ${splits
     .map((s) => {
       const fields = s.fields.length ? `{ ${s.fields.map((f) => f.name).join(", ")} }` : "";
       const params = [fields, withHyp ? "h" : ""].filter(Boolean).join(", ");
-      return `${s.label}: (${params}) => hole()`;
+      return `${armKey(s.label)}: (${params}) => hole()`;
     })
     .join(", ")} }`;
 
@@ -409,8 +412,8 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
             label: "the first parameter of an arm is a pattern over the case's fields",
             help: [
               split.fields.length
-                ? `name the fields: \`${arm.tag}: ({ ${split.fields.map((f) => (split.fields.length === 1 ? `${f.name}: ${arm.whole}` : f.name)).join(", ")} }) => ...\``
-                : `this case has no fields: write \`${arm.tag}: () => ...\`${isVar ? "" : `, or \`${arm.tag}: ({}, ${arm.whole}) => ...\` to name the hypothesis`}`,
+                ? `name the fields: \`${armKey(arm.tag)}: ({ ${split.fields.map((f) => (split.fields.length === 1 ? `${f.name}: ${arm.whole}` : f.name)).join(", ")} }) => ...\``
+                : `this case has no fields: write \`${armKey(arm.tag)}: () => ...\`${isVar ? "" : `, or \`${armKey(arm.tag)}: ({}, ${arm.whole}) => ...\` to name the hypothesis`}`,
             ],
           });
         for (const [field] of arm.binders)

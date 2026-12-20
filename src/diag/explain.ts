@@ -6,7 +6,7 @@
 
 import { checkLawProof } from "../kernel/check.ts";
 import { normalizer, rootBlocker } from "../kernel/norm.ts";
-import { rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
+import { armKey, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
 import { show } from "../kernel/show.ts";
 import type { LawDecl, Program, Span, Term, Type } from "../kernel/term.ts";
 import { assignable, synth } from "../kernel/types.ts";
@@ -122,7 +122,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   };
 
   const help = (lines: readonly string[]): ProofFailure => (lines.length ? { ...f, help: [...f.help, ...lines] } : f);
-  const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(t, type)).map(([name]) => ({ k: "var", name }) as Term);
+  const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
 
   // ---- a rewrite that goes the wrong way --------------------------------
 
@@ -230,7 +230,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
             const armText = arms.map((arm, i) => {
               const fields = arm.binders.length ? `{ ${arm.binders.map(([field, name]) => (field === name ? field : `${field}: ${name}`)).join(", ")} }` : hyp !== undefined && splits[i]!.fields.length === 0 && type.k !== "bool" ? "{}" : "";
               const params = [fields, hyp ?? ""].filter(Boolean).join(", ");
-              return `${arm.tag}: (${params}) => ${texts[i]}`;
+              return `${armKey(arm.tag)}: (${params}) => ${texts[i]}`;
             });
             const done = texts.every((t) => t !== "hole()");
             return help([

@@ -79,7 +79,8 @@ Each law gets one verdict:
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
   `bigint`, `boolean`, `string`, readonly arrays and tagged unions. Anything else
-  in a file is skipped unless a law mentions it. See [`docs/GUIDE.md`](docs/GUIDE.md).
+  in a file is skipped unless a law mentions it. Modules are loaded by relative
+  path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
   proof forms split cases, rewrite with facts, use induction and call a linear
   arithmetic procedure. There is no solver and no search in the kernel.
@@ -93,6 +94,25 @@ Each law gets one verdict:
   definition it mentions, and the axioms used. Renaming or reformatting does not
   change it; changing a rule or a definition does. `--against` compares a run
   with a saved report.
+
+## Programs with effects
+
+Verified code performs nothing. A program is a step function that returns the
+effects it asks for as values, and an effect library is an ordinary module of
+request types and constructors:
+
+```ts
+export type Effect = Http | Log;
+export const step = (s: State, e: Event): Step<State, Effect> => ...
+
+// For every state and every sequence of events, each request goes to the allowed target.
+export const onlyTarget = law((s: State, events: readonly Event[]): boolean => all(allowed, effectsOf(run(step, s, events))));
+```
+
+[`examples/retry`](examples/retry) proves that law and a bound on the number of
+requests. [`lib/shell.ts`](lib/shell.ts) performs the effects; it and the
+interpreters are not verified. Laws cover what a program requests, not what
+the world does: see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
 ## What is trusted
 
@@ -108,10 +128,11 @@ A `proved` verdict is as good as these parts:
 - Bun and JavaScriptCore.
 
 The explainer, the counterexample search and the renderer are not trusted: they
-cannot turn a law into `proved`.
+cannot turn a law into `proved`. The full account is in
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-Known limits: no `number`, no effects, no mutual recursion, no recursion on a
-bigint, no axioms or foreign code. A function that overflows the stack at run
+Known limits: no `number`, no mutual recursion, no recursion on a bigint, no
+axioms beyond models, no foreign code. A function that overflows the stack at run
 time is outside what a law says. The kernel has not been audited or proved
 sound; `tests/invalid` holds proofs it must keep rejecting.
 
@@ -121,8 +142,6 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
     bun check         # type-check everything, including the example proofs
     bun lint          # CI fails on errors, not warnings
     bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts or prelude
-
-The plan this was built from is in [`docs/plans/0001-verifier-foundation.md`](docs/plans/0001-verifier-foundation.md).
 
 To release, set the version in `package.json`, then push the tag `v<version>`.
 [`release.yml`](.github/workflows/release.yml) builds the binaries, publishes the
