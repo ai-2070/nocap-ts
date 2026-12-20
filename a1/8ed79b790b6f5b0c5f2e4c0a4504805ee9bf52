@@ -1,0 +1,20 @@
+AGENTS.md
+  s_d5467bb4c3d888::t_202fd904ae2fce 1-102
+  s_d5467bb4c3d888::t_742eb0c7159e97 103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a18ed79b790b6f5b0c5f2e4c0a4504805ee9bf52",
+  "prompts": {},
+  "sessions": {
+    "s_d5467bb4c3d888": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6b8ccd5c-ef49-4ab9-805e-b1441f83990b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
