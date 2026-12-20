@@ -1221,6 +1221,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     }
   }
 
+  // What is rejected is not part of the program, also when its own text could be read.
+  for (const name of rejected.keys()) defs.delete(name);
+
   const world: World = {
     scopes,
     datas,

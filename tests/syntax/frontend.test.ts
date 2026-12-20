@@ -110,6 +110,20 @@ test("a constant may read what has run before it", () => {
   expect([...e.rejected]).toEqual([]);
 });
 
+test("a definition that is rejected is not in the program", () => {
+  const e = fromText({
+    "m.ts": `export function f(x: bigint): bigint { return x; }
+f = (x: bigint): bigint => x + 1n;
+export const c: bigint = d;
+export const d: bigint = 1n;
+export const pt: readonly bigint[] = [1n];
+(pt as any)[0] = 2n;
+`,
+  });
+  expect(names(e.rejected)).toEqual(["c", "f", "pt"]);
+  expect(names(e.prog.defs)).toEqual(["d"]);
+});
+
 test("the labels of one body may include `default`, and a case may be a block", () => {
   const sources = [
     'switch (n.tag) { default: case "zero": return 1n; }',
