@@ -28,6 +28,7 @@ const load = (entries: readonly string[]): Map<string, string> => {
 const scan = (glob: string): string[] => [...new Glob(glob).scanSync(".")].sort();
 const keysOf = (files: ReadonlyMap<string, string>): ReadonlySet<string> => checkKnowing(files, NONE).searched;
 
+// Three full checks of every file here: slower on CI runners than the default 5 s allows.
 test("the report is the same whatever was searched before", () => {
   const sets = [...scan("tests/{valid,invalid}/*.ts").map((p) => [p]), ...["nat", "number", "retry", "review", "sort"].map((d) => scan(`examples/${d}/{laws,proofs}.ts`))];
   expect(sets.length).toBeGreaterThan(20);
@@ -42,7 +43,7 @@ test("the report is the same whatever was searched before", () => {
     hits += first.searched.size;
   }
   expect(hits).toBeGreaterThan(50);
-});
+}, 30_000);
 
 test("keys that claim too much never make a law proved", () => {
   for (const path of scan("tests/invalid/*.ts")) {

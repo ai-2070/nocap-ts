@@ -103,4 +103,4 @@ test("nocap-ts check --fix writes the file", async () => {
   const refused = await cli("--fix", "--text");
   expect([refused.code, refused.err.includes("not UTF-8")]).toEqual([2, true]);
   expect(Buffer.from(await Bun.file(path).arrayBuffer()).equals(odd)).toBe(true);
-});
+}, 30_000);
