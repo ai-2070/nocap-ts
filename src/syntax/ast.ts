@@ -43,7 +43,8 @@ export type Stmt =
       readonly k: "switch";
       readonly subject: Expr;
       readonly cases: readonly { readonly tests: readonly Expr[]; readonly body: readonly Stmt[]; readonly at: Span }[];
-      readonly fallback?: readonly Stmt[];
+      /** The body of `default`. When it is not `last`, running off its end runs into the next case. */
+      readonly fallback?: { readonly body: readonly Stmt[]; readonly last: boolean };
       readonly at: Span;
     };
 

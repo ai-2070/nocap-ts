@@ -496,32 +496,49 @@ const parser = (file: string, toks: readonly Tok[]) => {
           expect(")");
           expect("{");
           const cases: { tests: Expr[]; body: Stmt[]; at: Span }[] = [];
-          let fallback: Stmt[] | undefined;
+          let fallback: { body: Stmt[]; last: boolean } | undefined;
+          // All cases share one scope, except for what is inside a block of their own.
+          const names = new Set<string>();
+          const ended = (): boolean => is("case") || is("default") || is("}");
           const body = (): Stmt[] => {
             const out: Stmt[] = [];
-            while (!is("case") && !is("default") && !is("}")) {
+            while (!ended()) {
               if (eat(";")) continue;
               if (is("break")) reject("S0123", at(peek()), "`break` is outside the verifiable subset", "every case returns a value", ["end the case with `return`"]);
-              if (is("{")) out.push(...parseBlock());
-              else out.push(parseStmt());
+              if (is("{")) {
+                out.push(...parseBlock());
+                while (eat(";")) continue;
+                if (!ended()) reject("S0001", at(peek()), "a block must be the last thing in its case", "a block here would only scope names");
+                break;
+              }
+              const s = parseStmt();
+              if (s.k === "const") {
+                if (names.has(s.name)) reject("S0133", s.at, `\`${s.name}\` is already in scope`, "the cases of a `switch` share one scope", ["choose another name, or put each case in a block"]);
+                names.add(s.name);
+              }
+              out.push(s);
             }
             return out;
           };
           while (!is("}")) {
+            // `case "a": case "b": default:` are labels of one body.
             const c = peek();
-            if (eat("default")) {
+            const tests: Expr[] = [];
+            let isDefault = false;
+            do {
+              if (is("default")) {
+                if (fallback || isDefault) reject("S0123", at(peek()), "a `switch` has one `default`");
+                i++;
+                isDefault = true;
+              } else {
+                expect("case");
+                tests.push(parseExpr());
+              }
               expect(":");
-              fallback = body();
-              continue;
-            }
-            expect("case");
-            const tests = [parseExpr()];
-            expect(":");
-            while (eat("case")) {
-              tests.push(parseExpr());
-              expect(":");
-            }
-            cases.push({ tests, body: body(), at: at(c) });
+            } while (is("case") || is("default"));
+            const stmts = body();
+            if (tests.length) cases.push({ tests, body: stmts, at: at(c) });
+            if (isDefault) fallback = { body: stmts, last: is("}") };
           }
           expect("}");
           return { k: "switch", subject, cases, ...(fallback ? { fallback } : {}), at: span(start, prevEnd()) };

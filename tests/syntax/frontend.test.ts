@@ -81,3 +81,14 @@ test("a declaration outside the subset does not disturb its neighbours", () => {
   expect(names(e.prog.defs)).toEqual(["alsoGood", "good"]);
   expect(names(e.rejected)).toEqual(["Thing", "bump", "counter"]);
 });
+
+test("the labels of one body may include `default`, and a case may be a block", () => {
+  const sources = [
+    'switch (n.tag) { default: case "zero": return 1n; }',
+    'switch (n.tag) { case "zero": default: return 1n; }',
+    'switch (n.tag) { default: return 1n; case "zero": return 0n; }',
+    'switch (n.tag) { case "zero": { const a: bigint = 1n; return a; } case "succ": { const a: bigint = 2n; return a; } }',
+    'switch (n.tag) { case "zero": return 0n; default: } return 1n;',
+  ];
+  expect(sources.map((body) => gate(`export const f = (n: Nat): bigint => { ${body} };`))).toEqual(sources.map(() => "ok"));
+});

@@ -64,6 +64,9 @@ const MATH_CONSTANTS: Record<string, number> = {
   SQRT1_2: Math.SQRT1_2,
 };
 
+/** Globals with a meaning here. A `const` of the same name inside a function would hide them for the whole block, also above it. */
+const GLOBAL_VALUES = new Set(["Math", "NaN", "Infinity", "undefined"]);
+
 const MATH_HELP = "admitted: `Math.floor`, `ceil`, `trunc`, `round`, `abs`, `sign`, `sqrt`, `min` and `max` of two arguments, and the constants; functions such as `sin`, `exp`, `log` and `pow` are not, because their results may differ between machines";
 
 const BUILTINS = new Set([
@@ -902,7 +905,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return expr(s.value, sc);
         case "const": {
           // In JavaScript the new name already hides the old one in its own initializer and earlier in the block.
-          if (sc.has(s.name) || scope.values.has(s.name))
+          if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
             reject("S0133", s.at, `\`${s.name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
           const type = s.type ? resolveType(file, s.type, tvars) : undefined;
           return { k: "let", name: s.name, ...(type ? { type } : {}), value: expr(s.init, sc), body: block(rest, bind(sc, s.name, type ? { type } : {}), s.at, next), at: s.at };
@@ -923,7 +926,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const go = (index: number, c: Scope): Term => {
             const cs = s.cases[index];
             if (!cs) {
-              if (s.fallback) return block(s.fallback, c, s.at, follow(s.fallback, rest, s.at, next));
+              if (s.fallback) return block(s.fallback.body, c, s.at, s.fallback.last ? follow(s.fallback.body, rest, s.at, next) : undefined);
               if (rest.length || next) return block(rest, c, s.at, next);
               const left = c.get(path)?.narrowed;
               return reject("S0123", s.at, left !== undefined ? `the case "${left}" is not handled` : "this `switch` has no cases", "every case of the union must return a value", [

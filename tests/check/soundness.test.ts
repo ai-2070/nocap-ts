@@ -134,6 +134,27 @@ export const p = prove(target, (x) => refl);`,
 export const s: string = "a\\\u2028b";
 export const target = law((y: bigint): boolean => s === "a\\u2028b");
 export const p = prove(target, (y) => refl);`,
+
+  "an empty `default` falls into the case after it": `
+export const f = (x: Nat): bigint => { switch (x.tag) { default: case "zero": return 1n; } return 2n; };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "succ", f(x) === 2n));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a `default` that ends early falls into the case after it": `
+export const f = (x: Nat, b: boolean): bigint => { switch (x.tag) { default: if (b) { return 0n; } case "zero": return 1n; } return 2n; };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "succ", f(x, false) === 2n));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a const is read after the block of its case": `
+export const f = (x: Nat): number => { switch (x.tag) { case "zero": { const Infinity: number = 1; } return Infinity; case "succ": return 0; } };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "zero", f(x) === 1));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a const hides a global above it": `
+export const f = (x: bigint): number => { const a: number = Infinity; const Infinity: number = 1; return a; };
+export const target = law((x: bigint): boolean => f(x) === 1 / 0);
+export const p = prove(target, (x) => refl);`,
+  "two cases declare the same const": `
+export const f = (x: Nat): bigint => { switch (x.tag) { case "zero": const a: bigint = 1n; return a; case "succ": const a: bigint = 2n; return a; } };
+export const target = law((x: Nat): boolean => 0n < f(x));
+export const p = prove(target, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
 };
 
 const api = readFileSync("lib/nocap-ts.ts", "utf8");
@@ -179,7 +200,7 @@ for (const [name, source] of Object.entries(refused))
   });
 
 test("a line for the shell does not open a comment", () => {
-  const r = check(new Map([["m.ts", `#! /*\n${HEAD}${hidden("", "//")}`], ["nocap-ts.ts", api]]));
+  const r = check(new Map([["m.ts", `#! /*\n${HEAD}${hidden("", "//").replace("*/ ;", `*/ ; ${HEAD.slice(0, HEAD.indexOf("\n"))}`)}`], ["nocap-ts.ts", api]]));
   expect(r.verdicts.map((x) => x.status)).not.toContain("proved");
   expect(r.ok).toBe(false);
 });
