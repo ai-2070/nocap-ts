@@ -136,3 +136,27 @@ test("a schema gives the type that zod infers", () => {
   for (const schema of ["z.string().transform((s) => s.length)", "z.looseObject({ a: z.string() })", "z.coerce.number()", "z.object({ a: z.string() }).catchall(z.number())", "y.string()"])
     expect([schema, typed(schema, "(x: T): boolean => true")]).toEqual([schema, "unsupported"]);
 });
+
+test("a law kept out by a function says what `opaque` needs of it, and never offers one that has effects", () => {
+  const r = run(`import { decide } from "./code.ts";
+export const t = law((name: string): boolean => decide(name) !== "");
+export const p = prove(t, () => auto);
+`, {}, { "code.ts": `const WORDS: readonly string[] = ["a"];
+const hidden = (name: string) => {
+  let n = 0;
+  for (const w of WORDS) if (name.includes(w)) n++;
+  return n > 0;
+};
+export function shown(name: string): boolean {
+  for (const w of WORDS) if (name === w) return true;
+  return false;
+}
+export const stamped = (name: string): string => \`\${name}\${Date.now()}\`;
+export const decide = (name: string): string => (hidden(name) || shown(name) ? "yes" : stamped(name));
+` });
+  const top = r.verdicts[0]!.diagnostics.find((d) => d.code === "L0201")!;
+  expect(top.help.slice(1)).toEqual([
+    "if the law is to hold whatever `hidden` and `shown` give, write `export const assumed = opaque(hidden, shown);` next to the laws. They are then listed as assumptions",
+    "for that, first export `hidden` and give it a result type",
+  ]);
+});

@@ -232,6 +232,30 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     return allProblems(E.rejected.get(name)!, files.get(file), E.world.scopes.get(file)?.own.get(name.slice(file.length + 1))?.at);
   };
 
+  /**
+   * How the functions that keep a law out could be taken as they come instead, and
+   * what `opaque` needs that they do not have yet. Nothing for those it refuses.
+   */
+  const opaqueHelp = (names: readonly string[], what: string): readonly string[] => {
+    const can = names.flatMap((name) => {
+      const file = name.slice(0, name.lastIndexOf(":"));
+      const short = name.slice(file.length + 1);
+      const d = E.world.scopes.get(file)?.own.get(short);
+      const fn = d?.k === "const" ? (d.init.k === "arrow" ? d.init : undefined) : d?.k === "bad" ? d.header : undefined;
+      if (!d || (d.k !== "const" && d.k !== "bad") || !fn || fn.tparams.length || d.about.hazard) return [];
+      const exported = d.k === "const" ? d.exported : /^\s*export\b/.test(d.about.text);
+      const needs = exported ? (fn.ret ? null : `give \`${short}\` a result type`) : fn.ret ? `export \`${short}\`` : `export \`${short}\` and give it a result type`;
+      return [{ short, needs }];
+    });
+    if (can.length === 0) return [];
+    const list = (xs: readonly string[]): string => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+    const shown = can.map((c) => `\`${c.short}\``);
+    return [
+      `if the ${what} is to hold whatever ${list(shown)} ${can.length === 1 ? "gives" : "give"}, write \`export const assumed = opaque(${can.map((c) => c.short).join(", ")});\` next to the ${what}s. ${can.length === 1 ? "It is" : "They are"} then listed as assumptions`,
+      ...can.flatMap((c) => (c.needs ? [`for that, first ${c.needs}`] : [])),
+    ];
+  };
+
   /** Why a statement cannot be checked at all, if it cannot. */
   const unsupported = (src: LawSource): Diagnostic[] | null => {
     const law = src.decl;
@@ -245,7 +269,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
           ...(law.at ? { at: law.at } : {}),
           label: `${src.axiom ? "an axiom" : "a law"} may only mention definitions that pass the subset gate`,
           notes: [],
-          help: [`the reasons follow; fix them, or state the ${what} over definitions that are in the subset`],
+          help: [`the reasons follow; fix them, or state the ${what} over definitions that are in the subset`, ...opaqueHelp(outside, what)],
         },
         ...outside.slice(0, 3).flatMap((name) => reasonsFor(name).slice(0, MAX_REASONS)),
       ];

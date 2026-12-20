@@ -163,7 +163,9 @@ to the laws:
 
     export const assumed = opaque(normalize, describe);
 
-It needs types for its parameters and its result. Every law that reaches one lists it
+It needs types for its parameters and its result. When a law is `unsupported` because of a
+function, the error says whether it can be opaque, and what it needs first: to be exported,
+or a result type. Every law that reaches one lists it
 under `axioms`, because the law rests on it being a function of its arguments that
 always returns and never throws. Nothing checks that, except that the function does not
 itself mention `throw`, `await`, `Date`, `Math.random` and the like. `--deny-axioms` refuses
