@@ -111,6 +111,13 @@ import { append, length } from "nocap-ts/prelude/list.ts";
 
 The binaries do not include the prelude, so add the package to use it.
 
+To see where to start in existing code:
+
+    npx nocap-ts doctor src
+
+lists the functions that laws can be about as they stand, and everything that
+keeps the others out.
+
 ### From a source checkout
 
     bun install                      # type definitions only

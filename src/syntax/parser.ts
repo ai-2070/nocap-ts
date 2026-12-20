@@ -421,7 +421,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       }
       expect("}");
     } else name = ident().text;
-    if (is("?")) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
+    if (is("?") && (is(":", 1) || is(",", 1) || is(")", 1) || is("=", 1))) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
     const type = eat(":") ? parseType() : undefined;
     if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset", "every parameter is always passed");
     return { name, ...(pattern ? { pattern } : {}), ...(type ? { type } : {}), at: span(start.start, prevEnd()) };
@@ -458,7 +458,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (eat(":")) ret = parseType();
       expect("=>");
     } catch (e) {
-      if (!speculative || !(e instanceof Reject)) throw e;
+      // `(x ? ...` can still be a value in parentheses, but nothing else has a parameter like `x?: T` in it.
+      if (!speculative || !(e instanceof Reject) || e.diag.code === "S0128") throw e;
       i = saved;
       nesting = savedNesting;
       return null;

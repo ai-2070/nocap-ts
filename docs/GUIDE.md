@@ -13,6 +13,8 @@ in every folder but `node_modules`, `dist`, `build`, `out`, `coverage` and those
 that start with a dot, and what these import. A law in any other file is not
 checked. The last line says how many files were read; `files` in the report names them.
 
+    nocap-ts doctor src              # which functions laws can be about, and what keeps the rest out
+
 ## Files
 
 - Code: ordinary modules. Only what laws mention has to be in the subset.

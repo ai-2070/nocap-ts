@@ -6,6 +6,7 @@ import { claimHash, hasher } from "./claim/claim.ts";
 import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
+import { allProblems } from "./diag/problems.ts";
 import { explainResult, type ExplainInput } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
 import type { ProofResult } from "./kernel/proof.ts";
@@ -86,6 +87,9 @@ export type Report = {
   readonly diagnostics: readonly JsonDiagnostic[];
 };
 
+/** How many problems of one declaration are printed. */
+const MAX_REASONS = 10;
+
 type Prelim = {
   readonly key: string;
   readonly law: string;
@@ -164,6 +168,12 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   /** Does this file hold proofs too? Then a law in it is a lemma, proved next to where it is declared. */
   const nearby = (file: string): boolean => [...E.world.scopes.get(file)!.values.values()].some((b) => b.k === "api" && b.name === "prove");
 
+  /** Why a declaration is outside the subset, with everything else that keeps it out. */
+  const reasonsFor = (name: string): readonly Diagnostic[] => {
+    const file = name.slice(0, name.lastIndexOf(":"));
+    return allProblems(E.rejected.get(name)!, files.get(file), E.world.scopes.get(file)?.own.get(name.slice(file.length + 1))?.at);
+  };
+
   /** Why a statement cannot be checked at all, if it cannot. */
   const unsupported = (src: LawSource): Diagnostic[] | null => {
     const law = src.decl;
@@ -179,7 +189,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
           notes: [],
           help: [`the reasons follow; fix them, or state the ${what} over definitions that are in the subset`],
         },
-        ...outside.slice(0, 3).map((name) => E.rejected.get(name)!),
+        ...outside.slice(0, 3).flatMap((name) => reasonsFor(name).slice(0, MAX_REASONS)),
       ];
     const failure = checkStatement(prog, broken, law);
     if (!failure) return null;
@@ -229,7 +239,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     if (bad.axiom) {
       top.push(bad.diag);
       unreadableAxioms.push({ name: bad.short, file: bad.file, status: "unsupported", usedBy: [] });
-    } else prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: [bad.diag], deps: [] });
+    } else prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: allProblems(bad.diag, files.get(bad.file), bad.whole).slice(0, MAX_REASONS), deps: [] });
   }
 
   for (const src of E.laws) {

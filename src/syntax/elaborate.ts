@@ -128,9 +128,11 @@ export type Elaborated = {
   readonly read: readonly string[];
   /** Definitions outside the subset, by global name, with the reason. */
   readonly rejected: ReadonlyMap<string, Diagnostic>;
+  /** Why a type declared in a file is outside the subset, or null when it is in it. */
+  readonly typeProblem: (file: string, name: string) => Diagnostic | null;
   readonly laws: readonly LawSource[];
   /** Laws whose statement is outside the subset. */
-  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic; readonly axiom: boolean }[];
+  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly whole: Span; readonly diag: Diagnostic; readonly axiom: boolean }[];
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
@@ -1055,7 +1057,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   // ---- pass 2: declarations -----------------------------------------------
 
   const laws: LawSource[] = [];
-  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic; axiom: boolean }[] = [];
+  const badLaws: { name: string; short: string; file: string; at: Span; whole: Span; diag: Diagnostic; axiom: boolean }[] = [];
   const proofs: ProofSource[] = [];
   const badProofs: { file: string; diag: Diagnostic }[] = [];
   const models = new Set<string>();
@@ -1090,7 +1092,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         for (const what of ["law", "axiom"] as const) {
           if (!called.has(what)) continue;
           const diag = declares === what && d.k === "bad" ? d.diag : odd(what);
-          badLaws.push({ name: keyOf(m.file, short), short, file: m.file, at: diag.at ?? at, diag, axiom: what === "axiom" });
+          badLaws.push({ name: keyOf(m.file, short), short, file: m.file, at: diag.at ?? at, whole: d.at, diag, axiom: what === "axiom" });
         }
         if (called.has("prove")) badProofs.push({ file: m.file, diag: declares === "prove" && d.k === "bad" ? d.diag : odd("proof") });
       }
@@ -1143,7 +1145,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       } catch (e) {
         if (!(e instanceof Reject || e instanceof RangeError)) throw e;
         const diag = e instanceof Reject ? e.diag : tooDeep(d.nameAt);
-        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag, axiom: which === "axiom" });
+        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, whole: d.at, diag, axiom: which === "axiom" });
         else if (which === "prove") badProofs.push({ file: m.file, diag });
         else rejected.set(key, diag);
       }
@@ -1227,6 +1229,19 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     }
   }
 
+  const typeProblem = (file: string, name: string): Diagnostic | null => {
+    const known = rejectedTypes.get(keyOf(file, name));
+    const decl = scopes.get(file)?.ownTypes.get(name);
+    if (known || !decl) return known ?? null;
+    try {
+      resolveType(file, decl.type.k === "object" || isDataShape(file, decl.type, decl.tparams) ? { k: "name", name, args: decl.tparams.map((t) => ({ k: "name", name: t, args: [], at: decl.at })), at: decl.at } : decl.type, new Set(decl.tparams));
+      return null;
+    } catch (e) {
+      if (!(e instanceof Reject)) throw e;
+      return e.diag;
+    }
+  };
+
   // What is rejected is not part of the program, also when its own text could be read.
   for (const name of rejected.keys()) defs.delete(name);
 
@@ -1244,5 +1259,5 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     },
   };
 
-  return { prog: { datas, defs }, read: modules.filter((m) => !m.api).map((m) => m.file), rejected, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
+  return { prog: { datas, defs }, read: modules.filter((m) => !m.api).map((m) => m.file), rejected, typeProblem, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
 };

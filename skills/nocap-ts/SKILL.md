@@ -30,6 +30,8 @@ Read the full language first. It is short and it is the only reference:
 When the request is as short as "add proof, nocap":
 
 1. Find the code it is about, usually what just changed. Ask if that is unclear.
+   `nocap-ts doctor src --text` lists which functions laws can be about already,
+   and everything that keeps the others out.
 2. If no law covers the code, add one to `laws.ts` that says what the code is
    for, not how it works.
 3. Prove it with the loop below. Tests passing is not a proof.
