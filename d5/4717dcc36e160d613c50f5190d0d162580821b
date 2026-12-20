@@ -1,0 +1,23 @@
+README.md
+  s_3fb2c21081db3e::t_733284110e854f 21-23
+  s_3fb2c21081db3e::t_72876087779da6 53-54
+  s_3fb2c21081db3e::t_c4cb0756342742 6-20,24-25
+  s_3fb2c21081db3e::t_83aa7d09d9b7d7 55-57
+  s_3fb2c21081db3e::t_7a21d1d8d4b0cd 58-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d54717dcc36e160d613c50f5190d0d162580821b",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
