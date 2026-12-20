@@ -12,6 +12,7 @@ import * as nat from "../../examples/nat/nat.ts";
 import * as natLaws from "../../examples/nat/laws.ts";
 import * as sort from "../../examples/sort/sort.ts";
 import * as list from "../../prelude/list.ts";
+import * as effects from "../../prelude/effects.ts";
 
 const toJs = (t: Term): unknown => {
   switch (t.k) {
@@ -57,12 +58,13 @@ const compare = (prog: Program, file: string, mod: Record<string, unknown>): num
   return compared;
 };
 
-const e = fromDisk("examples/nat/nat.ts", "examples/sort/sort.ts", "prelude/list.ts", "examples/nat/laws.ts", "lib/tsproof.ts");
+const e = fromDisk("examples/nat/nat.ts", "examples/sort/sort.ts", "prelude/list.ts", "prelude/effects.ts", "examples/nat/laws.ts", "lib/tsproof.ts");
 
 test("the core interpreter agrees with Bun on the examples and the prelude", () => {
   expect(compare(e.prog, "examples/nat/nat.ts", nat)).toBeGreaterThan(100);
   expect(compare(e.prog, "examples/sort/sort.ts", sort)).toBeGreaterThan(80);
   expect(compare(e.prog, "prelude/list.ts", list)).toBeGreaterThan(300);
+  expect(compare(e.prog, "prelude/effects.ts", effects)).toBeGreaterThan(100);
 });
 
 test("law statements evaluate the same in the core and in Bun", () => {

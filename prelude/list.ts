@@ -27,3 +27,6 @@ export const sum = (xs: readonly bigint[]): bigint =>
 
 export const all = <T,>(holds: (x: T) => boolean, xs: readonly T[]): boolean =>
   xs.length === 0 ? true : holds(xs[0]) && all(holds, xs.slice(1));
+
+export const count = <T,>(holds: (x: T) => boolean, xs: readonly T[]): bigint =>
+  xs.length === 0 ? 0n : (holds(xs[0]) ? 1n : 0n) + count(holds, xs.slice(1));
