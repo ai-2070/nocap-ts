@@ -16,6 +16,8 @@
 >many such cases
 ```
 
+Runs on [Bun](https://bun.sh) 1.5+ and [Node](https://nodejs.org) 24+.
+
 ## Install
 
 Give your agent the skill ([how `skills` works](https://github.com/vercel-labs/skills)):
@@ -28,8 +30,8 @@ Then just tell it:
 add proof, nocap
 ```
 
-That's it. The skill tells your agent how to set up and run nocap-ts. You need
-[Bun](https://bun.sh) 1.5 or later, or [Node](https://nodejs.org) 24 or later.
+That's it. The skill tells your agent how to set up and run nocap-ts, with
+whichever of Bun and Node your project uses.
 
 ## What it does
 
@@ -51,7 +53,7 @@ export const proof = prove(maxIsBigger, (a, b) => cases(a > b, { true: () => ari
 ```
 
 ```
-$ bunx nocap-ts check max.ts --text
+$ npx nocap-ts check max.ts --text      # or bunx
 proved  maxIsBigger  max.ts  claim <hash>
 
 ok: 1 proved (calculus 1, <hash>)
@@ -188,8 +190,8 @@ cannot turn a law into `proved`. The full account is in
 
 Known limits: nothing symbolic is provable about `number` beyond case analysis,
 recursion must shrink one parameter on every call, laws may not prove each
-other in a circle, and there is no foreign code and no cache. A function that overflows the stack at run
-time is outside what a law says. `tests/invalid` and
+other in a circle, and there is no foreign code and no cache. A function that
+overflows the stack at run time is outside what a law says. `tests/invalid` and
 `tests/check/soundness.test.ts` hold proofs that must keep being rejected.
 
 ## Development
