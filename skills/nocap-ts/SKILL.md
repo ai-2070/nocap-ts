@@ -101,7 +101,9 @@ has proved laws, offer to run the check in its CI. Do not add it unasked: "add
 proof, nocap" is not a request to change the CI.
 
 If the project has a workflow that runs on pull requests, add the last step to
-it. Otherwise, for GitHub Actions on Node:
+it. Otherwise, for GitHub Actions, take the one for what the project runs on.
+
+Node:
 
 ```yaml
 # .github/workflows/nocap.yml
@@ -124,10 +126,32 @@ jobs:
       - run: npx nocap-ts check laws.ts proofs.ts --text
 ```
 
-On Bun, use `oven-sh/setup-bun@v2`, `bun install --frozen-lockfile` and `bunx`.
+Bun:
 
-- Use what the project runs on and its own install command. nocap-ts has to be
-  in its dev dependencies and its lockfile, so that every run uses one version.
+```yaml
+# .github/workflows/nocap.yml
+name: nocap
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bunx nocap-ts check laws.ts proofs.ts --text
+```
+
+- Use the project's own default branch, install command and runtime version.
+  nocap-ts has to be in its dev dependencies and its lockfile, so that every run
+  uses one version.
 - Name every file that holds laws or proofs. A file that is neither named nor
   imported is not checked, and the run passes without it.
 - The step fails by itself when a law is not proved. Do not hide that with
