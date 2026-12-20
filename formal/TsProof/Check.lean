@@ -6,9 +6,7 @@ Error messages are dropped: `none` is any failure. A `hole` fails, because the
 model only decides "proved". What the TypeScript writes to `selfUses` and
 `deps` is returned as a log.
 -/
-import TsProof.Types
-import TsProof.Rename
-import TsProof.Arith
+import TsProof.Terminate
 namespace TsProof
 
 inductive Fact where
@@ -127,11 +125,21 @@ def nfArgs (p : Prog) (scope : List String) (rs : Rules) : List Term → St → 
       | none => none
       | some (as, st) => some (a :: as, st)
 
-/-- The parameters an inductive use shrinks. -/
-def shrinks (small : List (List String)) (args : List Term) : List Nat :=
-  (List.range args.length).filter fun i => match args[i]? with
-    | some (.var x) => ((small[i]?).getD []).contains x
-    | _ => false
+/-- What has to be shown for induction on an integer: the argument is non-negative and below the proof's own variable. -/
+def belowGoal (a : Term) (y : String) : Term := .ite (.prim .le [.int 0, a]) (.prim .lt [a, .var y]) FALSE
+
+/-- The parameters an inductive use shrinks, from parameter `i` on. -/
+def selfArgs (E : PEnv) (c : Ctx) (r : RuleSet) : Nat → List (String × Ty) → List Term → St → Option (List Nat × St)
+  | i, q :: ps, a :: as, st =>
+    let self := if q.2 = .int then ((c.same[i]?).getD []).find? fun y => c.names.contains y else none
+    match (match self with
+      | none => some (false, st)
+      | some y => (nfS E.prog c.names r.rules (belowGoal a y) [] st).map fun g => (decideArith E.ord r.facts g.1, g.2)) with
+    | none => none
+    | some (below, st) => match selfArgs E c r (i + 1) ps as st with
+      | none => none
+      | some (is, st) => some (if aliasOf ((c.small[i]?).getD []) a || below then i :: is else is, st)
+  | _, _, _, st => some ([], st)
 
 /-- `resolveFact`: the fact as it reads here, the rules in force, the fuel left. -/
 def resolveFact (E : PEnv) (c : Ctx) (f : Fact) (fuel : Nat) : Option (Term × Rules × Nat × Log) :=
@@ -149,9 +157,11 @@ def resolveFact (E : PEnv) (c : Ctx) (f : Fact) (fuel : Nat) : Option (Term × R
         | none => none
         | some r => match nfArgs E.prog c.names r.rules args ⟨r.fuel, 0⟩ with
           | none => none
-          | some (es, st) => match nfS E.prog c.names r.rules l.body (bindEnv (l.params.map (·.1)) es []) st with
+          | some (es, st) => match (if n == E.self then (selfArgs E c r 0 l.params args st).map fun u => (Use.self u.1, u.2) else some (.dep n, st)) with
             | none => none
-            | some (t, st) => some (t, r.rules, st.fuel, [if n == E.self then .self (shrinks c.small args) else .dep n])
+            | some (use, st) => match nfS E.prog c.names r.rules l.body (bindEnv (l.params.map (·.1)) es []) st with
+              | none => none
+              | some (t, st) => some (t, r.rules, st.fuel, [use])
       else none
 
 /-- Uses one conjunct of a fact in the goal. Returns how many places changed. -/
@@ -349,8 +359,16 @@ def Use.selfs : Log → List (List Nat) := fun l => l.filterMap fun u => match u
   | .self s => some s
   | _ => none
 
-/-- `checkLawProof`: the other laws the proof relies on, if it is accepted. -/
-def checkLawProof (p : Prog) (laws : List Law) (ord : List Lin → List C) (l : Law) (names : List String) (pf : Proof) : Option (List String) :=
+/-- A proof may name fewer parameters than the law has; the rest keep the law's own names, or get a number. -/
+def padNames (names : List String) (ps : List (String × Ty)) : Option (List String) :=
+  (ps.drop names.length).foldl (fun taken q => taken.bind fun taken =>
+    let rec go : Nat → Nat → Option String
+      | 0, _ => none
+      | g + 1, n => if taken.contains (q.1 ++ toString n) then go g (n + 1) else some (q.1 ++ toString n)
+    (if taken.contains q.1 then go (taken.length + 1) 2 else some q.1).map fun x => taken ++ [x]) (some names)
+
+/-- The other laws the proof relies on, if it is accepted. -/
+def checkNamed (p : Prog) (laws : List Law) (ord : List Lin → List C) (l : Law) (names : List String) (pf : Proof) : Option (List String) :=
   if names.length != l.params.length || !nodupB names then none else
   match initialCtx l names with
   | none => none
@@ -360,6 +378,10 @@ def checkLawProof (p : Prog) (laws : List Law) (ord : List Lin → List C) (l : 
       let uses := Use.selfs log
       if uses.isEmpty || (List.range names.length).any fun i => uses.all fun u => u.contains i then some (Use.deps log) else none
 
+/-- `checkLawProof` -/
+def checkLawProof (p : Prog) (laws : List Law) (ord : List Lin → List C) (l : Law) (names : List String) (pf : Proof) : Option (List String) :=
+  (padNames names l.params).bind fun names => checkNamed p laws ord l names pf
+
 /-- The proof given for a law, with the names it gives to the law's parameters. -/
 structure Entry where
   law : String
@@ -367,23 +389,39 @@ structure Entry where
   proof : Proof
   deriving Repr, Inhabited
 
-/-- The laws whose proofs are accepted, with what they rely on. -/
-def accepted (p : Prog) (laws : List Law) (ord : List Lin → List C) (es : List Entry) : List (String × List String) :=
+/-- The laws whose proofs are accepted, with what they rely on. Proofs may use axioms like laws. -/
+def accepted (p : Prog) (laws axioms : List Law) (ord : List Lin → List C) (es : List Entry) : List (String × List String) :=
   es.filterMap fun e => match laws.find? (·.name == e.law) with
-    | some l => if checkLaw p l then (checkLawProof p laws ord l e.names e.proof).map fun d => (e.law, d) else none
+    | some l => if checkLaw p l then (checkLawProof p (laws ++ axioms) ord l e.names e.proof).map fun d => (e.law, d) else none
     | none => none
 
+/-- What a law and the axioms it rests on are recorded as. -/
+abbrev Settled := List (String × List String)
+
+/-- The axioms these laws rest on, if all of them are settled. -/
+def restsOn (done : Settled) : List String → Option (List String)
+  | [] => some []
+  | d :: ds => match done.find? (·.1 == d), restsOn done ds with
+    | some e, some r => some (e.2 ++ r)
+    | _, _ => none
+
 /-- A law is proved when its proof is accepted and every law it relies on was proved before it. -/
-def settle (acc : List (String × List String)) : Nat → List String → List String
+def settle (acc : List (String × List String)) : Nat → Settled → Settled
   | 0, done => done
-  | g + 1, done => settle acc g (done ++ (acc.filter fun a => a.2.all done.contains).map (·.1))
+  | g + 1, done => settle acc g (done ++ acc.filterMap fun a =>
+      if done.any (·.1 == a.1) then none else (restsOn done a.2).map fun r => (a.1, r.eraseDups))
 
 /--
-The names of the laws that are proved. A law whose statement is not well typed
-is left out from the start: the TypeScript lets a proof name it, and then does
-not count that proof either.
+The names of the laws that are proved, each with the axioms its proof rests
+on, directly or through other laws. A law whose statement is not well typed is
+left out from the start: the TypeScript lets a proof name it, and then does
+not count that proof either. The TypeScript also looks for counterexamples to
+axioms, and does not count proofs that rest on one it finds false.
 -/
-def verify (p : Prog) (laws : List Law) (ord : List Lin → List C) (es : List Entry) : List String :=
-  if checkProg p && nodupB (laws.map (·.name)) then settle (accepted p (laws.filter (checkLaw p)) ord es) es.length [] else []
+def verify (p : Prog) (laws axioms : List Law) (ord : List Lin → List C) (es : List Entry) : Settled :=
+  let axioms := axioms.filter (checkLaw p)
+  if checkProg p ord && nodupB ((laws ++ axioms).map (·.name)) then
+    (settle (accepted p (laws.filter (checkLaw p)) axioms ord es) es.length (axioms.map fun a => (a.name, [a.name]))).filter fun r => laws.any (·.name == r.1)
+  else []
 
 end TsProof

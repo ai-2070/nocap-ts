@@ -10,7 +10,7 @@ theorem free_fvs : (t : Term) → FreeIn (fun x => x ∈ fvs t) t := by
   intro t
   cases t with
   | var x => simp [FreeIn, fvs]
-  | ref | int | bool | str => trivial
+  | ref | int | bool | str | num => trivial
   | ctor _ _ as => exact free_fvsL as
   | lam ps b =>
     refine (free_fvs b).mono (fun x hx => ?_) _
@@ -86,6 +86,7 @@ theorem repl_le : (t : Term) → ∀ {ρ}, Good src dst P ρ → Le P (tr [] ρ 
   | int x => exact hit_le h (Le.refl (h.1.tr (.int x)))
   | bool x => exact hit_le h (Le.refl (h.1.tr (.bool x)))
   | str x => exact hit_le h (Le.refl (h.1.tr (.str x)))
+  | num x => exact hit_le h (Le.refl (h.1.tr (.num x)))
   | ctor t ns as =>
     refine hit_le h ?_
     obtain ⟨h1, h2⟩ := (replL_le as h).sort ns
@@ -183,7 +184,7 @@ mutual
 theorem repl_free {fr : List String} : (t : Term) → ∀ {A}, FreeIn A dst → FreeIn A t → FreeIn A (repl src dst fr t).1 := by
   intro t A hd ht
   cases t with
-  | var | ref | int | bool | str => exact hit_free hd ht
+  | var | ref | int | bool | str | num => exact hit_free hd ht
   | ctor t ns as => exact hit_free hd (replL_free as hd ht)
   | app f as => exact hit_free hd ⟨repl_free f hd ht.1, replL_free as hd ht.2⟩
   | prim o as => exact hit_free hd (replL_free as hd ht)

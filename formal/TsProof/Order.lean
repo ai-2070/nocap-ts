@@ -58,6 +58,7 @@ theorem trans_step : {u v : C} → VS P (FR P n) u v → ∀ w, VLe P v w → VS
   | _, _, .int i => fun w h => VR.mono (Nat.le_refl _) (h n)
   | _, _, .bool i => fun w h => VR.mono (Nat.le_refl _) (h n)
   | _, _, .str i => fun w h => VR.mono (Nat.le_refl _) (h n)
+  | _, _, .num i => fun w h => VR.mono (Nat.le_refl _) (h n)
   | _, _, .ctor hs hl ha => fun w h => by
     obtain ⟨bs, rfl, hb⟩ := h.ctor_inv
     exact .ctor hs hl (trans_stepL ha _ hb)

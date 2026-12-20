@@ -29,6 +29,7 @@ inductive DMem (p : Prog) (F : Ty → C → Prop) : Ty → C → Prop
   | int (i) : DMem p F .int (.int i)
   | bool (b) : DMem p F .bool (.bool b)
   | str (s) : DMem p F .str (.str s)
+  | num (s) : DMem p F .num (.num s)
   | data {n args d k vs} : p.dataOf n = some d → k ∈ d.ctors → DMemL p F ((sortF (ctorFields d k args)).map (·.2)) vs →
       DMem p F (.data n args) (.ctor k.tag ((sortF (ctorFields d k args)).map (·.1)) vs)
   | fn {ps r v} : F (.fn ps r) v → DMem p F (.fn ps r) v
@@ -53,6 +54,8 @@ structure Prog.Datas (p : Prog) : Prop where
   tags : ∀ d ∈ p.allDatas, (d.ctors.map (·.tag)).Nodup
   tagged : ∀ d ∈ p.allDatas, d.ctors.length = 1 ∨ ∀ k ∈ d.ctors, k.tag ≠ ""
   fields : ∀ d ∈ p.allDatas, ∀ k ∈ d.ctors, (k.fields.map (·.1)).Nodup
+  incl : ∀ d ∈ p.allDatas, ∀ n ∈ d.includes, ∃ e, p.dataOf n = some e ∧ e.tparams = [] ∧
+    ∀ k ∈ e.ctors, ∃ m ∈ d.ctors, m.tag = k.tag ∧ sortF m.fields = sortF k.fields
 
 variable {p : Prog}
 
@@ -76,7 +79,7 @@ mutual
 theorem fnD_subst {b : String → Option Ty} {k : Nat} (hb : ∀ n t, b n = some t → fnD t ≤ k) : (t : Ty) → hasFn t = false → fnD (substTy b t) ≤ k := by
   intro t h
   cases t with
-  | int | bool | str | never => simp [substTy, fnD]
+  | int | bool | str | num | never => simp [substTy, fnD]
   | tvar n =>
     simp only [substTy]
     cases hn : b n with
@@ -124,6 +127,7 @@ theorem dmem_congr (hp : p.Datas) {F G : Ty → C → Prop} {m : Nat} (h : ∀ p
   | _, _, .int i => fun _ => .int i
   | _, _, .bool i => fun _ => .bool i
   | _, _, .str i => fun _ => .str i
+  | _, _, .num i => fun _ => .num i
   | _, _, .data hd hk hv => fun ht => .data hd hk (dmemL_congr hp h hv (field_depth hp hd hk (by simpa [fnD] using ht)))
   | _, _, .fn hf => fun ht => .fn (h _ _ _ ht hf)
 theorem dmemL_congr (hp : p.Datas) {F G : Ty → C → Prop} {m : Nat} (h : ∀ ps r v, fnD (.fn ps r) ≤ m → F (.fn ps r) v → G (.fn ps r) v) : {ts : List Ty} → {vs : List C} → DMemL p F ts vs → ((∀ t ∈ ts, fnD t ≤ m) → DMemL p G ts vs)
@@ -200,6 +204,7 @@ theorem mem_data (hp : p.Datas) {n args v} : Mem p (.data n args) v ↔ ∃ d k 
 theorem mem_int {v} : Mem p .int v ↔ ∃ i, v = .int i := ⟨fun h => by cases h; exact ⟨_, rfl⟩, fun ⟨i, h⟩ => h ▸ .int i⟩
 theorem mem_bool {v} : Mem p .bool v ↔ ∃ i, v = .bool i := ⟨fun h => by cases h; exact ⟨_, rfl⟩, fun ⟨i, h⟩ => h ▸ .bool i⟩
 theorem mem_str {v} : Mem p .str v ↔ ∃ i, v = .str i := ⟨fun h => by cases h; exact ⟨_, rfl⟩, fun ⟨i, h⟩ => h ▸ .str i⟩
+theorem mem_num {v} : Mem p .num v ↔ ∃ i, v = .num i := ⟨fun h => by cases h; exact ⟨_, rfl⟩, fun ⟨i, h⟩ => h ▸ .num i⟩
 theorem not_mem_never {v} : ¬ Mem p .never v := fun h => by cases h
 theorem not_mem_tvar {v n} : ¬ Mem p (.tvar n) v := fun h => by cases h
 
@@ -208,6 +213,7 @@ theorem dmem_val {k : Nat} : {t : Ty} → {v : C} → DMem p (FM p k) t v → Ev
   | _, _, .int i => ⟨.int i, trivial⟩
   | _, _, .bool i => ⟨.bool i, trivial⟩
   | _, _, .str i => ⟨.str i, trivial⟩
+  | _, _, .num i => ⟨.num i, trivial⟩
   | _, _, .data (d := d) (k := c) hd hk hv => by
     have h := dmemL_val hv
     refine ⟨.ctor ⟨d, dataOf_mem hd, c, hk, rfl, ?_⟩ (by simp [h.2.2.symm]) h.1, h.2.1⟩
@@ -243,6 +249,10 @@ theorem dmem_up {k : Nat} (ih : ∀ j, j < k → ∀ t v w, DMem p (FM p j) t v 
   | _, _, .str i => fun w h => by
     cases h 0 with
     | str => exact .str i
+    | fn h => rcases h.fns.1.2 with ⟨_, _, h⟩ | ⟨_, _, h, _⟩ <;> cases h
+  | _, _, .num i => fun w h => by
+    cases h 0 with
+    | num => exact .num i
     | fn h => rcases h.fns.1.2 with ⟨_, _, h⟩ | ⟨_, _, h, _⟩ <;> cases h
   | _, _, .data hd hk hv => fun w h => by
     obtain ⟨bs, rfl, hb⟩ := h.ctor_inv
@@ -283,7 +293,23 @@ theorem Mem.up {t v w} (h : Mem p t v) (hl : VLe p.sem v w) : Mem p t w := by
 
 /-! ### Subtyping -/
 
-theorem assignL_iff {as bs : List Ty} : assignL as bs = true ↔ All2 (fun a b => assignable a b = true) as bs := by
+mutual
+theorem subst_congr {a b : String → Option Ty} {tv : List String} (h : ∀ n ∈ tv, a n = b n) : (t : Ty) → wfTy p tv t = true → substTy a t = substTy b t := by
+  intro t ht
+  cases t with
+  | int | bool | str | num | never => rfl
+  | tvar n => simp only [substTy]; rw [h n (by simpa [wfTy] using ht)]
+  | data n as => simp only [wfTy, Bool.and_eq_true] at ht; simp only [substTy]; rw [substL_congr h as ht.2]
+  | fn ps r => simp only [wfTy, Bool.and_eq_true] at ht; simp only [substTy]; rw [substL_congr h ps ht.1, subst_congr h r ht.2]
+theorem substL_congr {a b : String → Option Ty} {tv : List String} (h : ∀ n ∈ tv, a n = b n) : (ts : List Ty) → wfTyL p tv ts = true → substTyL a ts = substTyL b ts := by
+  intro ts ht
+  cases ts with
+  | nil => rfl
+  | cons t ts => simp only [wfTyL, Bool.and_eq_true] at ht; simp only [substTyL]; rw [subst_congr h t ht.1, substL_congr h ts ht.2]
+end
+
+
+theorem assignL_iff {as bs : List Ty} : assignL p as bs = true ↔ All2 (fun a b => assignable p a b = true) as bs := by
   induction as generalizing bs with
   | nil => cases bs <;> simp [assignL, All2]
   | cons a as ih => cases bs with
@@ -291,13 +317,13 @@ theorem assignL_iff {as bs : List Ty} : assignL as bs = true ↔ All2 (fun a b =
     | cons b bs => simp [assignL, All2, ih]
 
 mutual
-theorem assign_refl : (t : Ty) → assignable t t = true := by
+theorem assign_refl : (t : Ty) → assignable p t t = true := by
   intro t
   cases t with
-  | int | bool | str | never | tvar => simp [assignable]
+  | int | bool | str | num | never | tvar => simp [assignable]
   | data n as => simp [assignable, assignL_refl as]
   | fn ps r => simp [assignable, assignL_refl ps, assign_refl r]
-theorem assignL_refl : (ts : List Ty) → assignL ts ts = true := by
+theorem assignL_refl : (ts : List Ty) → assignL p ts ts = true := by
   intro ts
   cases ts with
   | nil => simp [assignL]
@@ -306,16 +332,16 @@ end
 
 mutual
 /-- Subtyping is kept by putting types for parameters, related ones if functions are not involved. -/
-theorem assign_mono {b c : String → Option Ty} (h : ∀ n, assignable ((b n).getD (.tvar n)) ((c n).getD (.tvar n)) = true) :
-    (t : Ty) → hasFn t = false → assignable (substTy b t) (substTy c t) = true := by
+theorem assign_mono {b c : String → Option Ty} (h : ∀ n, assignable p ((b n).getD (.tvar n)) ((c n).getD (.tvar n)) = true) :
+    (t : Ty) → hasFn t = false → assignable p (substTy b t) (substTy c t) = true := by
   intro t ht
   cases t with
-  | int | bool | str | never => simp [substTy, assignable]
+  | int | bool | str | num | never => simp [substTy, assignable]
   | tvar n => exact h n
-  | data n as => simp only [substTy, assignable, beq_self_eq_true, Bool.true_and]; exact assignL_mono h as (by simpa [hasFn] using ht)
+  | data n as => simp only [substTy, assignable, beq_self_eq_true, ite_true]; exact assignL_mono h as (by simpa [hasFn] using ht)
   | fn ps r => simp [hasFn] at ht
-theorem assignL_mono {b c : String → Option Ty} (h : ∀ n, assignable ((b n).getD (.tvar n)) ((c n).getD (.tvar n)) = true) :
-    (ts : List Ty) → hasFnL ts = false → assignL (substTyL b ts) (substTyL c ts) = true := by
+theorem assignL_mono {b c : String → Option Ty} (h : ∀ n, assignable p ((b n).getD (.tvar n)) ((c n).getD (.tvar n)) = true) :
+    (ts : List Ty) → hasFnL ts = false → assignL p (substTyL b ts) (substTyL c ts) = true := by
   intro ts ht
   cases ts with
   | nil => simp [substTyL, assignL]
@@ -325,15 +351,15 @@ theorem assignL_mono {b c : String → Option Ty} (h : ∀ n, assignable ((b n).
     exact ⟨assign_mono h t ht.1, assignL_mono h ts ht.2⟩
 end
 
-theorem assign_inst (θ : String → Option Ty) (a b : Ty) (h : assignable a b = true) : assignable (substTy θ a) (substTy θ b) = true := by
-  refine assignable.induct (motive1 := fun a b => assignable a b = true → assignable (substTy θ a) (substTy θ b) = true)
-    (motive2 := fun as bs => assignL as bs = true → assignL (substTyL θ as) (substTyL θ bs) = true)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ a b h
+theorem assign_inst (θ : String → Option Ty) (a b : Ty) (h : assignable p a b = true) : assignable p (substTy θ a) (substTy θ b) = true := by
+  refine assignable.induct (motive1 := fun a b => assignable p a b = true → assignable p (substTy θ a) (substTy θ b) = true)
+    (motive2 := fun as bs => assignL p as bs = true → assignL p (substTyL θ as) (substTyL θ bs) = true)
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ a b h
   all_goals intros
   all_goals simp_all [assignable, assignL, substTy, substTyL, assign_refl]
 
-theorem bindOf_asg {tps as bs} (h : All2 (fun a b => assignable a b = true) as bs) (n : String) :
-    assignable ((bindOf tps as n).getD (.tvar n)) ((bindOf tps bs n).getD (.tvar n)) = true := by
+theorem bindOf_asg {tps as bs} (h : All2 (fun a b => assignable p a b = true) as bs) (n : String) :
+    assignable p ((bindOf tps as n).getD (.tvar n)) ((bindOf tps bs n).getD (.tvar n)) = true := by
   unfold bindOf
   cases idx n tps with
   | none => simp [assignable]
@@ -358,17 +384,38 @@ theorem All2.map2 {α β γ} {R : β → γ → Prop} {f : α → β} {g : α �
 section
 set_option linter.unusedSectionVars false
 variable (hp : p.Datas) {k : Nat}
-  (ih : ∀ j, j < k → ∀ a b v, assignable a b = true → fnD a ≤ j → fnD b ≤ j → Mem p a v → Mem p b v)
+  (ih : ∀ j, j < k → ∀ a b v, assignable p a b = true → fnD a ≤ j → fnD b ≤ j → Mem p a v → Mem p b v)
 include hp ih
 mutual
-theorem sub_step : {a : Ty} → {v : C} → DMem p (FM p k) a v → ∀ b, assignable a b = true → fnD a ≤ k → fnD b ≤ k → Mem p b v
+theorem sub_step : {a : Ty} → {v : C} → DMem p (FM p k) a v → ∀ b, assignable p a b = true → fnD a ≤ k → fnD b ≤ k → Mem p b v
   | _, _, .int i => fun b h _ _ => by cases b <;> simp [assignable] at h; exact .int i
   | _, _, .bool i => fun b h _ _ => by cases b <;> simp [assignable] at h; exact .bool i
   | _, _, .str i => fun b h _ _ => by cases b <;> simp [assignable] at h; exact .str i
-  | _, _, .data (args := as) (d := d) (k := c) hd hk hv => fun b h ha hb => by
-    cases b <;> simp [assignable] at h
+  | _, _, .num i => fun b h _ _ => by cases b <;> simp [assignable] at h; exact .num i
+  | _, _, .data (n := n) (args := as) (d := d) (k := c) hd hk hv => fun b h ha hb => by
+    cases b <;> simp only [assignable, Bool.false_eq_true] at h
     next m bs =>
-    obtain ⟨rfl, h⟩ := h
+    split at h
+    case isFalse =>
+      -- a union that contains this one
+      unfold incl at h
+      split at h
+      · next d' hd' =>
+        have hd'' := dataOf_mem hd'
+        obtain ⟨e, he, htp, hcs⟩ := hp.incl d' hd'' n (by simpa using h)
+        rw [hd] at he; cases he
+        obtain ⟨c', hc', htag, hfs⟩ := hcs c hk
+        have hwf := hp.wf d (dataOf_mem hd) c hk
+        have e1 : sortF (ctorFields d' c' bs) = sortF (ctorFields d c as) := by
+          rw [sorted_fields, sorted_fields, hfs]
+          refine List.map_congr_left fun f hf => ?_
+          rw [subst_congr (p := p) (tv := []) (b := bindOf d.tparams as) (by simp) f.2 (htp ▸ hwf f (mem_sortF.1 hf))]
+        refine (mem_data hp).2 ⟨d', c', _, hd', hc', by rw [htag, e1], ?_⟩
+        rw [e1]
+        exact (memL_at hp (field_depth hp hd hk (by simpa [fnD] using ha))).1 hv
+      · cases h
+    next hnm =>
+    obtain rfl : n = m := by simpa using hnm
     simp only [fnD] at ha hb
     have hf := dataOf_mem hd
     refine (mem_data hp).2 ⟨d, c, _, hd, hk, by simp [sorted_fields, List.map_map, Function.comp_def]; rfl, ?_⟩
@@ -401,7 +448,7 @@ theorem sub_step : {a : Ty} → {v : C} → DMem p (FM p k) a v → ∀ b, assig
               ih' ps args hargs.2 h1.2 (fun t hm => h2 t (List.mem_cons_of_mem _ hm)) (fun t hm => h3 t (List.mem_cons_of_mem _ hm))⟩
     obtain ⟨b, w, e1, e2, e3⟩ := hm.2 args hps
     exact ⟨b, w, e1, e2, ih (k - 1) (by omega) _ _ _ h.2 (by omega) (by omega) e3⟩
-theorem sub_stepL : {as : List Ty} → {vs : List C} → DMemL p (FM p k) as vs → ∀ bs, All2 (fun a b => assignable a b = true) as bs →
+theorem sub_stepL : {as : List Ty} → {vs : List C} → DMemL p (FM p k) as vs → ∀ bs, All2 (fun a b => assignable p a b = true) as bs →
     (∀ t ∈ as, fnD t ≤ k) → (∀ t ∈ bs, fnD t ≤ k) → MemL p bs vs
   | _, _, .nil => fun bs h _ _ => by cases bs with
     | nil => trivial
@@ -416,8 +463,8 @@ end
 end
 
 /-- **Subtyping is inclusion.** -/
-theorem Mem.sub (hp : p.Datas) {a b v} (h : assignable a b = true) (hv : Mem p a v) : Mem p b v := by
-  have : ∀ k a b v, assignable a b = true → fnD a ≤ k → fnD b ≤ k → Mem p a v → Mem p b v := by
+theorem Mem.sub (hp : p.Datas) {a b v} (h : assignable p a b = true) (hv : Mem p a v) : Mem p b v := by
+  have : ∀ k a b v, assignable p a b = true → fnD a ≤ k → fnD b ≤ k → Mem p a v → Mem p b v := by
     intro k
     induction k using Nat.strongRecOn with
     | _ k ih => exact fun a b v h ha hb hv => sub_step hp ih ((mem_at hp ha).2 hv) b h ha hb
@@ -429,7 +476,7 @@ mutual
 theorem hasFn_subst {b : String → Option Ty} (hb : ∀ n t, b n = some t → hasFn t = false) : (t : Ty) → hasFn t = false → hasFn (substTy b t) = false := by
   intro t h
   cases t with
-  | int | bool | str | never => rfl
+  | int | bool | str | num | never => rfl
   | tvar n =>
     simp only [substTy]
     cases hn : b n with
@@ -454,6 +501,7 @@ theorem veq_total (hp : p.Datas) {F G : Ty → C → Prop} : {t : Ty} → {v : C
   | _, _, .int i => fun w h _ => by cases h; exact ⟨_, rfl⟩
   | _, _, .bool i => fun w h _ => by cases h; exact ⟨_, rfl⟩
   | _, _, .str i => fun w h _ => by cases h; exact ⟨_, rfl⟩
+  | _, _, .num i => fun w h _ => by cases h; exact ⟨_, rfl⟩
   | _, _, .fn _ => fun _ _ h => by simp [hasFn] at h
   | _, _, .data (args := args) (d := d) (k := k) hd hk hv => fun w h ht => by
     cases h with

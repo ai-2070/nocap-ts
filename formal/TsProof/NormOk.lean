@@ -478,6 +478,7 @@ theorem mono_step {rs t env unf} : Mono (step cf rec rs t env unf) := by
   · exact mono_pure _
   · exact mono_pure _
   · exact mono_pure _
+  · exact mono_pure _
   · exact mono_bind (mono_mapT (fun _ => hm _ _ _ _) _) fun _ => mono_pure _
   · exact mono_bind (mono_fresh _) fun _ => mono_bind (hm _ _ _ _) fun _ => mono_pure _
   · exact mono_bind (hm _ _ _ _) fun _ => hm _ _ _ _
@@ -624,6 +625,7 @@ theorem step_ok (hp : cf.prog.Tidy) {rec : Rec} (hrec : Spec cf rec) (hm : ∀ r
   | int i => obtain ⟨rfl, rfl⟩ := pure_ok h; exact ⟨trivial, Nat.le_refl _, fun _ _ _ _ _ _ => Le.refl trivial⟩
   | bool i => obtain ⟨rfl, rfl⟩ := pure_ok h; exact ⟨trivial, Nat.le_refl _, fun _ _ _ _ _ _ => Le.refl trivial⟩
   | str i => obtain ⟨rfl, rfl⟩ := pure_ok h; exact ⟨trivial, Nat.le_refl _, fun _ _ _ _ _ _ => Le.refl trivial⟩
+  | num i => obtain ⟨rfl, rfl⟩ := pure_ok h; exact ⟨trivial, Nat.le_refl _, fun _ _ _ _ _ _ => Le.refl trivial⟩
   | ctor t ns as =>
     simp only at h
     obtain ⟨as', st1, h1, h⟩ := bind_ok h

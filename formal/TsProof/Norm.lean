@@ -17,12 +17,16 @@ namespace TsProof
 structure Ctor where
   tag : String
   fields : List (String × Ty)
+  /-- Is the case taken from another union? Then a constructor term is read as one of that union. -/
+  taken : Bool := false
   deriving Repr, Inhabited, DecidableEq
 
 structure Data where
   name : String
   tparams : List String
   ctors : List Ctor
+  /-- The unions this one is built out of. -/
+  includes : List String := []
   deriving Repr, Inhabited
 
 structure Def where
@@ -42,7 +46,7 @@ structure Prog where
 def LIST := "List"
 def tList (t : Ty) : Ty := .data LIST [t]
 def listDecl : Data :=
-  { name := LIST, tparams := ["T"], ctors := [⟨"[]", []⟩, ⟨"::", [("head", .tvar "T"), ("tail", tList (.tvar "T"))]⟩] }
+  { name := LIST, tparams := ["T"], ctors := [⟨"[]", [], false⟩, ⟨"::", [("head", .tvar "T"), ("tail", tList (.tvar "T"))], false⟩] }
 
 def Prog.allDatas (p : Prog) : List Data := listDecl :: p.datas
 def Prog.dataOf (p : Prog) (n : String) : Option Data := p.allDatas.find? (·.name == n)
@@ -56,14 +60,14 @@ def TRUE : Term := .bool true
 def FALSE : Term := .bool false
 
 def isVal : Term → Bool
-  | .int _ | .bool _ | .str _ | .ctor .. | .lam .. => true
+  | .int _ | .bool _ | .str _ | .num _ | .ctor .. | .lam .. => true
   | _ => false
 
 mutual
 /-- `freeVars` -/
 def fvs : Term → List String
   | .var x => [x]
-  | .ref _ | .int _ | .bool _ | .str _ => []
+  | .ref _ | .int _ | .bool _ | .str _ | .num _ => []
   | .ctor _ _ as => fvsL as
   | .lam ps b => (fvs b).filter fun x => !(ps.map (·.1)).contains x
   | .app f as => fvs f ++ fvsL as
@@ -92,6 +96,7 @@ def repl : Term → Term × Nat
   | .int i => hit src dst (.int i) (.int i, 0)
   | .bool b => hit src dst (.bool b) (.bool b, 0)
   | .str s => hit src dst (.str s) (.str s, 0)
+  | .num n => hit src dst (.num n) (.num n, 0)
   | .ctor t ns as => hit src dst (.ctor t ns as) (let r := replL as; (.ctor t ns r.1, r.2))
   | .lam ps b => hit src dst (.lam ps b) (if (ps.map (·.1)).any free.contains then (.lam ps b, 0) else let r := repl b; (.lam ps r.1, r.2))
   | .app f as => hit src dst (.app f as) (let r := repl f; let s := replL as; (.app r.1 s.1, r.2 + s.2))
@@ -193,7 +198,7 @@ def addPart (p : Term) (q : Option (List Term)) : Option (List Term) :=
 mutual
 /-- `eq`, for terms with different keys. -/
 def eqCore (rs : Rules) : Term → Term → Term
-    | .int _, .int _ | .bool _, .bool _ | .str _, .str _ => FALSE
+    | .int _, .int _ | .bool _, .bool _ | .str _, .str _ | .num _, .num _ => FALSE
     | .ctor t ns as, .ctor u ms bs =>
       if t = u then
         if sorted ns && sorted ms && ns.length == as.length && ms.length == bs.length then
@@ -205,6 +210,8 @@ def eqCore (rs : Rules) : Term → Term → Term
       else FALSE
     | .bool x, .int i => rule rs (.prim .eq [.bool x, .int i])
     | .bool x, .str i => rule rs (.prim .eq [.bool x, .str i])
+    | .bool x, .num i => rule rs (.prim .eq [.bool x, .num i])
+    | .num i, .bool x => rule rs (.prim .eq [.num i, .bool x])
     | .int i, .bool x => rule rs (.prim .eq [.int i, .bool x])
     | .str i, .bool x => rule rs (.prim .eq [.str i, .bool x])
     | .bool x, b => if x then b else notN rs b
@@ -232,6 +239,9 @@ def primN (rs : Rules) (o : Op) (as : List Term) : Term :=
   | .not, [a] => notN rs a
   | .eq, [a, b] => eqN rs a b
   | .eqPrim, [a, b] => eqN rs a b
+  | .f1 o, [.num a] => .num (o.run a)
+  | .f2 o, [.num a, .num b] => .num (o.run a b)
+  | .fc o, [.num a, .num b] => .bool (o.run a b)
   | o, as => rule rs (.prim o as)
 
 /-! ### The evaluator -/
@@ -375,6 +385,7 @@ def step (rs : Rules) (t : Term) (env : Env) (unf : Bool) : M Term := do
   | .int i => pure (.int i)
   | .bool b => pure (.bool b)
   | .str s => pure (.str s)
+  | .num n => pure (.num n)
   | .ctor t ns as => do
     let as' ← mapT (fun a => rec rs a env unf) as
     let fs := sortF (ns.zip as')

@@ -45,6 +45,7 @@ def conOf : Term → List Lin
   | .prim .le [a, b] => [diff b a 0]
   | .prim .lt [a, b] => [diff b a (-1)]
   | .prim .eq [a, b] => [diff a b 0, diff b a 0]
+  | .prim .eqPrim [a, b] => [diff a b 0, diff b a 0]
   | .prim .not [.prim .le [x, y]] => [diff x y (-1)]
   | .prim .not [.prim .lt [x, y]] => [diff x y 0]
   | _ => []
@@ -107,9 +108,11 @@ def prove (ord : List Lin → List C) (hyps : List Lin) : Term → Bool
   | .prim .le [a, b] => infeasible ord (hyps ++ [diff a b (-1)])
   | .prim .lt [a, b] => infeasible ord (hyps ++ [diff a b 0])
   | .prim .eq [a, b] => infeasible ord (hyps ++ [diff a b (-1)]) && infeasible ord (hyps ++ [diff b a (-1)])
+  | .prim .eqPrim [a, b] => infeasible ord (hyps ++ [diff a b (-1)]) && infeasible ord (hyps ++ [diff b a (-1)])
   | .prim .not [.prim .le [x, y]] => infeasible ord (hyps ++ [diff y x 0])
   | .prim .not [.prim .lt [x, y]] => infeasible ord (hyps ++ [diff y x (-1)])
   | .prim .not [.prim .eq [x, y]] => infeasible ord (hyps ++ [diff y x 0]) || infeasible ord (hyps ++ [diff x y 0])
+  | .prim .not [.prim .eqPrim [x, y]] => infeasible ord (hyps ++ [diff y x 0]) || infeasible ord (hyps ++ [diff x y 0])
   | _ => infeasible ord hyps
 
 def decideArith (ord : List Lin → List C) (facts : List Term) (goal : Term) : Bool :=
@@ -327,7 +330,7 @@ theorem int2 {o : Op} (ho : o = .add ∨ o = .sub ∨ o = .mul ∨ o = .lt ∨ o
   simp only [tr, trL, hc] at h
   obtain ⟨x, y, h1, h2, h3⟩ := evals_prim2 h
   have : (∃ i, x = .int i) ∧ ∃ j, y = .int j := by
-    rcases ho with rfl | rfl | rfl | rfl | rfl <;> cases x <;> simp [primSem] at h3 <;> cases y <;> simp [primSem] at h3 <;> simp
+    rcases ho with rfl | rfl | rfl | rfl | rfl <;> cases x <;> simp [primSem] at h3 <;> cases y <;> simp at h3 <;> simp
   obtain ⟨⟨i, rfl⟩, j, rfl⟩ := this
   exact ⟨i, j, h1, h2, h3⟩
 
@@ -402,6 +405,15 @@ theorem con_ok {h : C → Int} {t : Term} (ht : Tru P ρ t) : AllH (atomVal P ρ
   · obtain ⟨i, j, h1, h2, h3⟩ := cmp_tr.2 ht
     intro l hl; simp only [List.mem_singleton] at hl; subst hl
     unfold Nonneg; rw [val_diff h2 h1]; simp [hval] at h3 ⊢; omega
+  · simp only [Tru, tr, trL, Op.canon, evals_eq] at ht
+    obtain ⟨x, y, r, h1, h2, h3, h4⟩ := ht
+    cases h4
+    cases veq_true _ _ h3
+    intro l hl
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
+    rcases hl with rfl | rfl
+    · unfold Nonneg; rw [val_diff h1 h2]; omega
+    · unfold Nonneg; rw [val_diff h2 h1]; omega
   · simp only [Tru, tr, trL, Op.canon, evals_eq] at ht
     obtain ⟨x, y, r, h1, h2, h3, h4⟩ := ht
     cases h4
@@ -500,17 +512,49 @@ theorem prove_ok {ord} (hyps : List Lin) (g : Term) : (∀ h, AllH (atomVal P ρ
       omega
   | case7 hyps x y =>
     intro hh hp b hb
+    simp only [Bool.and_eq_true] at hp
+    simp only [tr, trL, Op.canon, evals_eq] at hb
+    obtain ⟨u, v, r, h1, h2, h3, h4⟩ := hb
+    cases h4
+    cases b with
+    | true => rfl
+    | false =>
+      exfalso
+      -- Number the values so that `u` and `v` get different numbers.
+      have huv : u ≠ v := by rintro rfl; have := veq_self _ _ h3; cases this
+      classical
+      have hs : ∃ h : C → Int, hval h u ≠ hval h v := by
+        refine ⟨fun w => if w = u then 0 else 1, ?_⟩
+        have other : ∀ (f : C → Int) w, (∀ i, w ≠ .int i) → hval f w = f w := by
+          intro f w hw; cases w <;> first | rfl | exact absurd rfl (hw _)
+        by_cases hu : ∃ i, u = .int i
+        · obtain ⟨i, rfl⟩ := hu
+          cases v <;> simp [veq] at h3
+          simpa [hval] using h3
+        · have hv : ∀ i, v ≠ .int i := by
+            rintro i rfl; cases u <;> simp [veq] at h3
+            exact hu ⟨_, rfl⟩
+          rw [other _ u fun i e => hu ⟨i, e⟩, other _ v hv]
+          simp [Ne.symm huv]
+      obtain ⟨h, hs⟩ := hs
+      have e1 := no (hh h) hp.1
+      have e2 := no (hh h) hp.2
+      rw [val_diff h1 h2] at e1
+      rw [val_diff h2 h1] at e2
+      omega
+  | case8 hyps x y =>
+    intro hh hp b hb
     obtain ⟨i, j, h1, h2, h3⟩ := cmp_tr.1 (evals_not_tr hb)
     have := no (hh fun _ => 0) hp
     rw [val_diff h2 h1] at this; simp [hval] at this h3
     cases b <;> simp at h3 ⊢; omega
-  | case8 hyps x y =>
+  | case9 hyps x y =>
     intro hh hp b hb
     obtain ⟨i, j, h1, h2, h3⟩ := cmp_tr.2 (evals_not_tr hb)
     have := no (hh fun _ => 0) hp
     rw [val_diff h2 h1] at this; simp [hval] at this h3
     cases b <;> simp at h3 ⊢; omega
-  | case9 hyps x y =>
+  | case10 hyps x y =>
     intro hh hp b hb
     have hb := evals_not_tr hb
     simp only [tr, trL, Op.canon, evals_eq] at hb
@@ -524,7 +568,21 @@ theorem prove_ok {ord} (hyps : List Lin) (g : Term) : (∀ h, AllH (atomVal P ρ
       rcases hp with hp | hp
       · have := no (hh fun _ => 0) hp; rw [val_diff h2 h1] at this; omega
       · have := no (hh fun _ => 0) hp; rw [val_diff h1 h2] at this; omega
-  | case10 hyps t =>
+  | case11 hyps x y =>
+    intro hh hp b hb
+    have hb := evals_not_tr hb
+    simp only [tr, trL, Op.canon, evals_eq] at hb
+    obtain ⟨u, v, r, h1, h2, h3, h4⟩ := hb
+    cases b with
+    | true => rfl
+    | false =>
+      cases h4
+      cases veq_true _ _ h3
+      simp only [Bool.or_eq_true] at hp
+      rcases hp with hp | hp
+      · have := no (hh fun _ => 0) hp; rw [val_diff h2 h1] at this; omega
+      · have := no (hh fun _ => 0) hp; rw [val_diff h1 h2] at this; omega
+  | case12 hyps t =>
     intro hh hp
     exact absurd (hh fun _ => 0) (infeasible_ok hp)
 

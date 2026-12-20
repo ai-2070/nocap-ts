@@ -1,4 +1,4 @@
-import TsProof.Typed
+import TsProof.Known
 import TsProof.Replace
 namespace TsProof
 variable {p : Prog}
@@ -10,35 +10,36 @@ structure Prog.Sigs (p : Prog) : Prop where
   names : (p.allDatas.map (·.name)).Nodup
   consts : ∀ {f d}, p.defOf f = some d → d.params = none → d.tparams = []
 
-/-- What is known about the variables of a term. -/
-structure Cx (p : Prog) (N : Nat) (env : TEnv) (θ : String → Option Ty) (δ : String → C) (same small : String → Prop) : Prop where
+/-- What is known about the variables of a term. `V` is the value of the parameter that the group of functions shrinks. -/
+structure Cx (p : Prog) (gr : Group) (V : C) (env : TEnv) (θ : String → Option Ty) (δ : String → C) (kn : Known) : Prop where
   prog : env.prog = p
+  group : gr.prog = p
   cl : ClE δ
   ty : TyE p env.vars θ δ
   nofn : env.compares = true → NoFn θ
-  same : ∀ x, same x → Ev p.sem (δ x) (δ x) 0 ∧ csize (δ x) ≤ N
-  small : ∀ x, small x → Ev p.sem (δ x) (δ x) 0 ∧ csize (δ x) < N
+  known : Knows p gr V δ kn
 
 /-- A term evaluates to a member of `T`. -/
 def Good' (p : Prog) (δ : String → C) (t : Term) (T : Ty) : Prop := ∃ v, Evals p.sem (tr [] δ t) v ∧ Mem p T v
 
-structure COK (p : Prog) (me : String) (i N : Nat) (c : Chk) : Prop where
-  synth : ∀ {env t T}, c.synth env t = some T → ∀ {θ δ same small}, Cx p N env θ δ same small → RecOK (DefOK p) me i same small t → Good' p δ t (substTy θ T)
-  check : ∀ {env t T}, c.check env t T = true → ∀ {θ δ same small}, Cx p N env θ δ same small → RecOK (DefOK p) me i same small t → Good' p δ t (substTy θ T)
+structure COK (p : Prog) (gr : Group) (V : C) (c : Chk) : Prop where
+  synth : ∀ {env t T}, c.synth env t = some T → ∀ {θ δ kn}, Cx p gr V env θ δ kn → RecOK (DefOK p) gr kn t → Good' p δ t (substTy θ T)
+  check : ∀ {env t T}, c.check env t T = true → ∀ {θ δ kn}, Cx p gr V env θ δ kn → RecOK (DefOK p) gr kn t → Good' p δ t (substTy θ T)
 
-variable {N i : Nat} {self : String} {env : TEnv} {θ : String → Option Ty} {δ : String → C} {same small : String → Prop}
+variable {gr : Group} {V : C} {env : TEnv} {θ : String → Option Ty} {δ : String → C} {kn : Known}
 
 /-- Entering a binder with members of the bound types. -/
-theorem Cx.bind (h : Cx p N env θ δ same small) {ps : TVars} {us : List C} (hu : MemL p (ps.map fun q => substTy θ q.2) us) {same' small' : String → Prop}
-    (h1 : ∀ x, same' x → Ev p.sem (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) 0 ∧ csize (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) ≤ N)
-    (h2 : ∀ x, small' x → Ev p.sem (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) 0 ∧ csize (upd (ps.map (·.1)).reverse (nth us.reverse) δ x) < N) :
-    Cx p N { env with vars := ps.reverse ++ env.vars } θ (upd (ps.map (·.1)).reverse (nth us.reverse) δ) same' small' :=
-  ⟨h.prog, h.cl.upd (revCl (MemL.val hu).2), h.ty.bind hu, h.nofn, h1, h2⟩
+theorem Cx.bind (h : Cx p gr V env θ δ kn) {ps : TVars} {us : List C} (hu : MemL p (ps.map fun q => substTy θ q.2) us) {kn' : Known}
+    (hk : Knows p gr V (upd (ps.map (·.1)).reverse (nth us.reverse) δ) kn') :
+    Cx p gr V { env with vars := ps.reverse ++ env.vars } θ (upd (ps.map (·.1)).reverse (nth us.reverse) δ) kn' :=
+  ⟨h.prog, h.group, h.cl.upd (revCl (MemL.val hu).2), h.ty.bind hu, h.nofn, hk⟩
 
-theorem Cx.lam (h : Cx p N env θ δ same small) {ps : TVars} {us : List C} (hu : MemL p (ps.map fun q => substTy θ q.2) us) :
-    Cx p N { env with vars := ps.reverse ++ env.vars } θ (upd (ps.map (·.1)).reverse (nth us.reverse) δ)
-      (fun x => x ∉ ps.map (·.1) ∧ same x) (fun x => x ∉ ps.map (·.1) ∧ small x) :=
-  h.bind hu (fun x hx => by rw [upd_out (by simpa using hx.1)]; exact h.same x hx.2) (fun x hx => by rw [upd_out (by simpa using hx.1)]; exact h.small x hx.2)
+theorem Cx.lam (h : Cx p gr V env θ δ kn) {ps : TVars} {us : List C} (hu : MemL p (ps.map fun q => substTy θ q.2) us) :
+    Cx p gr V { env with vars := ps.reverse ++ env.vars } θ (upd (ps.map (·.1)).reverse (nth us.reverse) δ) (kn.drop (ps.map (·.1))) :=
+  h.bind hu (h.known.drop fun x hx => upd_out (by simpa using hx))
+
+theorem Cx.fact (h : Cx p gr V env θ δ kn) {c : Term} (hc : Tru p.sem δ c) : Cx p gr V env θ δ (kn.fact c) :=
+  ⟨h.prog, h.group, h.cl, h.ty, h.nofn, h.known.fact hc⟩
 
 theorem evals_val {P : Sem} {v w : C} (h : Ev P v v 0) (h' : Evals P v w) : w = v := by obtain ⟨_, h'⟩ := h'; exact (h.det h').1.symm
 
@@ -67,11 +68,11 @@ theorem lam_mem (hp : p.Datas) (hδ : ClE δ) {ps : TVars} {b : Term} {es : List
   rw [ite_eq_left (by simp; omega), opn_rev hδ]
 
 section
-variable (hp : p.Datas) (hs : p.Sigs) (hself : SelfOK p self i N) {c : Chk} (hc : COK p self i N c)
+variable (hp : p.Datas) (hs : p.Sigs) (hself : SelfOK p gr (csize V)) {c : Chk} (hc : COK p gr V c)
 include hp hs hself hc
 set_option linter.unusedSectionVars false
 
-theorem checkAll_ok {pts : List Ty} {args : List Term} (h : checkAll c env pts args = true) (hx : Cx p N env θ δ same small) (hr : RecOKL (DefOK p) self i same small args) :
+theorem checkAll_ok {pts : List Ty} {args : List Term} (h : checkAll c env pts args = true) (hx : Cx p gr V env θ δ kn) (hr : RecOKL (DefOK p) gr kn args) :
     ∃ vs, EvalsL p.sem (trL [] δ args) vs ∧ MemL p (pts.map (substTy θ)) vs := by
   induction pts generalizing args with
   | nil => cases args with
@@ -87,7 +88,7 @@ theorem checkAll_ok {pts : List Ty} {args : List Term} (h : checkAll c env pts a
 
 /-- **Applying to parameters.** The arguments are members of the parameter types, for some choice of types for the type parameters. -/
 theorem applyParams_ok {tps : List String} {pts : List Ty} {result T : Ty} {args : List Term} {callee : Option String}
-    (h : applyParams c env tps pts result args callee = some T) (hx : Cx p N env θ δ same small) (hr : RecOKL (DefOK p) self i same small args)
+    (h : applyParams c env tps pts result args callee = some T) (hx : Cx p gr V env θ δ kn) (hr : RecOKL (DefOK p) gr kn args)
     (hw : callee ≠ none ∨ tps ≠ [] → (∀ t ∈ pts, wfTy p tps t = true) ∧ wfTy p tps result = true) :
     ∃ θ' vs, EvalsL p.sem (trL [] δ args) vs ∧ MemL p (pts.map (substTy θ')) vs ∧ substTy θ T = substTy θ' result ∧
       (∀ f, callee = some f → compares p f = true → NoFn θ') ∧
@@ -120,11 +121,11 @@ theorem applyParams_ok {tps : List String} {pts : List Ty} {result T : Ty} {args
       · next hcond =>
         simp only [Option.some.injEq] at h
         subst h
-        generalize guess tps pts found [] = b at hcond
+        generalize guess env tps pts found [] = b at hcond
         simp only [Bool.and_eq_true] at hcond
         obtain ⟨c1, c2⟩ := hcond
         let full : String → Option Ty := fun n => if tps.contains n then some ((tyOf b n).getD .never) else none
-        change argsFit full pts found = true at c1
+        change argsFit env full pts found = true at c1
         have hfull : ∀ n ∈ tps, full n ≠ none := by intro n hn; simp [full, hn]
         have key : ∃ vs, EvalsL p.sem (trL [] δ args) vs ∧ MemL p (pts.map (substTy fun n => (full n).map (substTy θ))) vs := by
           clear c2
@@ -148,7 +149,7 @@ theorem applyParams_ok {tps : List String} {pts : List Ty} {result T : Ty} {args
                   · simp only [Option.map_eq_some_iff] at h1
                     obtain ⟨ta, h1, rfl⟩ := h1
                     obtain ⟨v, e3, e4⟩ := hc.synth h1 hx hr.1
-                    exact ⟨v, e3, e4.sub hp (assign_inst θ _ _ c1.1)⟩
+                    exact ⟨v, e3, e4.sub hp (assign_inst θ _ _ (hx.prog ▸ c1.1))⟩
                   · next hm =>
                     split at h1
                     · next hca =>
@@ -157,7 +158,7 @@ theorem applyParams_ok {tps : List String} {pts : List Ty} {result T : Ty} {args
                         clear ih c1 h1 hca hm hwt h2 e2
                         have : ∀ t : Ty, substTy (fun _ => none) t = t := by
                           intro t
-                          refine Ty.rec (motive_1 := fun t => substTy (fun _ => none) t = t) (motive_2 := fun ts => substTyL (fun _ => none) ts = ts) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ t <;> intros <;> simp_all [substTy, substTyL]
+                          refine Ty.rec (motive_1 := fun t => substTy (fun _ => none) t = t) (motive_2 := fun ts => substTyL (fun _ => none) ts = ts) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ t <;> intros <;> simp_all [substTy, substTyL]
                         exact this t
                       rw [this]
                       exact hc.check hca hx hr.1
@@ -186,8 +187,8 @@ theorem applyParams_ok {tps : List String} {pts : List Ty} {result T : Ty} {args
           exact List.map_congr_left fun n hn => by simp [substTy, full, hts n hn]
       · cases h
 
-theorem checkFields_ok {fs : TVars} {ns : List String} {as : List Term} (h : checkFields c env fs ns as = true) (hx : Cx p N env θ δ same small)
-    (hr : RecOKL (DefOK p) self i same small as) : ns.length = as.length ∧ ∀ q ∈ ns.zip as, ∃ T v, (q.1, T) ∈ fs.map (fun f => (f.1, substTy θ f.2)) ∧ Evals p.sem (tr [] δ q.2) v ∧ Mem p T v := by
+theorem checkFields_ok {fs : TVars} {ns : List String} {as : List Term} (h : checkFields c env fs ns as = true) (hx : Cx p gr V env θ δ kn)
+    (hr : RecOKL (DefOK p) gr kn as) : ns.length = as.length ∧ ∀ q ∈ ns.zip as, ∃ T v, (q.1, T) ∈ fs.map (fun f => (f.1, substTy θ f.2)) ∧ Evals p.sem (tr [] δ q.2) v ∧ Mem p T v := by
   induction ns generalizing as with
   | nil => cases as with
     | nil => exact ⟨rfl, by simp⟩
@@ -208,16 +209,16 @@ theorem checkFields_ok {fs : TVars} {ns : List String} {as : List Term} (h : che
           exact ⟨_, v, List.mem_map.2 ⟨(n, T), tyOf_mem hT, rfl⟩, e1, e2⟩
       · exact h2 q hq
 
-theorem viaSynth_ok {t : Term} {T : Ty} (h : viaSynth c env t T = true) (hx : Cx p N env θ δ same small) (hr : RecOK (DefOK p) self i same small t) : Good' p δ t (substTy θ T) := by
+theorem viaSynth_ok {t : Term} {T : Ty} (h : viaSynth c env t T = true) (hx : Cx p gr V env θ δ kn) (hr : RecOK (DefOK p) gr kn t) : Good' p δ t (substTy θ T) := by
   unfold viaSynth at h
   cases ha : c.synth env t with
   | none => simp [ha] at h
   | some a =>
     simp only [ha] at h
     obtain ⟨v, h1, h2⟩ := hc.synth ha hx hr
-    exact ⟨v, h1, h2.sub hp (assign_inst θ _ _ h)⟩
+    exact ⟨v, h1, h2.sub hp (assign_inst θ _ _ (hx.prog ▸ h))⟩
 
-theorem letTy_ok {ty : Option Ty} {v : Term} {T : Ty} (h : letTy c env ty v = some T) (hx : Cx p N env θ δ same small) (hr : RecOK (DefOK p) self i same small v) :
+theorem letTy_ok {ty : Option Ty} {v : Term} {T : Ty} (h : letTy c env ty v = some T) (hx : Cx p gr V env θ δ kn) (hr : RecOK (DefOK p) gr kn v) :
     Good' p δ v (substTy θ T) := by
   unfold letTy at h
   split at h
@@ -227,25 +228,13 @@ theorem letTy_ok {ty : Option Ty} {v : Term} {T : Ty} (h : letTy c env ty v = so
     · cases h
 
 /-- A `let` body sees a member of the bound type; naming a variable keeps its size. -/
-theorem let_ok {x : String} {ty : Option Ty} {v b : Term} {T R : Ty} (hv : Good' p δ v (substTy θ T)) (hx : Cx p N env θ δ same small)
-    (hb : ∀ {δ same small}, Cx p N { env with vars := (x, T) :: env.vars } θ δ same small → RecOK (DefOK p) self i same small b → Good' p δ b R)
-    (hr : RecOK (DefOK p) self i same small (.lett x ty v b)) : Good' p δ (.lett x ty v b) R := by
+theorem let_ok {x : String} {ty : Option Ty} {v b : Term} {T R : Ty} (hv : Good' p δ v (substTy θ T)) (hx : Cx p gr V env θ δ kn)
+    (hb : ∀ {δ : String → C} {kn : Known}, Cx p gr V { env with vars := (x, T) :: env.vars } θ δ kn → RecOK (DefOK p) gr kn b → Good' p δ b R)
+    (hr : RecOK (DefOK p) gr kn (.lett x ty v b)) : Good' p δ (.lett x ty v b) R := by
   obtain ⟨u, ⟨k, h1⟩, h2⟩ := hv
   have hm : MemL p ([(x, T)].map fun q => substTy θ q.2) [u] := ⟨h2, trivial⟩
-  have al : ∀ S : String → Prop, (∀ y, S y → Ev p.sem (δ y) (δ y) 0) → alias S v → ∃ y, S y ∧ u = δ y := by
-    intro S hv hS
-    cases v <;> simp only [alias] at hS
-    next y => exact ⟨y, hS, evals_val (hv y hS) ⟨k, h1⟩⟩
-  have hcx := hx.bind (ps := [(x, T)]) hm
-    (same' := fun y => (y = x ∧ alias same v) ∨ (y ≠ x ∧ same y)) (small' := fun y => (y = x ∧ alias small v) ∨ (y ≠ x ∧ small y))
-    (fun y hy => by
-      rcases hy with ⟨rfl, hy⟩ | ⟨hy, hs⟩
-      · obtain ⟨z, hz, rfl⟩ := al _ (fun y h => (hx.same y h).1) hy; simpa [upd, idx, nth] using hx.same z hz
-      · rw [upd_out (by simpa using hy)]; exact hx.same y hs)
-    (fun y hy => by
-      rcases hy with ⟨rfl, hy⟩ | ⟨hy, hs⟩
-      · obtain ⟨z, hz, rfl⟩ := al _ (fun y h => (hx.small y h).1) hy; simpa [upd, idx, nth] using hx.small z hz
-      · rw [upd_out (by simpa using hy)]; exact hx.small y hs)
+  have hcx := hx.bind (ps := [(x, T)]) hm (kn' := kn.bindLet x v)
+    (hx.known.bindLet hx.cl ⟨k, h1⟩ (by simp [upd, idx, nth]) fun y hy => upd_out (by simpa using hy))
   obtain ⟨w, ⟨k', h3⟩, h4⟩ := hb hcx hr.2
   refine ⟨w, ?_, h4⟩
   simp only [tr]
@@ -253,7 +242,7 @@ theorem let_ok {x : String} {ty : Option Ty} {v b : Term} {T R : Ty} (hv : Good'
   rw [opn_tr hx.cl]
   exact h3
 
-theorem recOKL_iff {G : String → Prop} {as : List Term} : RecOKL G self i same small as ↔ ∀ a ∈ as, RecOK G self i same small a := by
+theorem recOKL_iff {G : String → Prop} {as : List Term} : RecOKL G gr kn as ↔ ∀ a ∈ as, RecOK G gr kn a := by
   clear hp hs hself hc
   induction as with
   | nil => simp [RecOKL]
@@ -306,11 +295,11 @@ theorem field_pick {l : TVars} {vs : List C} (hn : (l.map (·.1)).Nodup) (hm : M
         exact ih hn.2 hm.2 h
 
 omit hs hself hc in
-theorem arm_pick {d : Data} (hd : d ∈ p.allDatas) {args : List Ty} {k : Ctor} (hk : k ∈ d.ctors) {part : Prop} :
+theorem arm_pick {d : Data} (hd : d ∈ p.allDatas) {args : List Ty} {k : Ctor} (hk : k ∈ d.ctors) {s : Term} :
     {hdr : List (String × List (String × String))} → {bs : List Term} → {vss : List TVars} → armEnvs env d args hdr = some vss → hdr.length = bs.length →
-    (hdr.filter (·.1 == k.tag)).length = 1 → RecOKB (DefOK p) self i same small part hdr bs →
+    (hdr.filter (·.1 == k.tag)).length = 1 → RecOKB (DefOK p) gr kn s hdr bs →
     ∃ binds b vars, armT k.tag hdr bs = some (binds, b) ∧ bindFieldTys (ctorFields d k args) binds env.vars = some vars ∧ (vars, b) ∈ vss.zip bs ∧
-      RecOK (DefOK p) self i (fun x => x ∉ binds.map (·.2) ∧ same x) (fun x => (x ∈ binds.map (·.2) ∧ part) ∨ (x ∉ binds.map (·.2) ∧ small x)) b
+      RecOK (DefOK p) gr (kn.arm s (binds.map (·.2))) b
   | [], _, _, _, _, h, _ => by simp at h
   | _ :: _, [], _, _, h, _, _ => by simp at h
   | h :: hs, b :: bs, vss, ha, hl, hf, hr => by
@@ -335,8 +324,8 @@ theorem arm_pick {d : Data} (hd : d ∈ p.allDatas) {args : List Ty} {k : Ctor} 
       · cases ha
 
 theorem match_ok {s : Term} {hdr : List (String × List (String × String))} {bs : List Term} {vss : List TVars} {R : Ty}
-    (h : matchArms c env s hdr bs = some vss) (hx : Cx p N env θ δ same small) (hr : RecOK (DefOK p) self i same small (.mtch s hdr bs))
-    (hb : ∀ q ∈ vss.zip bs, ∀ {δ same small}, Cx p N { env with vars := q.1 } θ δ same small → RecOK (DefOK p) self i same small q.2 → Good' p δ q.2 R) :
+    (h : matchArms c env s hdr bs = some vss) (hx : Cx p gr V env θ δ kn) (hr : RecOK (DefOK p) gr kn (.mtch s hdr bs))
+    (hb : ∀ q ∈ vss.zip bs, ∀ {δ : String → C} {kn : Known}, Cx p gr V { env with vars := q.1 } θ δ kn → RecOK (DefOK p) gr kn q.2 → Good' p δ q.2 R) :
     Good' p δ (.mtch s hdr bs) R := by
   unfold matchArms at h
   split at h
@@ -352,7 +341,7 @@ theorem match_ok {s : Term} {hdr : List (String × List (String × String))} {bs
         simp only [substTy, substTyL_map] at hm
         obtain ⟨d', k, vs, hd', hk, rfl, hvs⟩ := (mem_data hp).1 hm
         rw [hd] at hd'; cases hd'
-        obtain ⟨binds, b, vars, e1, e2, e3, e4⟩ := arm_pick (self := self) hp hdm hk h hcond.1 (hcond.2 k hk) hr.2
+        obtain ⟨binds, b, vars, e1, e2, e3, e4⟩ := arm_pick hp hdm hk h hcond.1 (hcond.2 k hk) hr.2
         obtain ⟨ps, rfl, f2, f3⟩ := bindFieldTys_ok e2
         have hnd : ((sortF (ctorFields d k (args.map (substTy θ)))).map (·.1)).Nodup := by
           rw [← sortNames_eq]
@@ -384,12 +373,8 @@ theorem match_ok {s : Term} {hdr : List (String × List (String × String))} {bs
         have hum := (fieldsOf_mem g1).2
         have huv := memL_ev g2
         rw [← f2] at e4
-        have hcx := hx.bind g2 (same' := fun x => x ∉ ps.map (·.1) ∧ same x)
-          (small' := fun x => (x ∈ ps.map (·.1) ∧ alias (fun x => same x ∨ small x) s) ∨ (x ∉ ps.map (·.1) ∧ small x))
-          (fun x hy => by rw [upd_out (by simpa using hy.1)]; exact hx.same x hy.2)
-          (fun x hy => by
-            rcases hy with ⟨hy, hpart⟩ | ⟨hy, hsm⟩
-            · obtain ⟨j', hj⟩ := idx_some_mem (show x ∈ (ps.map (·.1)).reverse by simpa using hy)
+        have hcx := hx.bind g2 (kn' := kn.arm s (ps.map (·.1))) (hx.known.arm (fun x hy => upd_out (by simpa using hy)) fun hpart x hy => by
+              obtain ⟨j', hj⟩ := idx_some_mem (show x ∈ (ps.map (·.1)).reverse by simpa using hy)
               have hlt := idx_lt hj
               simp only [List.length_reverse, List.length_map] at hlt
               have hmu : nth us.reverse j' ∈ us := by
@@ -400,17 +385,13 @@ theorem match_ok {s : Term} {hdr : List (String × List (String × String))} {bs
               rw [e]
               refine ⟨huv _ hmu, ?_⟩
               have hsz := csize_mem (hum _ hmu)
-              cases s <;> simp only [alias] at hpart
+              cases s <;> simp only [Known.part, Bool.false_eq_true] at hpart
               next y =>
-              have hy : Ev p.sem (δ y) (δ y) 0 ∧ csize (δ y) ≤ N := by
-                rcases hpart with h | h
-                · exact hx.same y h
-                · have := hx.small y h; exact ⟨this.1, by omega⟩
+              have hy := hx.known.part_val hpart
               have := evals_val hy.1 ⟨j, hv⟩
               rw [← this] at hy
               simp only [csize] at hy
-              omega
-            · rw [upd_out (by simpa using hy)]; exact hx.small x hsm)
+              omega)
         obtain ⟨w, ⟨j', h1⟩, h2⟩ := hb _ e3 hcx e4
         refine ⟨w, ?_, h2⟩
         simp only [tr]
@@ -420,7 +401,7 @@ theorem match_ok {s : Term} {hdr : List (String × List (String × String))} {bs
     · cases h
   · cases h
 
-theorem synthArms_ok {out T : Ty} {vss : List TVars} {bs : List Term} (h : synthArms c env out vss bs = some T) (θ : String → Option Ty) :
+theorem synthArms_ok {out T : Ty} {vss : List TVars} {bs : List Term} (h : synthArms c env out vss bs = some T) (hpe : env.prog = p) (θ : String → Option Ty) :
     (∀ v, Mem p (substTy θ out) v → Mem p (substTy θ T) v) ∧
     ∀ q ∈ vss.zip bs, ∃ t, c.synth { env with vars := q.1 } q.2 = some t ∧ ∀ v, Mem p (substTy θ t) v → Mem p (substTy θ T) v := by
   induction vss generalizing out bs with
@@ -434,7 +415,7 @@ theorem synthArms_ok {out T : Ty} {vss : List TVars} {bs : List Term} (h : synth
         split at h
         · next out' ho =>
           obtain ⟨h1, h2⟩ := ih h
-          have hj := fun v => join_sound hp ho θ (v := v)
+          have hj := fun v => join_sound hp (hpe ▸ ho) θ (v := v)
           refine ⟨fun v hv => h1 v ((hj v).1 hv), fun q hq => ?_⟩
           simp only [List.zip_cons_cons, List.mem_cons] at hq
           rcases hq with rfl | hq
@@ -467,7 +448,7 @@ theorem prim_ok {o : Op} {as : List Term} {vs : List C} {v : C} (h : EvalsL p.se
 theorem app_type {f : Term} {as : List Term} {T : Ty}
     (h : (match c.synth env f with
       | some (.fn ps r) => applyParams c env [] ps r as none
-      | _ => none) = some T) (hx : Cx p N env θ δ same small) (hf : RecOK (DefOK p) self i same small f) (hr : RecOKL (DefOK p) self i same small as) :
+      | _ => none) = some T) (hx : Cx p gr V env θ δ kn) (hf : RecOK (DefOK p) gr kn f) (hr : RecOKL (DefOK p) gr kn as) :
     Good' p δ (.app f as) (substTy θ T) := by
   split at h
   · next ps r hft =>
@@ -484,9 +465,39 @@ theorem app_type {f : Term} {as : List Term} {T : Ty}
     · cases h
   · cases h
 
+omit hp hs hself hc in
+/-- A call that shrinks, with arguments of the parameter types, is on a smaller value. -/
+theorem shrinks_val {f : String} {d : Def} {ps : List (String × Ty)} {as : List Term} {vs : List C} {θ' : String → Option Ty} (hx : Cx p gr V env θ δ kn)
+    (hd : p.defOf f = some d) (hps : d.params = some ps) (h : kn.shrinks gr f as = true) (he : EvalsL p.sem (trL [] δ as) vs)
+    (hm : MemL p (ps.map fun q => substTy θ' q.2) vs) : ∃ j, gr.pick f = some j ∧ j < vs.length ∧ csize (nth vs j) < csize V := by
+  unfold Known.shrinks at h
+  rw [hx.group, hd] at h
+  split at h
+  · next j d' hj hd' =>
+    cases hd'
+    simp only [hps, Bool.and_eq_true] at h
+    obtain ⟨_, h⟩ := h
+    split at h
+    · next q a hq ha =>
+      obtain ⟨u, hu, hev⟩ := (evalsL_all2.1 he).get? (i := j) (a := tr [] δ a) (by rw [trL_eq_map, List.getElem?_map, ha]; rfl)
+      have hn : nth vs j = u := by simp [nth, List.getD_eq_getElem?_getD, hu]
+      refine ⟨j, hj, by rw [List.getElem?_eq_some_iff] at hu; exact hu.1, ?_⟩
+      rw [hn]
+      rw [Bool.or_eq_true] at h
+      rcases h with h | h
+      · exact (hx.known.small_val hx.cl h hev).2
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨u', hu', hmu⟩ := All2.get? hm (i := j) (a := substTy θ' q.2) (by rw [List.getElem?_map, hq]; rfl)
+        rw [hu] at hu'; cases hu'
+        rw [h.1] at hmu
+        obtain ⟨m, rfl⟩ := mem_int.1 hmu
+        exact hx.known.below hx.cl h.2 hev
+    · cases h
+  · cases h
+
 theorem app_def {g : String} {d : Def} {ps : List (String × Ty)} {as : List Term} {T : Ty} (hd : p.defOf g = some d) (hps : d.params = some ps)
-    (h : applyParams c env d.tparams (ps.map (·.2)) d.result as (some g) = some T) (hx : Cx p N env θ δ same small)
-    (hr : RecOK (DefOK p) self i same small (.app (.ref g) as)) : Good' p δ (.app (.ref g) as) (substTy θ T) := by
+    (h : applyParams c env d.tparams (ps.map (·.2)) d.result as (some g) = some T) (hx : Cx p gr V env θ δ kn)
+    (hr : RecOK (DefOK p) gr kn (.app (.ref g) as)) : Good' p δ (.app (.ref g) as) (substTy θ T) := by
   have w1 : ∀ t ∈ ps.map (·.2), wfTy p d.tparams t = true := by
     intro t ht
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 ht
@@ -494,23 +505,15 @@ theorem app_def {g : String} {d : Def} {ps : List (String × Ty)} {as : List Ter
   obtain ⟨θ', vs, e1, e2, e3, e4, _⟩ := applyParams_ok hp hs hself hc h hx hr.2 fun _ => ⟨w1, hs.result hd⟩
   have e2' : MemL p (ps.map fun q => substTy θ' q.2) vs := by simpa [List.map_map, Function.comp_def] using e2
   have hrun : Runs p (.ref g) vs (substTy θ' d.result) := by
-    rcases hr.1 with hg | ⟨rfl, x, hax, hsm⟩
+    rcases hr.1 with hg | hsm
     · have := hg d hd θ' (e4 g rfl)
       simp only [hps] at this
       exact this vs e2'
-    · rcases hself with rfl | ⟨d', ps', hd', hps', hrun⟩
-      · exact absurd (hx.small x hsm).2 (by omega)
+    · obtain ⟨j, hj, hlt, hsz⟩ := shrinks_val hx hd hps hsm e1 e2'
+      obtain ⟨d', ps', hd', hps', hrun⟩ := hself g j hj
       rw [hd] at hd'; cases hd'
       rw [hps] at hps'; cases hps'
-      have ha := evalsL_all2.1 e1
-      have : (trL [] δ as)[i]? = some (δ x) := by rw [trL_eq_map, List.getElem?_map, hax]; rfl
-      obtain ⟨u, hu, hev⟩ := ha.get? this
-      have hxv := hx.small x hsm
-      have := evals_val hxv.1 hev
-      subst this
-      have hlt : i < vs.length := by
-        rw [List.getElem?_eq_some_iff] at hu; exact hu.1
-      exact hrun θ' (e4 _ rfl) vs e2' (by simpa [nth, List.getD_eq_getElem?_getD, hu] using hxv.2) hlt
+      exact hrun θ' (e4 _ rfl) vs e2' hsz hlt
   obtain ⟨b, w, e5, e6, e7⟩ := hrun
   rw [e3]
   refine ⟨w, evals_app ⟨0, .func (x := (ps.length, tr (ps.map (·.1)).reverse C.fv d.body)) ?_⟩ e1 e5 e6, e7⟩
@@ -551,7 +554,7 @@ theorem fieldsT_pick {fs : TVars} {ns : List String} {as args : List Term} {vs :
         | tail _ hn => exact ih h2 he.2 hm.2 hn
     · cases h
 
-theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : Cx p N env θ δ same small) (hr : RecOK (DefOK p) self i same small t) :
+theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : Cx p gr V env θ δ kn) (hr : RecOK (DefOK p) gr kn t) :
     Good' p δ t (substTy θ T) := by
   cases t with
   | var x =>
@@ -560,6 +563,7 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
   | int j => simp only [synthStep] at h; cases h; exact ⟨_, ⟨0, .int j⟩, mem_int.2 ⟨_, rfl⟩⟩
   | bool j => simp only [synthStep] at h; cases h; exact ⟨_, ⟨0, .bool j⟩, mem_bool.2 ⟨_, rfl⟩⟩
   | str j => simp only [synthStep] at h; cases h; exact ⟨_, ⟨0, .str j⟩, mem_str.2 ⟨_, rfl⟩⟩
+  | num j => simp only [synthStep] at h; cases h; exact ⟨_, ⟨0, .num j⟩, mem_num.2 ⟨_, rfl⟩⟩
   | ref f =>
     simp only [synthStep, hx.prog] at h
     cases hd : p.defOf f with
@@ -608,20 +612,20 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
       · next s t hs' ht =>
         obtain ⟨v, e1, e2⟩ := hc.check hq hx hr.1
         obtain ⟨b', rfl⟩ := mem_bool.1 e2
-        have hj := fun v => join_sound hp h θ (v := v)
+        have hj := fun v => join_sound hp (hx.prog ▸ h) θ (v := v)
         cases b' with
-        | true => obtain ⟨w, e3, e4⟩ := hc.synth hs' hx hr.2.1; exact ⟨w, evals_ite.2 (.inl ⟨e1, e3⟩), (hj w).1 e4⟩
-        | false => obtain ⟨w, e3, e4⟩ := hc.synth ht hx hr.2.2; exact ⟨w, evals_ite.2 (.inr ⟨e1, e3⟩), (hj w).2 e4⟩
+        | true => obtain ⟨w, e3, e4⟩ := hc.synth hs' (hx.fact e1) hr.2.1; exact ⟨w, evals_ite.2 (.inl ⟨e1, e3⟩), (hj w).1 e4⟩
+        | false => obtain ⟨w, e3, e4⟩ := hc.synth ht (hx.fact (show Tru p.sem δ (.prim .not [q]) from evals_not.2 ⟨false, e1, rfl⟩)) hr.2.2; exact ⟨w, evals_ite.2 (.inr ⟨e1, e3⟩), (hj w).2 e4⟩
       · cases h
     · cases h
   | mtch s hdr bs =>
     simp only [synthStep] at h
     split at h
     · next vss hv =>
-      have ha := (synthArms_ok hp hs hself hc h θ).2
+      have ha := (synthArms_ok hp hs hself hc h hx.prog θ).2
       refine match_ok hp hs hself hc hv hx hr fun q hq => ?_
       obtain ⟨t, h1, h2⟩ := ha q hq
-      intro δ same small hcx hrec
+      intro δ kn hcx hrec
       obtain ⟨w, e1, e2⟩ := hc.synth h1 hcx hrec
       exact ⟨w, e1, h2 w e2⟩
     · cases h
@@ -640,13 +644,14 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
           | _ => none) = some T → (∀ d ps, p.defOf g = some d → d.params = some ps → False) → Good' p δ (.app (.ref g) as) (substTy θ T) := by
         intro T h hno
         refine app_type hp hs hself hc h hx ?_ hr.2
-        rcases hr.1 with hg | ⟨rfl, h'⟩
+        rcases hr.1 with hg | h'
         · exact hg
-        · next h' =>
-          obtain ⟨x, _, hsm⟩ := h'
-          rcases hself with rfl | ⟨d, ps, hd, hps, _⟩
-          · exact absurd (hx.small x hsm).2 (by omega)
-          · exact (hno d ps hd hps).elim
+        · unfold Known.shrinks at h'
+          split at h'
+          · next j _ hj _ =>
+            obtain ⟨d, ps, hd, hps, _⟩ := hself g j hj
+            exact (hno d ps hd hps).elim
+          · cases h'
       cases hd : p.defOf g with
       | none => simp only [hd] at h; exact viaT h (by simp [hd])
       | some d =>
@@ -655,7 +660,7 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
         | none => simp only [hps] at h; exact viaT h fun d' ps' hd' hps' => by rw [hd] at hd'; cases hd'; rw [hps] at hps'; cases hps'
         | some ps => simp only [hps] at h; exact app_def hp hs hself hc hd hps h hx hr
     · next hne =>
-      have hr' : RecOK (DefOK p) self i same small f ∧ RecOKL (DefOK p) self i same small as := by
+      have hr' : RecOK (DefOK p) gr kn f ∧ RecOKL (DefOK p) gr kn as := by
         cases f <;> first | exact hr | exact (hne _ rfl).elim
       exact app_type hp hs hself hc h hx hr'.1 hr'.2
   | ctor t ns as =>
@@ -665,7 +670,7 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
       have hmem : (d, k) ∈ findCtors p t ns := by rw [hfc]; simp
       unfold findCtors at hmem
       simp only [List.mem_flatMap, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq, Prod.mk.injEq] at hmem
-      obtain ⟨d', hd', k', ⟨hk, rfl, hsn⟩, rfl, rfl⟩ := hmem
+      obtain ⟨d', hd', k', ⟨hk, ⟨rfl, _⟩, hsn⟩, rfl, rfl⟩ := hmem
       have hdm : d' ∈ p.allDatas := by
         split at hd'
         · simp only [List.mem_singleton] at hd'; subst hd'; exact List.mem_cons_self
@@ -706,7 +711,7 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
           have hl : ns.length = as.length := by simpa using hl
           split at h
           · next args hargs =>
-            have hra : RecOKL (DefOK p) self i same small args := (recOKL_iff hp hs hself hc).2 fun a ha => (recOKL_iff hp hs hself hc).1 hr a (fieldsT_mem hargs a ha)
+            have hra : RecOKL (DefOK p) gr kn args := (recOKL_iff hp hs hself hc).2 fun a ha => (recOKL_iff hp hs hself hc).1 hr a (fieldsT_mem hargs a ha)
             have w1 : ∀ t ∈ k'.fields.map (·.2), wfTy p d'.tparams t = true := by
               intro t ht; obtain ⟨f, hf, rfl⟩ := List.mem_map.1 ht; exact hp.wf d' hdm k' hk f hf
             have w2 : wfTy p d'.tparams (.data d'.name (d'.tparams.map .tvar)) = true := by
@@ -753,18 +758,17 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
     · cases h
   | prim o as =>
     simp only [synthStep] at h
-    have two : ∀ {a b : Term} {S U : Ty}, as = [a, b] → (c.check env a S && c.check env b U) = true → ∃ x y, EvalsL p.sem (trL [] δ [a, b]) [x, y] ∧ Mem p (substTy θ S) x ∧ Mem p (substTy θ U) y := by
-      rintro a b S U rfl hab
-      simp only [Bool.and_eq_true] at hab
-      obtain ⟨x, e1, e2⟩ := hc.check hab.1 hx hr.1
-      obtain ⟨y, e3, e4⟩ := hc.check hab.2 hx hr.2.1
+    have two : ∀ {a b : Term} {S U : Ty}, Good' p δ a S → Good' p δ b U → ∃ x y, EvalsL p.sem (trL [] δ [a, b]) [x, y] ∧ Mem p S x ∧ Mem p U y := by
+      rintro a b S U ⟨x, e1, e2⟩ ⟨y, e3, e4⟩
       exact ⟨x, y, evalsL_cons.2 ⟨_, _, rfl, e1, evalsL_cons.2 ⟨_, _, rfl, e3, evalsL_nil.2 rfl⟩⟩, e2, e4⟩
-    have one : ∀ {a : Term} {S : Ty}, as = [a] → c.check env a S = true → ∃ x, EvalsL p.sem (trL [] δ [a]) [x] ∧ Mem p (substTy θ S) x := by
-      rintro a S rfl hab
-      obtain ⟨x, e1, e2⟩ := hc.check hab hx hr.1
+    have one : ∀ {a : Term} {S : Ty}, Good' p δ a S → ∃ x, EvalsL p.sem (trL [] δ [a]) [x] ∧ Mem p S x := by
+      rintro a S ⟨x, e1, e2⟩
       exact ⟨x, evalsL_cons.2 ⟨_, _, rfl, e1, evalsL_nil.2 rfl⟩, e2⟩
+    have big : ∀ {a : Term}, (match c.synth env a with
+        | some s => assignable env.prog s .int
+        | none => false) = true → RecOK (DefOK p) gr kn a → Good' p δ a .int := fun h hr => viaSynth_ok (T := .int) hp hs hself hc h hx hr
     have eqs : ∀ {a b : Term}, as = [a, b] → o.canon = .eq → (match c.synth env a, c.synth env b with
-        | some s, some t => match join s t with
+        | some s, some t => match join env.prog s t with
           | some u => if (o == .eqPrim && !(u == .int || u == .bool || u == .str || u == .never)) || !env.comparable u then none else some Ty.bool
           | none => none
         | _, _ => none) = some T → Good' p δ (.prim o as) (substTy θ T) := by
@@ -784,50 +788,55 @@ theorem synthStep_ok {t : Term} {T : Ty} (h : synthStep c env t = some T) (hx : 
               rcases hcmp.2.2 with h | h
               · exact hasFn_subst (hx.nofn h) _ hcmp.2.1
               · rw [subst_novar _ h]; exact hcmp.2.1
-            obtain ⟨r, hr'⟩ := veq_total hp ((join_sound hp hu θ).1 e2) y ((join_sound hp hu θ).2 e4) hnf
+            obtain ⟨r, hr'⟩ := veq_total hp ((join_sound hp (hx.prog ▸ hu) θ).1 e2) y ((join_sound hp (hx.prog ▸ hu) θ).2 e4) hnf
             exact ⟨.bool r, prim_ok (evalsL_cons.2 ⟨_, _, rfl, e1, evalsL_cons.2 ⟨_, _, rfl, e3, evalsL_nil.2 rfl⟩⟩) (by rw [ho]; simp [primSem, hr']), mem_bool.2 ⟨_, rfl⟩⟩
         · cases h
       · cases h
     split at h
-    case h_9 | h_10 => exact eqs rfl rfl h
-    case h_4 | h_7 =>
-      split at h
-      · next hab =>
-        cases h
-        obtain ⟨x, e1, e2⟩ := one rfl hab
-        first
-          | (obtain ⟨j, rfl⟩ := mem_int.1 e2; exact ⟨_, prim_ok e1 rfl, mem_int.2 ⟨_, rfl⟩⟩)
-          | (obtain ⟨j, rfl⟩ := mem_bool.1 e2; exact ⟨_, prim_ok e1 rfl, mem_bool.2 ⟨_, rfl⟩⟩)
+    case h_12 | h_13 => exact eqs rfl rfl h
+    case h_4 | h_7 | h_9 =>
+      simp only [Option.ite_none_right_eq_some] at h
+      obtain ⟨hab, h⟩ := h
       · cases h
-    case h_11 => cases h
-    all_goals
-      split at h
-      · next hab =>
-        cases h
-        obtain ⟨x, y, e1, e2, e3⟩ := two rfl hab
         first
-          | (obtain ⟨j, rfl⟩ := mem_int.1 e2; obtain ⟨j', rfl⟩ := mem_int.1 e3
+          | (obtain ⟨x, e1, e2⟩ := one (big hab hr.1); obtain ⟨j, rfl⟩ := mem_int.1 e2; exact ⟨_, prim_ok e1 rfl, mem_int.2 ⟨_, rfl⟩⟩)
+          | (obtain ⟨x, e1, e2⟩ := one (hc.check hab hx hr.1); obtain ⟨j, rfl⟩ := mem_bool.1 e2; exact ⟨_, prim_ok e1 rfl, mem_bool.2 ⟨_, rfl⟩⟩)
+          | (obtain ⟨x, e1, e2⟩ := one (hc.check hab hx hr.1); obtain ⟨j, rfl⟩ := mem_num.1 e2; exact ⟨_, prim_ok e1 rfl, mem_num.2 ⟨_, rfl⟩⟩)
+    case h_14 => cases h
+    all_goals
+      simp only [Option.ite_none_right_eq_some] at h
+      obtain ⟨hab, h⟩ := h
+      · cases h
+        simp only [Bool.and_eq_true] at hab
+        first
+          | (obtain ⟨x, y, e1, e2, e3⟩ := two (big hab.1 hr.1) (big hab.2 hr.2.1)
+             obtain ⟨j, rfl⟩ := mem_int.1 e2; obtain ⟨j', rfl⟩ := mem_int.1 e3
              first
                | exact ⟨_, prim_ok e1 rfl, mem_int.2 ⟨_, rfl⟩⟩
                | exact ⟨_, prim_ok e1 rfl, mem_bool.2 ⟨_, rfl⟩⟩)
-          | (obtain ⟨j, rfl⟩ := mem_str.1 e2; obtain ⟨j', rfl⟩ := mem_str.1 e3; exact ⟨_, prim_ok e1 rfl, mem_str.2 ⟨_, rfl⟩⟩)
-      · cases h
+          | (obtain ⟨x, y, e1, e2, e3⟩ := two (hc.check hab.1 hx hr.1) (hc.check hab.2 hx hr.2.1)
+             first
+               | (obtain ⟨j, rfl⟩ := mem_str.1 e2; obtain ⟨j', rfl⟩ := mem_str.1 e3; exact ⟨_, prim_ok e1 rfl, mem_str.2 ⟨_, rfl⟩⟩)
+               | (obtain ⟨j, rfl⟩ := mem_num.1 e2; obtain ⟨j', rfl⟩ := mem_num.1 e3
+                  first
+                    | exact ⟨_, prim_ok e1 rfl, mem_num.2 ⟨_, rfl⟩⟩
+                    | exact ⟨_, prim_ok e1 rfl, mem_bool.2 ⟨_, rfl⟩⟩))
 
-theorem checkStep_ok {t : Term} {T : Ty} (h : checkStep c env t T = true) (hx : Cx p N env θ δ same small) (hr : RecOK (DefOK p) self i same small t) :
+theorem checkStep_ok {t : Term} {T : Ty} (h : checkStep c env t T = true) (hx : Cx p gr V env θ δ kn) (hr : RecOK (DefOK p) gr kn t) :
     Good' p δ t (substTy θ T) := by
   cases t with
-  | var | int | bool | str | ref | app | prim => exact viaSynth_ok hp hs hself hc h hx hr
+  | var | int | bool | str | num | ref | app | prim => exact viaSynth_ok hp hs hself hc h hx hr
   | ite q a b =>
     simp only [checkStep, Bool.and_eq_true] at h
     obtain ⟨v, e1, e2⟩ := hc.check h.1.1 hx hr.1
     obtain ⟨b', rfl⟩ := mem_bool.1 e2
     cases b' with
-    | true => obtain ⟨w, e3, e4⟩ := hc.check h.1.2 hx hr.2.1; exact ⟨w, evals_ite.2 (.inl ⟨e1, e3⟩), e4⟩
-    | false => obtain ⟨w, e3, e4⟩ := hc.check h.2 hx hr.2.2; exact ⟨w, evals_ite.2 (.inr ⟨e1, e3⟩), e4⟩
+    | true => obtain ⟨w, e3, e4⟩ := hc.check h.1.2 (hx.fact e1) hr.2.1; exact ⟨w, evals_ite.2 (.inl ⟨e1, e3⟩), e4⟩
+    | false => obtain ⟨w, e3, e4⟩ := hc.check h.2 (hx.fact (show Tru p.sem δ (.prim .not [q]) from evals_not.2 ⟨false, e1, rfl⟩)) hr.2.2; exact ⟨w, evals_ite.2 (.inr ⟨e1, e3⟩), e4⟩
   | mtch s hdr bs =>
     simp only [checkStep] at h
     split at h
-    · next vss hv => exact match_ok hp hs hself hc hv hx hr fun q hq _ _ _ hcx hrec => hc.check (checkArms_ok hp hs hself hc h q hq) hcx hrec
+    · next vss hv => exact match_ok hp hs hself hc hv hx hr fun q hq _ _ hcx hrec => hc.check (checkArms_ok hp hs hself hc h q hq) hcx hrec
     · cases h
   | lett x ty v b =>
     simp only [checkStep] at h
@@ -858,7 +867,7 @@ theorem checkStep_ok {t : Term} {T : Ty} (h : checkStep c env t T = true) (hx : 
             | nil => exact ha.elim
             | cons t ts => cases us with
               | nil => exact hu.elim
-              | cons u us => exact ⟨hu.1.sub hp (assign_inst θ _ _ ha.1), ih us hu.2 ts ha.2⟩
+              | cons u us => exact ⟨hu.1.sub hp (assign_inst θ _ _ (hx.prog ▸ ha.1)), ih us hu.2 ts ha.2⟩
         exact hc.check h.2 (hx.lam hsub) hr
       · exact viaSynth_ok hp hs hself hc h hx hr
     · exact viaSynth_ok hp hs hself hc h hx hr
@@ -886,10 +895,10 @@ theorem checkStep_ok {t : Term} {T : Ty} (h : checkStep c env t T = true) (hx : 
 end
 
 /-- **Soundness of the type checker.** -/
-theorem tc_ok (hp : p.Datas) (hs : p.Sigs) (hself : SelfOK p self i N) : ∀ g, COK p self i N (tc g)
+theorem tc_ok (hp : p.Datas) (hs : p.Sigs) (hself : SelfOK p gr (csize V)) : ∀ g, COK p gr V (tc g)
   | 0 => { synth := by (intro _ _ _ h; cases h), check := by (intro _ _ _ h; cases h) }
   | g + 1 =>
-    { synth := by intro _ _ _ h _ _ _ _ hx hr; exact synthStep_ok hp hs hself (tc_ok hp hs hself g) h hx hr
-      check := by intro _ _ _ h _ _ _ _ hx hr; exact checkStep_ok hp hs hself (tc_ok hp hs hself g) h hx hr }
+    { synth := by intro _ _ _ h _ _ _ hx hr; exact synthStep_ok hp hs hself (tc_ok hp hs hself g) h hx hr
+      check := by intro _ _ _ h _ _ _ hx hr; exact checkStep_ok hp hs hself (tc_ok hp hs hself g) h hx hr }
 
 end TsProof

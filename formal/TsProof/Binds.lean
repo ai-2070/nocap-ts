@@ -353,7 +353,7 @@ theorem freeIn_and {A B : String → Prop} : (t : Term) → FreeIn A t → FreeI
   intro t h1 h2
   cases t with
   | var => exact ⟨h1, h2⟩
-  | ref | int | bool | str => trivial
+  | ref | int | bool | str | num => trivial
   | ctor _ _ as => exact freeInL_and as h1 h2
   | lam ps b => exact FreeIn.mono (fun x hx => by rcases hx with ⟨h | h, h' | h'⟩ <;> first | exact .inl h | exact .inl h' | exact .inr ⟨h, h'⟩) b (freeIn_and b h1 h2)
   | app f as => exact ⟨freeIn_and f h1.1 h2.1, freeInL_and as h1.2 h2.2⟩

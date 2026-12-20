@@ -61,6 +61,7 @@ theorem evals_prim {o es v} : Evals P (.prim o es) v ↔ ∃ vs, EvalsL P es vs 
 theorem evals_int {i v} : Evals P (.int i) v ↔ v = .int i := ⟨fun ⟨_, h⟩ => by cases h; rfl, by rintro rfl; exact ⟨_, .int i⟩⟩
 theorem evals_bool {i v} : Evals P (.bool i) v ↔ v = .bool i := ⟨fun ⟨_, h⟩ => by cases h; rfl, by rintro rfl; exact ⟨_, .bool i⟩⟩
 theorem evals_str {i v} : Evals P (.str i) v ↔ v = .str i := ⟨fun ⟨_, h⟩ => by cases h; rfl, by rintro rfl; exact ⟨_, .str i⟩⟩
+theorem evals_num {i v} : Evals P (.num i) v ↔ v = .num i := ⟨fun ⟨_, h⟩ => by cases h; rfl, by rintro rfl; exact ⟨_, .num i⟩⟩
 theorem evals_ite {c a b v} : Evals P (.ite c a b) v ↔ (Evals P c (.bool true) ∧ Evals P a v) ∨ (Evals P c (.bool false) ∧ Evals P b v) := by
   constructor
   · rintro ⟨_, h⟩; cases h with
@@ -94,14 +95,15 @@ theorem evals_eq {a b v} : Evals P (.prim .eq [a, b]) v ↔ ∃ x y r, Evals P a
     exact ⟨[x, y], evalsL_cons.2 ⟨_, _, rfl, h1, evalsL_cons.2 ⟨_, _, rfl, h2, evalsL_nil.2 rfl⟩⟩, by simp [primSem, hr]⟩
 
 /-- A term whose only values are literals is refined by any term with the same values. -/
-theorem Le.lits {e e'} (h : ∀ v, Evals P e v → Evals P e' v ∧ ((∃ i, v = .int i) ∨ (∃ b, v = .bool b) ∨ ∃ s, v = .str s)) : Le P e e' :=
+theorem Le.lits {e e'} (h : ∀ v, Evals P e v → Evals P e' v ∧ ((∃ i, v = .int i) ∨ (∃ b, v = .bool b) ∨ (∃ s, v = .str s) ∨ ∃ n, v = .num n)) : Le P e e' :=
   Le.of_ev fun v k hv => by
     obtain ⟨⟨j, h1⟩, h2⟩ := h v ⟨k, hv⟩
     refine ⟨v, j, h1, fun n => ?_⟩
-    rcases h2 with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
+    rcases h2 with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact .int _
     · exact .bool _
     · exact .str _
+    · exact .num _
 
 mutual
 /-- Values that are equal are the same. -/
@@ -209,10 +211,10 @@ theorem conjs_tru : (t : Term) → Tru P ρ t → ∀ c ∈ conjs t, Tru P ρ c
       · exact conjs_tru c h1 d hd
       · exact conjs_tru a h2 d hd
     · rw [evals_bool] at h2; cases h2
-  | .ite _ _ (.bool true), h | .ite _ _ (.var _), h | .ite _ _ (.ref _), h | .ite _ _ (.int _), h | .ite _ _ (.str _), h
+  | .ite _ _ (.bool true), h | .ite _ _ (.var _), h | .ite _ _ (.ref _), h | .ite _ _ (.int _), h | .ite _ _ (.str _), h | .ite _ _ (.num _), h
   | .ite _ _ (.ctor ..), h | .ite _ _ (.lam ..), h | .ite _ _ (.app ..), h | .ite _ _ (.prim ..), h | .ite _ _ (.ite ..), h
   | .ite _ _ (.mtch ..), h | .ite _ _ (.lett ..), h
-  | .var _, h | .ref _, h | .int _, h | .bool _, h | .str _, h | .ctor .., h | .lam .., h | .app .., h | .prim .., h
+  | .var _, h | .ref _, h | .int _, h | .bool _, h | .str _, h | .num _, h | .ctor .., h | .lam .., h | .app .., h | .prim .., h
   | .mtch .., h | .lett .., h => by
     intro d hd; simp [conjs] at hd; subst hd; exact h
 
@@ -223,10 +225,10 @@ theorem conjs_free {A : String → Prop} : (t : Term) → FreeIn A t → ∀ c �
     rcases hd with hd | hd
     · exact conjs_free c h.1 d hd
     · exact conjs_free a h.2.1 d hd
-  | .ite _ _ (.bool true), h | .ite _ _ (.var _), h | .ite _ _ (.ref _), h | .ite _ _ (.int _), h | .ite _ _ (.str _), h
+  | .ite _ _ (.bool true), h | .ite _ _ (.var _), h | .ite _ _ (.ref _), h | .ite _ _ (.int _), h | .ite _ _ (.str _), h | .ite _ _ (.num _), h
   | .ite _ _ (.ctor ..), h | .ite _ _ (.lam ..), h | .ite _ _ (.app ..), h | .ite _ _ (.prim ..), h | .ite _ _ (.ite ..), h
   | .ite _ _ (.mtch ..), h | .ite _ _ (.lett ..), h
-  | .var _, h | .ref _, h | .int _, h | .bool _, h | .str _, h | .ctor .., h | .lam .., h | .app .., h | .prim .., h
+  | .var _, h | .ref _, h | .int _, h | .bool _, h | .str _, h | .num _, h | .ctor .., h | .lam .., h | .app .., h | .prim .., h
   | .mtch .., h | .lett .., h => by
     intro d hd; simp [conjs] at hd; subst hd; exact h
 
@@ -367,6 +369,7 @@ theorem conjAll_ok : (ps : List Term) → (xs : List Bool) → ps.length = xs.le
 
 theorem keyEq_int {i j : Int} : keyEq (.int i) (.int j) = (i == j) := rfl
 theorem keyEq_bool {i j : Bool} : keyEq (.bool i) (.bool j) = (i == j) := rfl
+theorem keyEq_num {i j : Num} : keyEq (.num i) (.num j) = (i == j) := rfl
 theorem keyEq_str {i j : JStr} : keyEq (.str i) (.str j) = (i == j) := rfl
 
 theorem eqStuck_ok {rs : Rules} (h : RulesOK P ρ rs) {a b : Term} {r : Bool}
@@ -411,6 +414,8 @@ theorem eqCore_ok (hρ : ClE ρ) {rs : Rules} (h : RulesOK P ρ rs) : (a b : Ter
     rw [keyEq_bool] at hk; simp only [veq, hk] at h4; cases h4; exact evals_bool.2 rfl
   · simp only [tr, evals_str] at h2 h3; subst h2; subst h3
     rw [keyEq_str] at hk; simp only [veq, hk] at h4; cases h4; exact evals_bool.2 rfl
+  · simp only [tr, evals_num] at h2 h3; subst h2; subst h3
+    rw [keyEq_num] at hk; simp only [veq, hk] at h4; cases h4; exact evals_bool.2 rfl
   · next t ns as u ms bs =>
     split
     · next htu =>
@@ -444,6 +449,8 @@ theorem eqCore_ok (hρ : ClE ρ) {rs : Rules} (h : RulesOK P ρ rs) : (a b : Ter
       obtain ⟨vs, rfl, _⟩ := evals_ctor h2
       obtain ⟨ws, rfl, _⟩ := evals_ctor h3
       simp only [veq, htu, ite_false] at h4; cases h4; exact evals_bool.2 rfl
+  · exact (rule_le hρ h _).bool (by simpa [tr, trL, Op.canon] using he')
+  · exact (rule_le hρ h _).bool (by simpa [tr, trL, Op.canon] using he')
   · exact (rule_le hρ h _).bool (by simpa [tr, trL, Op.canon] using he')
   · exact (rule_le hρ h _).bool (by simpa [tr, trL, Op.canon] using he')
   · exact (rule_le hρ h _).bool (by simpa [tr, trL, Op.canon] using he')
@@ -555,6 +562,7 @@ theorem eqCore_free {A} {rs : Rules} (h : RulesFree A rs) : (a b : Term) → Fre
   · trivial
   · trivial
   · trivial
+  · trivial
   · next t ns as u ms bs =>
     split
     · split
@@ -566,6 +574,8 @@ theorem eqCore_free {A} {rs : Rules} (h : RulesFree A rs) : (a b : Term) → Fre
         · trivial
       · exact ⟨ha, hb, trivial⟩
     · trivial
+  · exact rule_free h ⟨ha, hb, trivial⟩
+  · exact rule_free h ⟨ha, hb, trivial⟩
   · exact rule_free h ⟨ha, hb, trivial⟩
   · exact rule_free h ⟨ha, hb, trivial⟩
   · exact rule_free h ⟨ha, hb, trivial⟩
@@ -649,15 +659,23 @@ theorem primN_le (hρ : ClE ρ) {rs : Rules} (h : RulesOK P ρ rs) (o : Op) (as 
     refine Le.lits fun v hv => ?_
     obtain ⟨_, _, r, _, _, _, rfl⟩ := evals_eq.1 hv
     exact ⟨eqN_ok hρ h _ _ hv, .inr (.inl ⟨_, rfl⟩)⟩
-  case h_11 => exact rule_le hρ h (.prim _ _)
+  case h_14 => exact rule_le hρ h (.prim _ _)
+  case h_11 =>
+    refine Le.lits fun v hv => ?_
+    obtain ⟨vs, h1, h2⟩ := evals_prim.1 hv
+    obtain ⟨x, _, rfl, h3, h4⟩ := evalsL_cons.1 h1
+    simp only [trL, evalsL_nil] at h4; subst h4
+    simp only [tr, evals_num] at h3; subst h3
+    cases h2; exact ⟨evals_num.2 rfl, .inr (.inr (.inr ⟨_, rfl⟩))⟩
   all_goals
     refine Le.lits fun v hv => ?_
     obtain ⟨x, y, h1, h2, h3⟩ := lit2 hv
-    simp only [tr, evals_int, evals_str] at h1 h2; subst h1; subst h2
+    simp only [tr, evals_int, evals_str, evals_num] at h1 h2; subst h1; subst h2
     cases h3
     first
       | exact ⟨evals_int.2 rfl, .inl ⟨_, rfl⟩⟩
       | exact ⟨evals_bool.2 rfl, .inr (.inl ⟨_, rfl⟩)⟩
-      | exact ⟨evals_str.2 rfl, .inr (.inr ⟨_, rfl⟩)⟩
+      | exact ⟨evals_str.2 rfl, .inr (.inr (.inl ⟨_, rfl⟩))⟩
+      | exact ⟨evals_num.2 rfl, .inr (.inr (.inr ⟨_, rfl⟩))⟩
 
 end TsProof

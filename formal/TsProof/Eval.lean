@@ -26,6 +26,7 @@ def veq : C → C → Option Bool
   | .int a, .int b => some (a == b)
   | .bool a, .bool b => some (a == b)
   | .str a, .str b => some (a == b)
+  | .num a, .num b => some (a == b)
   | .ctor t ns as, .ctor u ms bs =>
     if t = u then (if ns = ms then veqL as bs else none) else some false
   | _, _ => none
@@ -48,6 +49,9 @@ def primSem : Op → List C → Option C
   | .not, [.bool a] => some (.bool (!a))
   | .concat, [.str a, .str b] => some (.str (a ++ b))
   | .eq, [a, b] => (veq a b).map .bool
+  | .f1 o, [.num a] => some (.num (o.run a))
+  | .f2 o, [.num a, .num b] => some (.num (o.run a b))
+  | .fc o, [.num a, .num b] => some (.bool (o.run a b))
   | _, _ => none
 
 /-- The body a function value runs when called with these arguments. The last parameter is bound variable `0`. -/
@@ -80,6 +84,7 @@ inductive Ev (P : Sem) : C → C → Nat → Prop
   | int (i) : Ev P (.int i) (.int i) 0
   | bool (b) : Ev P (.bool b) (.bool b) 0
   | str (s) : Ev P (.str s) (.str s) 0
+  | num (n) : Ev P (.num n) (.num n) 0
   | lam (ts b) : Ev P (.lam ts b) (.lam ts b) 0
   | func {f x} : P.func f = some x → Ev P (.ref f) (.ref f) 0
   | const {f b v k} : P.func f = none → P.const f = some b → Ev P b v k → Ev P (.ref f) v (k + 1)
@@ -108,6 +113,7 @@ theorem Ev.det {e v k} : Ev P e v k → ∀ {w m}, Ev P e w m → v = w ∧ k = 
   | .int _, _, _, h => by cases h; exact ⟨rfl, rfl⟩
   | .bool _, _, _, h => by cases h; exact ⟨rfl, rfl⟩
   | .str _, _, _, h => by cases h; exact ⟨rfl, rfl⟩
+  | .num _, _, _, h => by cases h; exact ⟨rfl, rfl⟩
   | .lam _ _, _, _, h => by cases h; exact ⟨rfl, rfl⟩
   | .func hf, _, _, h => by
     cases h with
@@ -200,7 +206,7 @@ theorem fieldsOf_mem {ns : List String} {as : List C} : {fs : List String} → {
 
 /-- Operators return literals. -/
 theorem primSem_lit {o : Op} {vs : List C} {v : C} (h : primSem o vs = some v) :
-    (∃ i, v = .int i) ∨ (∃ b, v = .bool b) ∨ (∃ s, v = .str s) := by
+    (∃ i, v = .int i) ∨ (∃ b, v = .bool b) ∨ (∃ s, v = .str s) ∨ (∃ n, v = .num n) := by
   unfold primSem at h
   split at h
   all_goals first
@@ -214,6 +220,7 @@ theorem Ev.cl {e v k} : Ev P e v k → (Cl 0 e → Cl 0 v)
   | .int _ => id
   | .bool _ => id
   | .str _ => id
+  | .num _ => id
   | .lam _ _ => id
   | .func _ => id
   | .const _ hc hb => fun _ => hb.cl (P.const_cl hc)
@@ -233,7 +240,7 @@ theorem Ev.cl {e v k} : Ev P e v k → (Cl 0 e → Cl 0 v)
         · cases hc
       · cases hc
     · cases hc
-  | .prim _ ho => fun _ => by rcases primSem_lit ho with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> trivial
+  | .prim _ ho => fun _ => by rcases primSem_lit ho with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> trivial
   | .iteT _ ha => fun h => ha.cl h.2.1
   | .iteF _ ha => fun h => ha.cl h.2.2
   | .mtch hs _ hf hb => fun h => by
@@ -257,16 +264,18 @@ theorem Ev.val {e v k} : Ev P e v k → Ev P v v 0
   | .int i => .int i
   | .bool b => .bool b
   | .str s => .str s
+  | .num s => .num s
   | .lam ts b => .lam ts b
   | .func h => .func h
   | .const _ _ hb => hb.val
   | .ctor hs hl ha => .ctor hs (by rw [ha.length]; exact hl) ha.val
   | .app _ _ _ hb => hb.val
   | .prim _ ho => by
-    rcases primSem_lit ho with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
+    rcases primSem_lit ho with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact .int _
     · exact .bool _
     · exact .str _
+    · exact .num _
   | .iteT _ ha => ha.val
   | .iteF _ ha => ha.val
   | .mtch _ _ _ hb => hb.val

@@ -8,7 +8,7 @@ namespace TsProof
 mutual
 def FreeIn (A : String → Prop) : Term → Prop
   | .var x => A x
-  | .ref _ | .int _ | .bool _ | .str _ => True
+  | .ref _ | .int _ | .bool _ | .str _ | .num _ => True
   | .ctor _ _ as => FreeInL A as
   | .lam ps b => FreeIn (fun x => x ∈ ps.map (·.1) ∨ A x) b
   | .app f as => FreeIn A f ∧ FreeInL A as
@@ -35,7 +35,7 @@ theorem FreeIn.mono {A B : String → Prop} (h : ∀ x, A x → B x) : (t : Term
   intro t ht
   cases t with
   | var x => exact h _ ht
-  | ref | int | bool | str => trivial
+  | ref | int | bool | str | num => trivial
   | ctor _ _ as => exact FreeInL.mono h as ht
   | lam ps b => exact FreeIn.mono (fun x hx => hx.imp id (h x)) b ht
   | app f as => exact ⟨FreeIn.mono h f ht.1, FreeInL.mono h as ht.2⟩
@@ -69,7 +69,7 @@ theorem tr_congr {A : String → Prop} {ρ ρ' : String → C} : (t : Term) → 
     cases hx : idx x sc with
     | some i => rfl
     | none => exact h x ht (idx_none.1 hx)
-  | ref | int | bool | str => rfl
+  | ref | int | bool | str | num => rfl
   | ctor t ns as => simp only [tr]; rw [trL_congr as sc ht h]
   | lam ps b =>
     simp only [tr]

@@ -9,7 +9,7 @@ mutual
 /-- Every bound variable is below `k`. -/
 def Cl (k : Nat) : C → Prop
   | .bv i => i < k
-  | .fv _ | .ref _ | .int _ | .bool _ | .str _ => True
+  | .fv _ | .ref _ | .int _ | .bool _ | .str _ | .num _ => True
   | .ctor _ _ as => ClL k as
   | .lam ts b => Cl (k + ts.length) b
   | .app f as => Cl k f ∧ ClL k as
@@ -34,6 +34,7 @@ def sub (d : Nat) (σ : Nat → C) : C → C
   | .int i => .int i
   | .bool b => .bool b
   | .str s => .str s
+  | .num n => .num n
   | .ctor t ns as => .ctor t ns (subL d σ as)
   | .lam ts b => .lam ts (sub (d + ts.length) σ b)
   | .app f as => .app (sub d σ f) (subL d σ as)
@@ -145,7 +146,7 @@ theorem sub_sub {n : Nat} {τ σ : Nat → C} (hσ : ∀ i, Cl 0 (σ i)) : (t : 
       have h4 : i - d - n = i - (d + n) := by omega
       simp only [sub, h1, h2, scons, h3, ite_false, h4]
       exact sub_cl _ (Cl.mono (Nat.zero_le _) _ (hσ _))
-  | fv | ref | int | bool | str => rfl
+  | fv | ref | int | bool | str | num => rfl
   | ctor _ _ as => simp only [sub]; rw [subL_sub hσ]
   | lam ts b =>
     simp only [sub]
@@ -185,7 +186,7 @@ theorem cl_sub {σ : Nat → C} (hσ : ∀ i, Cl 0 (σ i)) : (t : C) → (d : Na
     by_cases h : i < d
     · simp [sub, h, Cl]
     · simp only [sub, h, ite_false]; exact Cl.mono (Nat.zero_le _) _ (hσ _)
-  | fv | ref | int | bool | str => trivial
+  | fv | ref | int | bool | str | num => trivial
   | ctor _ _ as => exact cl_subL hσ as d
   | lam ts b => exact cl_sub hσ b _
   | app f as => exact ⟨cl_sub hσ f d, cl_subL hσ as d⟩
@@ -297,7 +298,7 @@ theorem sub_tr {ns : List String} {τ : Nat → C} {ρ : String → C} (hρ : �
       cases h' : idx x ns with
       | some j => simp [sub]; intro h; omega
       | none => simp; exact sub_cl _ (Cl.mono (Nat.zero_le _) _ (hρ _))
-  | ref | int | bool | str => rfl
+  | ref | int | bool | str | num => rfl
   | ctor t ms as =>
     simp only [tr, sub]
     have h := subL_tr (τ := τ) (ns := ns) hρ as sc
@@ -355,6 +356,7 @@ def inst (ρ : String → C) : C → C
   | .int i => .int i
   | .bool b => .bool b
   | .str s => .str s
+  | .num n => .num n
   | .ctor t ns as => .ctor t ns (instL ρ as)
   | .lam ts b => .lam ts (inst ρ b)
   | .app f as => .app (inst ρ f) (instL ρ as)
@@ -377,7 +379,7 @@ theorem inst_tr (ρ : String → C) : (t : Term) → (sc : List String) → inst
   intro t sc
   cases t with
   | var x => simp only [tr]; cases idx x sc <;> rfl
-  | ref | int | bool | str => rfl
+  | ref | int | bool | str | num => rfl
   | ctor t ms as =>
     simp only [tr, inst]
     rw [← instL_tr ρ as sc]
@@ -419,7 +421,7 @@ theorem tr_cl {ρ : String → C} (hρ : ∀ x, Cl 0 (ρ x)) : (t : Term) → (s
     cases h : idx x sc with
     | some i => exact idx_lt h
     | none => exact Cl.mono (Nat.zero_le _) _ (hρ x)
-  | ref | int | bool | str => trivial
+  | ref | int | bool | str | num => trivial
   | ctor t ms as =>
     simp only [tr, Cl, clL_iff]
     have h := (clL_iff _ _).1 (trL_cl hρ as sc)

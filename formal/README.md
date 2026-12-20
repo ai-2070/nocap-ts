@@ -1,18 +1,20 @@
 # The kernel, proved sound
 
 A model of the kernel in Lean 4, and a proof that the model never accepts a
-false law. The kernel has gained rules that the model does not have yet; they
-are listed below, and nothing here speaks for them.
+false law.
 
 ```lean
-theorem soundness (p : Prog) (laws : List Law) ... {l : Law}
-    (hl : l ∈ laws) (h : l.name ∈ verify p laws ord es) : LawTrue p l
+theorem soundness (p : Prog) (laws axioms : List Law) ... {l : Law} (hl : l ∈ laws) {as : List String}
+    (h : (l.name, as) ∈ verify p laws axioms ord es)
+    (hax : ∀ a ∈ axioms, a.name ∈ as → LawTrue p a) : LawTrue p l
 ```
 
-`verify` is the model of the whole check: it admits the program, checks every
-proof and settles which laws are proved. `LawTrue p l` says that the statement
-of `l` evaluates to `true` for all values of its parameter types. There is no
-`sorry`, and only Lean's standard axioms are used (`propext`,
+`verify` is the model of the whole check: it takes an admitted program, checks
+every proof, and returns the laws that are proved, each with the axioms its
+proof rests on. `LawTrue p l` says that the statement of `l` evaluates to
+`true` for all values of its parameter types. So a proved law is true if the
+axioms listed for it are, and `soundness_pure` says that one that lists none is
+true. There is no `sorry`, and only Lean's standard axioms are used (`propext`,
 `Classical.choice`, `Quot.sound`).
 
 ## What to read
@@ -29,35 +31,25 @@ To know what the theorem claims, read the definitions it is stated with:
 | `norm.ts` | `Norm` | `norm_ok`: a normal form has every value the term has |
 | `arith.ts` | `Arith` | `decideArith_ok`: a yes from `arith` is right, in any elimination order |
 | `types.ts` | `Types` | `tc_ok`: a well-typed term evaluates to a value of its type |
-| `terminate.ts` | `Types` | `defs_ok`: every admitted definition is total |
+| `terminate.ts` | `Terminate`, `Known` | `group_ok`, `defs_ok`: every admitted definition is total, alone or in a group that calls each other |
 | `proof.ts`, `check.ts` | `Check` | `checkProof_ok`, `checkLawProof_ok`, `soundness` |
 
 `Eval`, `Refine` and `Order` define evaluation and the refinement relation that
 "has every value" stands for.
 
-## What the model does not have
-
-- `number` and its operations.
-- Unions made of other unions, and the subtyping that comes with them.
-- Mutual recursion.
-- Recursion and induction on a bigint, which `arith` shows to be smaller.
-- Recursion on a field read out of a one-case type.
-- Axioms. The theorem is about laws whose proofs rely only on proved laws; a law
-  that assumes an axiom or a model is as true as what it assumes.
-
-The model rejects what needs any of these. `conformance.ts` skips programs with
-the first two, and counts as "beyond the model" what only the kernel accepts
-where one of the others can be the reason. Any other difference is a failure.
-
 ## What is not proved
 
+- **Axioms, and that a model describes the world.** A law is only as good as the
+  axioms listed for it, and a law about a `model` is about that function.
 - **That the TypeScript is the model.** It was transcribed by hand.
   `conformance.ts` runs both on the examples, the corpus, known attacks and
   random changes to them, and compares verdicts, normal forms and step counts.
 - **The front end.** The theorem is about core terms. `src/syntax` decides which
   core term a source file means.
 - **That `Ev` is JavaScript.** The differential tests compare the two. Running
-  out of stack or memory is not modelled.
+  out of stack or memory is not modelled. Arithmetic on numbers is Lean's
+  (`Num.lean`): the theorem needs only that evaluation and the normalizer use
+  the same one, and `conformance.ts` compares it with JavaScript's.
 - Claims, receipts and hashes, and everything that only explains or searches.
 
 ## Where the model differs on purpose
@@ -66,8 +58,11 @@ where one of the others can be the reason. Any other difference is a failure.
   terms print alike only when they are alike is assumed.
 - Errors carry no message. Where the TypeScript would go on with `undefined`,
   the model rejects.
-- Scope is checked before types, and mutual recursion is found by ordering the
-  definitions instead of searching for a cycle.
+- Scope is checked before types.
+- The parameter that each function of a group shrinks is found by trying all
+  choices, without the TypeScript's limit on their number.
+- The search for counterexamples is left out. The TypeScript does not count a
+  proof that rests on an axiom it finds false; the model does.
 - A hole counts as a rejected proof: the model only decides what is proved.
 
 ## Running it

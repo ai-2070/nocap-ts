@@ -35,6 +35,7 @@ def Sub.go (s : Sub) : Term → Option Term
   | .int i => some (.int i)
   | .bool b => some (.bool b)
   | .str b => some (.str b)
+  | .num b => some (.num b)
   | .ctor t ns as => match s.goL as with
     | some as' => some (.ctor t ns as')
     | none => none
@@ -94,7 +95,7 @@ theorem tr_ctx {sc' : List String} : (t : Term) → (sc : List String) → FreeI
     | none =>
       have : x ∉ sc' := (show x ∈ sc ∨ x ∉ sc' from h).resolve_left (idx_none.1 hi)
       rw [idx_none.2 this]; rfl
-  | ref | int | bool | str => rfl
+  | ref | int | bool | str | num => rfl
   | ctor t ns as => simp only [tr]; rw [trL_ctx as sc h]
   | lam ps b =>
     simp only [tr]
@@ -307,7 +308,7 @@ theorem go_tr : (t : Term) → ∀ {s t' sc sc'}, Sub.go s t = some t' → s.OK 
       · simp [h1, tr, h2, h3]
       · simp only [h1, Option.getD_some, h3]
         exact tr_ctx (sc' := sc') e [] ((free_fvs e).mono (fun x hx => .inr (h2 x hx)) _)
-  | ref | int | bool | str => simp only [Sub.go, Option.some.injEq] at h; subst h; rfl
+  | ref | int | bool | str | num => simp only [Sub.go, Option.some.injEq] at h; subst h; rfl
   | ctor c ns as =>
     simp only [Sub.go] at h
     cases h1 : s.goL as with
@@ -502,7 +503,7 @@ theorem go_free : (t : Term) → ∀ {s t' B}, Sub.go s t = some t' → FreeIn (
     cases hm : s.m.get z with
     | none => simp only [hm] at hr; exact hr
     | some e => simp only [hm] at hr; exact hr
-  | ref | int | bool | str => simp only [Sub.go, Option.some.injEq] at h; subst h; trivial
+  | ref | int | bool | str | num => simp only [Sub.go, Option.some.injEq] at h; subst h; trivial
   | ctor c ns as =>
     simp only [Sub.go] at h
     cases h1 : s.goL as <;> simp only [h1] at h <;> cases h

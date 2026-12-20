@@ -147,25 +147,30 @@ def Holds (p : Prog) (l : Law) (args : List C) : Prop := Tru p.sem (upd (l.param
 /-- **The law is true**: its statement evaluates to `true` for all values of its parameter types. -/
 def LawTrue (p : Prog) (l : Law) : Prop := ∀ args, MemL p (l.params.map (·.2)) args → Holds p l args
 
-/-- What may be assumed about the laws a proof uses. `i` and `N` are for induction: uses of the law itself are on arguments `i` smaller than `N`. -/
-structure Uses (p : Prog) (laws : List Law) (me : String) (i N : Nat) (log : Log) : Prop where
+/--
+What may be assumed about the laws a proof uses. `V` is the value of parameter
+`i`, on which the proof goes by induction: uses of the law itself are on
+smaller values of that parameter.
+-/
+structure Uses (p : Prog) (laws : List Law) (me : String) (i : Nat) (V : C) (log : Log) : Prop where
   deps : ∀ n, .dep n ∈ log → ∀ l, laws.find? (·.name == n) = some l → LawTrue p l
   selfs : ∀ s, .self s ∈ log → i ∈ s
-  ih : ∀ l, laws.find? (·.name == me) = some l → ∀ args, MemL p (l.params.map (·.2)) args → csize (nth args i) < N → i < args.length → Holds p l args
+  ih : ∀ l, laws.find? (·.name == me) = some l → ∀ args, MemL p (l.params.map (·.2)) args → csize (nth args i) < csize V → i < args.length → Holds p l args
+  val : ∀ l, laws.find? (·.name == me) = some l → ∀ q, l.params[i]? = some q → Mem p q.2 V
 
-theorem Uses.left {laws self i N} {a b : Log} (h : Uses p laws self i N (a ++ b)) : Uses p laws self i N a :=
-  ⟨fun n hn => h.deps n (List.mem_append_left _ hn), fun s hs => h.selfs s (List.mem_append_left _ hs), h.ih⟩
-theorem Uses.right {laws self i N} {a b : Log} (h : Uses p laws self i N (a ++ b)) : Uses p laws self i N b :=
-  ⟨fun n hn => h.deps n (List.mem_append_right _ hn), fun s hs => h.selfs s (List.mem_append_right _ hs), h.ih⟩
+theorem Uses.left {laws self i V} {a b : Log} (h : Uses p laws self i V (a ++ b)) : Uses p laws self i V a :=
+  ⟨fun n hn => h.deps n (List.mem_append_left _ hn), fun s hs => h.selfs s (List.mem_append_left _ hs), h.ih, h.val⟩
+theorem Uses.right {laws self i V} {a b : Log} (h : Uses p laws self i V (a ++ b)) : Uses p laws self i V b :=
+  ⟨fun n hn => h.deps n (List.mem_append_right _ hn), fun s hs => h.selfs s (List.mem_append_right _ hs), h.ih, h.val⟩
 
 def lst (s : List (List String)) (i : Nat) : List String := (s[i]?).getD []
 
 /-- The variables have values of their types that make the hypotheses true. -/
-structure Sat (p : Prog) (c : Ctx) (i N : Nat) (ρ : String → C) : Prop where
+structure Sat (p : Prog) (c : Ctx) (i : Nat) (V : C) (ρ : String → C) : Prop where
   typed : Typed p c.vars ρ
   hyps : HypsT p c ρ
-  same : ∀ x ∈ lst c.same i, csize (ρ x) ≤ N
-  small : ∀ x ∈ lst c.small i, csize (ρ x) < N
+  same : ∀ x ∈ lst c.same i, ρ x = V
+  small : ∀ x ∈ lst c.small i, csize (ρ x) < csize V
 
 theorem mem_names {vs : TVars} {x : String} (h : x ∈ vs.map (·.1)) : ∃ T, tyOf vs x = some T := by
   induction vs with
@@ -183,7 +188,7 @@ theorem Typed.val {vs : TVars} {ρ} (h : Typed p vs ρ) {x : String} (hx : x ∈
   obtain ⟨T, hT⟩ := mem_names hx
   exact (h.2 x T hT).val.1
 
-theorem checkArgs_ok (hp : checkProg p = true) {vs : TVars} {ρ} (hρ : Typed p vs ρ) : {ts : List Ty} → {as : List Term} → checkArgs ⟨p, vs, [], false⟩ ts as = true →
+theorem checkArgs_ok {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {vs : TVars} {ρ} (hρ : Typed p vs ρ) : {ts : List Ty} → {as : List Term} → checkArgs ⟨p, vs, [], false⟩ ts as = true →
     FreeInL (· ∈ vs.map (·.1)) as ∧ ∃ us, EvalsL p.sem (trL [] ρ as) us ∧ MemL p ts us
   | [], [], _ => ⟨trivial, [], evalsL_nil.2 rfl, trivial⟩
   | [], _ :: _, h => by simp [checkArgs] at h
@@ -223,11 +228,56 @@ theorem nfArgs_ok (hp : p.Tidy) {scope : List String} {rs : Rules} (hr : RulesFr
         obtain ⟨m1, m2, m3⟩ := nfArgs_ok hp hr h2 hf.2
         exact ⟨⟨n1, m1⟩, by simp [m2], fun ρ hρ hr => ⟨n2 ρ hρ hr, m3 ρ hρ hr⟩⟩
 
-theorem find_dep {n self : String} {s : List Nat} : (if n == self then Use.self s else Use.dep n) = (if n = self then Use.self s else Use.dep n) := by simp
+/-- Argument `j` of an inductive use is smaller than parameter `j`, and why. `i` is the position where `ps` and `as` start. -/
+def Shrunk (E : PEnv) (c : Ctx) (r : RuleSet) (i : Nat) (ps : List (String × Ty)) (as : List Term) (j : Nat) : Prop :=
+  ∃ k q a, j = i + k ∧ ps[k]? = some q ∧ as[k]? = some a ∧
+    ((∃ x, a = .var x ∧ x ∈ lst c.small j) ∨ (q.2 = .int ∧ ∃ y ∈ lst c.same j, y ∈ c.names ∧ ∃ st1 g st2, nfS E.prog c.names r.rules (belowGoal a y) [] st1 = some (g, st2) ∧
+      decideArith E.ord r.facts g = true))
 
-theorem resolve_ok (hp : checkProg p = true) {E : PEnv} (hE : E.prog = p) {c : Ctx} (hc : CtxOK c) {f : Fact} {fuel fuel' : Nat}
-    {t : Term} {rs : Rules} {log : Log} (h : resolveFact E c f fuel = some (t, rs, fuel', log)) {i N : Nat} (hlb : ∀ l ∈ E.laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body) :
-    FreeIn (· ∈ c.names) t ∧ FineR p (· ∈ c.names) (HypsT p c) rs ∧ ∀ ρ, Sat p c i N ρ → Uses p E.laws E.self i N log → Tru p.sem ρ t := by
+theorem selfArgs_ok {E : PEnv} {c : Ctx} {r : RuleSet} : {ps : List (String × Ty)} → {as : List Term} → {i : Nat} → {st st' : St} → {is : List Nat} →
+    selfArgs E c r i ps as st = some (is, st') → ∀ j ∈ is, Shrunk E c r i ps as j
+  | [], _, _, _, _, _, h => by simp only [selfArgs] at h; cases h; simp
+  | _ :: _, [], _, _, _, _, h => by simp only [selfArgs] at h; cases h; simp
+  | q :: ps, a :: as, i, st, st', is, h => by
+    simp only [selfArgs] at h
+    split at h
+    · cases h
+    · next below st1 hb =>
+      split at h
+      · cases h
+      · next is' st2 hs =>
+        cases h
+        have tail : ∀ j ∈ is', Shrunk E c r i (q :: ps) (a :: as) j := fun j hj => by
+          obtain ⟨k, q', a', e, h1, h2, h3⟩ := selfArgs_ok hs j hj
+          exact ⟨k + 1, q', a', by omega, by simpa using h1, by simpa using h2, h3⟩
+        intro j hj
+        split at hj
+        · next hor =>
+          cases hj with
+          | tail _ hj => exact tail j hj
+          | head =>
+            refine ⟨0, q, a, rfl, rfl, rfl, ?_⟩
+            rw [Bool.or_eq_true] at hor
+            rcases hor with hp | hl
+            · left
+              cases a <;> simp only [aliasOf, Bool.false_eq_true] at hp
+              next x => exact ⟨x, rfl, by simpa [lst] using hp⟩
+            · right
+              subst hl
+              split at hb
+              · cases hb
+              · next y hy =>
+                split at hy
+                · next hq =>
+                  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hb
+                  obtain ⟨⟨g, st3⟩, h1, h2, _⟩ := hb
+                  exact ⟨hq, y, by simpa [lst] using List.mem_of_find?_eq_some hy, by simpa using List.find?_some hy, _, g, st3, h1, h2⟩
+                · cases hy
+        · exact tail j hj
+
+theorem resolve_ok {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {E : PEnv} (hE : E.prog = p) {c : Ctx} (hc : CtxOK c) {f : Fact} {fuel fuel' : Nat}
+    {t : Term} {rs : Rules} {log : Log} (h : resolveFact E c f fuel = some (t, rs, fuel', log)) {i : Nat} {V : C} (hlb : ∀ l ∈ E.laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body) :
+    FreeIn (· ∈ c.names) t ∧ FineR p (· ∈ c.names) (HypsT p c) rs ∧ ∀ ρ, Sat p c i V ρ → Uses p E.laws E.self i V log → Tru p.sem ρ t := by
   have hp' := progOK_of hp
   cases f with
   | hyp n =>
@@ -260,10 +310,13 @@ theorem resolve_ok (hp : checkProg p = true) {E : PEnv} (hE : E.prog = p) {c : C
           · next es st1 hn =>
             split at h
             · cases h
+            next use st1' huse =>
+            split at h
+            · cases h
             · next t1 st2 ht =>
               cases h
               rw [hE] at hn ht
-              obtain ⟨h1, _⟩ := rulesOf_fine hp'.tidy hE hc hr
+              obtain ⟨h1, hfacts⟩ := rulesOf_fine hp'.tidy hE hc hr
               obtain ⟨a1, a2⟩ := checkArgs_free hca
               obtain ⟨b1, b2, b3⟩ := nfArgs_ok hp'.tidy h1.1 hn a1
               have hlen : (l.params.map (·.1)).length = es.length := by rw [b2, ← a2]; simp
@@ -276,23 +329,36 @@ theorem resolve_ok (hp : checkProg p = true) {E : PEnv} (hE : E.prog = p) {c : C
               have hcu : ClL 0 us := (MemL.val e2).2
               have hholds : Holds p l us := by
                 by_cases hns : n = E.self
-                · have hin := hu.selfs (shrinks c.small args) (by simp [hns])
-                  simp only [shrinks, List.mem_filter, List.mem_range] at hin
-                  obtain ⟨hi, hin⟩ := hin
-                  split at hin
-                  · next x hx =>
-                    have hxs : x ∈ lst c.small i := by simpa [lst] using hin
-                    have hxn : x ∈ c.names := by
-                      have := freeInL_iff.1 a1 _ (List.mem_of_getElem? hx)
-                      exact this
-                    obtain ⟨u, hu1, hu2⟩ := (evalsL_all2.1 e1).get? (i := i) (a := ρ x) (by rw [trL_eq_map, List.getElem?_map, hx]; rfl)
-                    have := evals_val (hs.typed.val hxn) hu2
+                · simp only [hns, beq_self_eq_true, ite_true, Option.map_eq_some_iff, Prod.mk.injEq] at huse
+                  obtain ⟨⟨is, st3⟩, hsa, rfl, _⟩ := huse
+                  obtain ⟨k, q, a, hk, hq, ha, hsmall⟩ := selfArgs_ok hsa i (hu.selfs is (by simp))
+                  simp only [Nat.zero_add] at hk; subst hk
+                  have hfind := hns ▸ hl
+                  have haf := freeInL_iff.1 a1 _ (List.mem_of_getElem? ha)
+                  obtain ⟨u, hu1, hu2⟩ := (evalsL_all2.1 e1).get? (i := i) (a := tr [] ρ a) (by rw [trL_eq_map, List.getElem?_map, ha]; rfl)
+                  have hn' : nth us i = u := by simp [nth, List.getD_eq_getElem?_getD, hu1]
+                  refine hu.ih l hfind us e2 ?_ (by rw [List.getElem?_eq_some_iff] at hu1; exact hu1.1)
+                  rw [hn']
+                  rcases hsmall with ⟨x, rfl, hxs⟩ | ⟨hq2, y, hys, hyn, st4, g, st5, hg, harith⟩
+                  · have := evals_val (hs.typed.val haf) hu2
                     subst this
-                    refine hu.ih l (by rw [← hns]; exact hl) us e2 ?_ ?_
-                    · simpa [nth, List.getD_eq_getElem?_getD, hu1] using hs.small x hxs
-                    · rw [List.getElem?_eq_some_iff] at hu1; exact hu1.1
-                  · cases hin
-                · exact hu.deps n (by simp [hns]) l hl us e2
+                    exact hs.small x hxs
+                  · obtain ⟨u', hu', hm⟩ := All2.get? e2 (i := i) (a := q.2) (by rw [List.getElem?_map, hq]; rfl)
+                    rw [hu1] at hu'; cases hu'
+                    rw [hq2] at hm
+                    obtain ⟨m, rfl⟩ := mem_int.1 hm
+                    have hV := hu.val l hfind q hq
+                    rw [hq2] at hV
+                    obtain ⟨n', hV⟩ := mem_int.1 hV
+                    have hy := hs.same y hys
+                    rw [hV] at hy ⊢
+                    rw [hE] at hg
+                    obtain ⟨_, hle⟩ := nfS_nil hp'.tidy hg h1.1 (show FreeIn (· ∈ c.names) (belowGoal a y) from ⟨⟨trivial, haf, trivial⟩, ⟨haf, hyn, trivial⟩, trivial⟩)
+                    have hb := (hle ρ hcl (h1.2 ρ hcl hs.hyps)).bool (below_evals hu2 hy)
+                    exact below_size (decideArith_ok (fun t ht => (hfacts t ht).2 ρ hcl hs.hyps) harith hb)
+                · have : use = .dep n := by simp [hns] at huse; exact huse.1.symm
+                  subst this
+                  exact hu.deps n (by simp) l hl us e2
               refine (c2 ρ _ hcl ((show ClE C.fv from cl_fv).upd (revCl hcu)) (h1.2 ρ hcl hs.hyps) (hbody.mono (fun x hx => envS_bind hlen hle (.inl hx)) _)).bool hholds
       · cases h
 
@@ -497,17 +563,17 @@ theorem case_value (hp : p.Datas) {ty : Ty} {w : C} (hm : Mem p ty w) {splits : 
         have hb : (Ty.data n args = Ty.bool) = False := by simp
         simp only [caseValue, hb, ite_false, tr]
         rw [trL_vars hnd hul', hround, List.map_fst_zip (by omega), List.map_snd_zip (by omega)]
-  | int | str | never | fn | tvar => simp [splitsOf] at hs
+  | int | str | num | never | fn | tvar => simp [splitsOf] at hs
 
 /-- The context of an arm is satisfied by extending the variables with the fields of the case. -/
-theorem arm_ok (hp : checkProg p = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {t : Term} {splits : List Split} {a : PArm}
+theorem arm_ok {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {t : Term} {splits : List Split} {a : PArm}
     (h : armCtx c ty t splits a = some c') (ht : FreeIn (· ∈ c.names) t) (hfn : asVar c t = none → hasFn ty = false) :
-    CtxOK c' ∧ ∀ {i N ρ w}, Sat p c i N ρ → Evals p.sem (tr [] ρ t) w → Mem p ty w →
+    CtxOK c' ∧ ∀ {i V ρ w}, Sat p c i V ρ → Evals p.sem (tr [] ρ t) w → Mem p ty w →
       ∀ s ∈ splits, s.label = a.tag → (∀ s' ∈ splits, s'.label = s.label → s' = s) →
       (∀ names : List String, names.length = s.fields.length → names.Nodup → ∀ ρ, ClE ρ →
         ∃ us, MemL p (s.fields.map (·.2)) us ∧ (∀ u ∈ us, csize u < csize w) ∧ tr [] (upd names.reverse (nth us.reverse) ρ) (caseValue ty s names) = w ∧
           (ty = .bool → w = .bool (s.tag == "true"))) →
-      ∃ ρ', Sat p c' i N ρ' ∧ tr [] ρ' c'.goal = tr [] ρ c.goal := by
+      ∃ ρ', Sat p c' i V ρ' ∧ tr [] ρ' c'.goal = tr [] ρ c.goal := by
   have hpo := progOK_of hp
   unfold armCtx at h
   split at h
@@ -567,7 +633,7 @@ theorem arm_ok (hp : checkProg p = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {
               refine ⟨⟨fun q hq => ?_, subst_free hg hc.goal hfm, by simp [hc.len]⟩, ?_⟩
               · obtain ⟨q', hq', e⟩ := substHyps_ok hh q hq
                 exact subst_free e (hc.hyps q' hq') hfm
-              · intro i N ρ w hs hw hmw s hsm hsl huq hval
+              · intro i V ρ w hs hw hmw s hsm hsl huq hval
                 have : s0 = s := huq s0 hs0m (hs0l.trans hsl.symm)
                 subst this
                 obtain ⟨us, u1, u2, u3, _⟩ := hval names (by simp [n1]) n2 ρ hs.typed.1
@@ -633,10 +699,10 @@ theorem arm_ok (hp : checkProg p = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {
                     simp only [Option.map_some, Option.getD_some] at hy
                     split at hy
                     · next hgrow =>
-                      have hxN : csize (ρ x) ≤ N := by
+                      have hxN : csize (ρ x) ≤ csize V := by
                         simp only [Bool.or_eq_true, List.contains_iff_mem] at hgrow
                         rcases hgrow with h | h
-                        · exact hs.same x h
+                        · rw [hs.same x h]; exact Nat.le_refl _
                         · exact Nat.le_of_lt (hs.small x h)
                       rcases List.mem_append.1 hy with hy | hy
                       · by_cases hyn : y ∈ names
@@ -668,7 +734,7 @@ theorem arm_ok (hp : checkProg p = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {
                   · exact ht.mono hsub _
                   · exact ⟨ht.mono hsub _, trivial⟩
                 · exact ⟨ht.mono hsub _, hvalf.mono hnew _, trivial⟩
-            · intro i N ρ w hs hw hmw s hsm hsl huq hval
+            · intro i V ρ w hs hw hmw s hsm hsl huq hval
               have : s0 = s := huq s0 hs0m (hs0l.trans hsl.symm)
               subst this
               obtain ⟨us, u1, u2, u3, u4⟩ := hval names (by simp [n1]) n2 ρ hs.typed.1
@@ -724,7 +790,7 @@ theorem arm_ok (hp : checkProg p = true) {c c' : Ctx} (hc : CtxOK c) {ty : Ty} {
 
 /-- What an accepted proof shows. -/
 def Shows (p : Prog) (E : PEnv) (pf : Proof) : Prop := ∀ {c : Ctx} {fuel fuel' : Nat} {log : Log}, checkProof E pf c fuel = some (fuel', log) → CtxOK c →
-  ∀ {i N ρ}, Uses p E.laws E.self i N log → Sat p c i N ρ → ∀ b, Evals p.sem (tr [] ρ c.goal) (.bool b) → b = true
+  ∀ {i V ρ}, Uses p E.laws E.self i V log → Sat p c i V ρ → ∀ b, Evals p.sem (tr [] ρ c.goal) (.bool b) → b = true
 
 theorem isB_tru {P : Sem} {ρ} {g : Term} (h : isB true g = true) : tr [] ρ g = .bool true := by rw [isB_eq h]; rfl
 
@@ -751,16 +817,16 @@ theorem arms_pick {E : PEnv} {c : Ctx} {ty : Ty} {t : Term} {splits : List Split
           · obtain ⟨c2, g1, g2, l3, e1, e2, e3⟩ := arms_pick h2 q hq
             exact ⟨c2, g1, g2, l3, e1, e2, fun u hu => List.mem_append_right _ (e3 u hu)⟩
 
-theorem Uses.sub {laws self i N} {a b : Log} (h : Uses p laws self i N b) (hs : ∀ u ∈ a, u ∈ b) : Uses p laws self i N a :=
-  ⟨fun n hn => h.deps n (hs _ hn), fun s hn => h.selfs s (hs _ hn), h.ih⟩
+theorem Uses.sub {laws self i V} {a b : Log} (h : Uses p laws self i V b) (hs : ∀ u ∈ a, u ∈ b) : Uses p laws self i V a :=
+  ⟨fun n hn => h.deps n (hs _ hn), fun s hn => h.selfs s (hs _ hn), h.ih, h.val⟩
 
 section
-variable (hp : checkProg p = true) {E : PEnv} (hE : E.prog = p) (hlb : ∀ l ∈ E.laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body)
+variable {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {E : PEnv} (hE : E.prog = p) (hlb : ∀ l ∈ E.laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body)
 include hp hE hlb
 
 mutual
 theorem checkProof_ok : (pf : Proof) → Shows p E pf := by
-  intro pf c fuel fuel' log h hc i N ρ hu hs b hb
+  intro pf c fuel fuel' log h hc i V ρ hu hs b hb
   have hpo := progOK_of hp
   have hcl := hs.typed.1
   cases pf with
@@ -838,7 +904,7 @@ theorem checkProof_ok : (pf : Proof) → Shows p E pf := by
                 · cases h
                 · next f3 l2 hn =>
                   cases h
-                  obtain ⟨a1, a2, a3⟩ := resolve_ok (i := i) (N := N) hp hE hc hf hlb
+                  obtain ⟨a1, a2, a3⟩ := resolve_ok (i := i) (V := V) hp hE hc hf hlb
                   obtain ⟨b1, b2⟩ := nf_ok hpo.tidy hg a2.1 hc.goal
                   obtain ⟨c1, c2⟩ := useFacts_ok hg' b1 (conjs_free fact a1)
                   have hle := (b2 ρ hcl (a2.2 ρ hcl hs.hyps)).trans (c2 hcl (conjs_tru fact (a3 ρ hs hu.left)))
@@ -944,7 +1010,7 @@ theorem law_free {l : Law} (h : checkLaw p l = true) : FreeIn (fun x => x ∈ l.
   exact (inScope_free this.1).mono (fun x hx => by simpa using hx) _
 
 /-- A well-typed statement is `true` or `false` for members of its parameter types. -/
-theorem law_bool (hp : checkProg p = true) {l : Law} (h : checkLaw p l = true) {args : List C} (ha : MemL p (l.params.map (·.2)) args) :
+theorem law_bool {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {l : Law} (h : checkLaw p l = true) {args : List C} (ha : MemL p (l.params.map (·.2)) args) :
     ∃ b, Evals p.sem (tr [] (upd (l.params.map (·.1)).reverse (nth args.reverse) C.fv) l.body) (.bool b) := by
   simp only [checkLaw, Bool.and_eq_true] at h
   have ht : Typed p l.params.reverse (upd (l.params.map (·.1)).reverse (nth args.reverse) C.fv) := by
@@ -958,10 +1024,10 @@ theorem law_bool (hp : checkProg p = true) {l : Law} (h : checkLaw p l = true) {
   exact ⟨b, h1⟩
 
 /-- **A law with an accepted proof is true**, if the laws it relies on are. -/
-theorem checkLawProof_ok (hp : checkProg p = true) {laws : List Law} {ord : List Lin → List C} (hls : ∀ l ∈ laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body) {l : Law}
+theorem checkNamed_ok {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {laws : List Law} {ord : List Lin → List C} (hls : ∀ l ∈ laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body) {l : Law}
     (hl : checkLaw p l = true) (hfind : laws.find? (·.name == l.name) = some l) {names : List String} {pf : Proof} {deps : List String}
-    (h : checkLawProof p laws ord l names pf = some deps) (hd : ∀ n ∈ deps, ∀ l', laws.find? (·.name == n) = some l' → LawTrue p l') : LawTrue p l := by
-  unfold checkLawProof at h
+    (h : checkNamed p laws ord l names pf = some deps) (hd : ∀ n ∈ deps, ∀ l', laws.find? (·.name == n) = some l' → LawTrue p l') : LawTrue p l := by
+  unfold checkNamed at h
   split at h
   · cases h
   · next hn =>
@@ -1025,7 +1091,7 @@ theorem checkLawProof_ok (hp : checkProg p = true) {laws : List Law} {ord : List
                   simp only [trL_eq_map, ← List.map_reverse] at e
                   rw [← e]
                   simp [nth, List.getD_eq_getElem?_getD, show j < names.length by omega]
-                have hsat : Sat p { vars := (names.zip (l.params.map (·.2))).reverse, hyps := [], goal := goal, same := names.map fun n => [n], small := names.map fun _ => [] } i N
+                have hsat : Sat p { vars := (names.zip (l.params.map (·.2))).reverse, hyps := [], goal := goal, same := names.map fun n => [n], small := names.map fun _ => [] } i (nth args i)
                     (upd names.reverse (nth args.reverse) C.fv) := by
                   refine ⟨⟨hcl, ?_⟩, fun q hq => by (cases hq), ?_, ?_⟩
                   · have := (tyE_nil (p := p) (θ := fun _ => none) (δ := C.fv)).bind (ps := names.zip (l.params.map (·.2))) (us := args) (by
@@ -1046,33 +1112,67 @@ theorem checkLawProof_ok (hp : checkProg p = true) {laws : List Law} {ord : List
                       have := param_val (ps := names.zip (l.params.map (·.2))) (args := args) (i := i) (δ := C.fv) (by rw [hz1]; exact hnd) (by simp [hnl, hal]) (by simp [hnl]; omega)
                       rw [hz1, hni] at this
                       simp only [Option.getD_some] at this
-                      rw [this]; omega
+                      exact this
                   · intro x hx
                     unfold lst at hx
                     rw [List.getElem?_map] at hx
                     cases hni : names[i]? with
                     | none => rw [hni] at hx; cases hx
                     | some n => rw [hni] at hx; cases hx
-                have huses : Uses p laws l.name i N log :=
+                have huses : Uses p laws l.name i (nth args i) log :=
                   ⟨fun n hn l' hl' => hd n (List.mem_filterMap.2 ⟨_, hn, rfl⟩) l' hl', hi, fun l' hl' args' ha' hs' _ => by
-                    rw [hfind] at hl'; cases hl'; exact ih args' ha' hs'⟩
+                    rw [hfind] at hl'; cases hl'; exact ih args' ha' (by omega), fun l' hl' q hq => by
+                    rw [hfind] at hl'; cases hl'
+                    obtain ⟨u, hu, hm⟩ := All2.get? ha (i := i) (a := q.2) (by rw [List.getElem?_map, hq]; rfl)
+                    have : nth args i = u := by simp [nth, List.getD_eq_getElem?_getD, hu]
+                    rw [this]; exact hm⟩
                 have := checkProof_ok hp (E := ⟨p, laws, l.name, ord⟩) rfl hls pf hpf hcok huses hsat b (by rw [hgoal]; exact hb)
                 subst this; exact hb
             intro args ha
             exact key _ args ha (Nat.lt_succ_self _)
         · cases h
 
+theorem checkLawProof_ok {ord₀ : List Lin → List C} (hp : checkProg p ord₀ = true) {laws : List Law} {ord : List Lin → List C}
+    (hls : ∀ l ∈ laws, FreeIn (fun x => x ∈ l.params.map (·.1)) l.body) {l : Law}
+    (hl : checkLaw p l = true) (hfind : laws.find? (·.name == l.name) = some l) {names : List String} {pf : Proof} {deps : List String}
+    (h : checkLawProof p laws ord l names pf = some deps) (hd : ∀ n ∈ deps, ∀ l', laws.find? (·.name == n) = some l' → LawTrue p l') : LawTrue p l := by
+  simp only [checkLawProof, Option.bind_eq_some_iff] at h
+  obtain ⟨names', _, h⟩ := h
+  exact checkNamed_ok hp hls hl hfind h hd
+
 /-! ### The whole run -/
 
-theorem settle_ok {acc : List (String × List String)} {T : String → Prop} (h : ∀ a ∈ acc, (∀ d ∈ a.2, T d) → T a.1) : ∀ g done, (∀ n ∈ done, T n) → ∀ n ∈ settle acc g done, T n
+theorem restsOn_ok {done : Settled} : {ds r : List String} → restsOn done ds = some r → ∀ d ∈ ds, ∃ e ∈ done, e.1 = d ∧ ∀ a ∈ e.2, a ∈ r
+  | [], _, _ => by simp
+  | d :: ds, r, h => by
+    simp only [restsOn] at h
+    split at h
+    · next e r' he hr =>
+      cases h
+      intro x hx
+      cases hx with
+      | head => exact ⟨e, List.mem_of_find?_eq_some he, by simpa using List.find?_some he, fun a ha => List.mem_append_left _ ha⟩
+      | tail _ hx =>
+        obtain ⟨e', h1, h2, h3⟩ := restsOn_ok hr x hx
+        exact ⟨e', h1, h2, fun a ha => List.mem_append_right _ (h3 a ha)⟩
+    · cases h
+
+/-- `T n as`: the law `n` is true if the axioms `as` are. -/
+theorem settle_ok {acc : List (String × List String)} {T : String → List String → Prop}
+    (h : ∀ a ∈ acc, ∀ r : List String, (∀ d ∈ a.2, ∃ as, T d as ∧ ∀ x ∈ as, x ∈ r) → T a.1 r) : ∀ g done, (∀ e ∈ done, T e.1 e.2) → ∀ e ∈ settle acc g done, T e.1 e.2
   | 0, _, hd => hd
   | g + 1, done, hd => by
-    refine settle_ok h g _ fun n hn => ?_
-    rcases List.mem_append.1 hn with hn | hn
-    · exact hd n hn
-    · obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hn
-      obtain ⟨ha, hdeps⟩ := List.mem_filter.1 ha
-      exact h a ha fun d hdm => hd d (by simpa using (List.all_eq_true.1 hdeps) d hdm)
+    refine settle_ok h g _ fun e he => ?_
+    rcases List.mem_append.1 he with he | he
+    · exact hd e he
+    · obtain ⟨a, ha, he⟩ := List.mem_filterMap.1 he
+      split at he
+      · cases he
+      · simp only [Option.map_eq_some_iff] at he
+        obtain ⟨r, hr, rfl⟩ := he
+        refine h a ha _ fun d hdm => ?_
+        obtain ⟨e, h1, h2, h3⟩ := restsOn_ok hr d hdm
+        exact ⟨e.2, h2 ▸ hd e h1, fun x hx => List.mem_eraseDups.2 (h3 x hx)⟩
 
 theorem find_unique {laws : List Law} (hn : (laws.map (·.name)).Nodup) {l l' : Law} (h : l ∈ laws) (h' : l' ∈ laws) (e : l.name = l'.name) : l = l' := by
   induction laws with
@@ -1088,37 +1188,68 @@ theorem find_unique {laws : List Law} (hn : (laws.map (·.name)).Nodup) {l l' : 
       | tail _ h' => exact ih hn.2 h h'
 
 /--
-**Soundness.** If the verifier says that a law is proved, the law is true: its
-statement evaluates to `true` for all values of its parameter types.
+**Soundness.** If the verifier says that a law is proved, resting on the axioms
+`as`, and those axioms are true, then the law is true: its statement evaluates
+to `true` for all values of its parameter types.
 -/
-theorem soundness (p : Prog) (laws : List Law) (ord : List Lin → List C) (es : List Entry) {l : Law} (hl : l ∈ laws) (h : l.name ∈ verify p laws ord es) : LawTrue p l := by
+theorem soundness (p : Prog) (laws axioms : List Law) (ord : List Lin → List C) (es : List Entry) {l : Law} (hl : l ∈ laws) {as : List String}
+    (h : (l.name, as) ∈ verify p laws axioms ord es) (hax : ∀ a ∈ axioms, a.name ∈ as → LawTrue p a) : LawTrue p l := by
   unfold verify at h
+  simp only at h
   split at h
   · next hp =>
     simp only [Bool.and_eq_true] at hp
     obtain ⟨hp, hn⟩ := hp
     have hn := nodupB_iff hn
-    have hT : ∃ l', (laws.filter (checkLaw p)).find? (·.name == l.name) = some l' ∧ LawTrue p l' := by
-      refine settle_ok (T := fun n => ∃ l', (laws.filter (checkLaw p)).find? (·.name == n) = some l' ∧ LawTrue p l') ?_ _ [] (by simp) l.name h
-      intro a ha hdeps
-      simp only [accepted, List.mem_filterMap] at ha
-      obtain ⟨e, _, he⟩ := ha
-      split at he
-      · next l' hl' =>
+    have h := (List.mem_filter.1 h).1
+    generalize hA : axioms.filter (checkLaw p) = ax at h hn
+    generalize hL : laws.filter (checkLaw p) = ls at h
+    have hlsub : ∀ x ∈ ls, x ∈ laws := fun x hx => by rw [← hL] at hx; exact (List.mem_filter.1 hx).1
+    have hasub : ∀ x ∈ ax, x ∈ axioms := fun x hx => by rw [← hA] at hx; exact (List.mem_filter.1 hx).1
+    have hwell : ∀ x ∈ ls ++ ax, checkLaw p x = true := fun x hx => by
+      rcases List.mem_append.1 hx with hx | hx
+      · rw [← hL] at hx; exact (List.mem_filter.1 hx).2
+      · rw [← hA] at hx; exact (List.mem_filter.1 hx).2
+    have hsub : ∀ x ∈ ls ++ ax, x ∈ laws ++ ax := fun x hx => by
+      rcases List.mem_append.1 hx with hx | hx
+      · exact List.mem_append_left _ (hlsub x hx)
+      · exact List.mem_append_right _ hx
+    have hfind : ∀ x ∈ ls ++ ax, (ls ++ ax).find? (·.name == x.name) = some x := by
+      intro x hx
+      cases hf : (ls ++ ax).find? (·.name == x.name) with
+      | none => have := List.find?_eq_none.1 hf x hx; simp at this
+      | some y => rw [find_unique hn (hsub y (List.mem_of_find?_eq_some hf)) (hsub x hx) (by simpa using List.find?_some hf)]
+    have hT : ∃ l', (ls ++ ax).find? (·.name == l.name) = some l' ∧ ((∀ a ∈ axioms, a.name ∈ as → LawTrue p a) → LawTrue p l') := by
+      refine settle_ok (T := fun n as => ∃ l', (ls ++ ax).find? (·.name == n) = some l' ∧ ((∀ a ∈ axioms, a.name ∈ as → LawTrue p a) → LawTrue p l')) ?_ _ _ ?_ _ h
+      · intro a ha r hdeps
+        simp only [accepted, List.mem_filterMap] at ha
+        obtain ⟨e, _, he⟩ := ha
         split at he
-        · next hck =>
-          simp only [Option.map_eq_some_iff] at he
-          obtain ⟨d, hd, rfl⟩ := he
-          have hname : l'.name = e.law := by have := List.find?_some hl'; simpa using this
-          refine ⟨l', hl', checkLawProof_ok hp (fun x hx => law_free (List.mem_filter.1 hx).2) hck (by rw [hname]; exact hl') hd fun n hnd l2 hl2 => ?_⟩
-          obtain ⟨l3, e3, ht⟩ := hdeps n hnd
-          rw [hl2] at e3; cases e3; exact ht
+        · next l' hl' =>
+          split at he
+          · next hck =>
+            simp only [Option.map_eq_some_iff] at he
+            obtain ⟨d, hd, rfl⟩ := he
+            have hname : l'.name = e.law := by simpa using List.find?_some hl'
+            have hlm := List.mem_append_left ax (List.mem_of_find?_eq_some hl')
+            refine ⟨l', by rw [← hname]; exact hfind l' hlm, fun hr => ?_⟩
+            refine checkLawProof_ok hp (fun x hx => law_free (hwell x hx)) hck (hfind l' hlm) hd fun n hnd l2 hl2 => ?_
+            obtain ⟨as', ⟨l3, e3, ht⟩, hsb⟩ := hdeps n hnd
+            rw [hl2] at e3; cases e3; exact ht fun a ha hm => hr a ha (hsb _ hm)
+          · cases he
         · cases he
-      · cases he
+      · intro e he
+        obtain ⟨a, ha, rfl⟩ := List.mem_map.1 he
+        exact ⟨a, hfind a (List.mem_append_right _ ha), fun h => h a (hasub a ha) (by simp)⟩
     obtain ⟨l', h1, h2⟩ := hT
-    have hm := (List.mem_filter.1 (List.mem_of_find?_eq_some h1)).1
-    have hname : l'.name = l.name := by have := List.find?_some h1; simpa using this
-    rwa [find_unique hn hl hm hname.symm]
+    have hm := hsub _ (List.mem_of_find?_eq_some h1)
+    have hname : l'.name = l.name := by simpa using List.find?_some h1
+    rw [find_unique hn (List.mem_append_left _ hl) hm hname.symm]
+    exact h2 hax
   · cases h
+
+/-- Laws whose proofs rest on no axiom are true. -/
+theorem soundness_pure (p : Prog) (laws axioms : List Law) (ord : List Lin → List C) (es : List Entry) {l : Law} (hl : l ∈ laws)
+    (h : (l.name, []) ∈ verify p laws axioms ord es) : LawTrue p l := soundness p laws axioms ord es hl h (by simp)
 
 end TsProof

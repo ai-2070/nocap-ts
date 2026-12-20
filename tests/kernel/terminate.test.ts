@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { checkProgram } from "../../src/kernel/check.ts";
 import { groupOf } from "../../src/kernel/terminate.ts";
+import { prim, tInt, type Def, type Term } from "../../src/kernel/term.ts";
 import { hasher } from "../../src/claim/claim.ts";
 import { fromText } from "../syntax/load.ts";
 
@@ -121,4 +122,25 @@ test("recursion on a bigint needs a guard that shows the argument is non-negativ
     ["export const a = (n: bigint): bigint => (0n < n ? b(n) : 0n);\nexport const b = (n: bigint): bigint => (n < 1n ? 1n : a(n - 1n));", { a: "T0301", b: "T0301" }],
   ];
   expect(cases.map(([src]) => ints(src))).toEqual(cases.map(([, out]) => out));
+});
+
+test("what a local name stands for is forgotten when a name in it is bound again", () => {
+  // The front end rejects a `const` that reuses a name, so this is about core terms.
+  const v = (name: string): Term => ({ k: "var", name });
+  const one: Term = { k: "int", v: 1n };
+  const minus = (a: Term, b: Term): Term => prim("sub", a, b);
+  const bind = (name: string, value: Term, body: Term): Term => ({ k: "let", name, type: tInt, value, body });
+  const codes = (body: Term): string[] => {
+    const params = ["n", "m"].map((name) => ({ name, type: tInt }));
+    const f: Def = { name: "f", tparams: [], params, result: tInt, body };
+    return [...checkProgram({ datas: new Map(), defs: new Map([["f", f]]) }).values()].map((x) => x.code);
+  };
+  const call = (a: Term, b: Term): Term => ({ k: "app", fn: { k: "ref", name: "f" }, args: [a, b] });
+  const when = (cond: Term, then: Term): Term => ({ k: "if", cond, then, else: one });
+  // a = m - 1, called when 1 <= m: fine.
+  expect(codes(bind("a", minus(v("m"), one), when(prim("le", one, v("m")), call(v("n"), v("a")))))).toEqual([]);
+  // a = n - 1 for the old n. The test is about the new one, so f(9, 1) would call itself with 8.
+  expect(codes(bind("a", minus(v("n"), one), bind("n", v("m"), when(prim("le", one, v("n")), call(v("a"), v("a"))))))).toEqual(["T0301"]);
+  // A value that mentions the name it is bound to says nothing about that name.
+  expect(codes(bind("n", minus(v("n"), v("n")), when(prim("le", one, v("m")), call(v("m"), v("n")))))).toEqual(["T0301"]);
 });

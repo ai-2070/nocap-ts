@@ -7,13 +7,14 @@ what `termKey` prints: bound variables are numbers, field order is canonical
 and `eqPrim` is `eq`. Meaning is given to nameless terms, so "equal keys" is
 equality of the things that are evaluated.
 -/
+import TsProof.Num
 namespace TsProof
 
 /-- A JavaScript string: a sequence of UTF-16 code units. -/
 abbrev JStr := List UInt16
 
 inductive Ty where
-  | int | bool | str | never
+  | int | bool | str | num | never
   | data (name : String) (args : List Ty)
   | fn (params : List Ty) (result : Ty)
   | tvar (name : String)
@@ -21,6 +22,8 @@ inductive Ty where
 
 inductive Op where
   | add | sub | mul | neg | lt | le | eq | eqPrim | not | concat
+  /-- The operations on numbers. -/
+  | f1 (o : F1) | f2 (o : F2) | fc (o : FC)
   deriving Repr, DecidableEq, Inhabited
 
 /-- `eqPrim` differs from `eq` only in what the type checker allows. -/
@@ -35,6 +38,7 @@ inductive Term where
   | int (i : Int)
   | bool (b : Bool)
   | str (s : JStr)
+  | num (n : Num)
   | ctor (tag : String) (names : List String) (args : List Term)
   | lam (params : List (String × Ty)) (body : Term)
   | app (fn : Term) (args : List Term)
@@ -53,6 +57,7 @@ inductive C where
   | int (i : Int)
   | bool (b : Bool)
   | str (s : JStr)
+  | num (n : Num)
   | ctor (tag : String) (names : List String) (args : List C)
   | lam (tys : List Ty) (body : C)
   | app (fn : C) (args : List C)
@@ -66,7 +71,7 @@ inductive C where
 
 mutual
 def Ty.decEq : (a b : Ty) → Decidable (a = b)
-  | .int, .int | .bool, .bool | .str, .str | .never, .never => isTrue rfl
+  | .int, .int | .bool, .bool | .str, .str | .num, .num | .never, .never => isTrue rfl
   | .data n as, .data m bs =>
     match instDecidableEqString n m, Ty.decEqL as bs with
     | isTrue h, isTrue h' => isTrue (by rw [h, h'])
@@ -81,13 +86,14 @@ def Ty.decEq : (a b : Ty) → Decidable (a = b)
     match instDecidableEqString n m with
     | isTrue h => isTrue (by rw [h])
     | isFalse h => isFalse (by intro e; cases e; exact h rfl)
-  | .int, .bool | .int, .str | .int, .never | .int, .data .. | .int, .fn .. | .int, .tvar _
-  | .bool, .int | .bool, .str | .bool, .never | .bool, .data .. | .bool, .fn .. | .bool, .tvar _
-  | .str, .int | .str, .bool | .str, .never | .str, .data .. | .str, .fn .. | .str, .tvar _
-  | .never, .int | .never, .bool | .never, .str | .never, .data .. | .never, .fn .. | .never, .tvar _
-  | .data .., .int | .data .., .bool | .data .., .str | .data .., .never | .data .., .fn .. | .data .., .tvar _
-  | .fn .., .int | .fn .., .bool | .fn .., .str | .fn .., .never | .fn .., .data .. | .fn .., .tvar _
-  | .tvar _, .int | .tvar _, .bool | .tvar _, .str | .tvar _, .never | .tvar _, .data .. | .tvar _, .fn .. =>
+  | .int, .bool | .int, .str | .int, .num | .int, .never | .int, .data .. | .int, .fn .. | .int, .tvar _
+  | .bool, .int | .bool, .str | .bool, .num | .bool, .never | .bool, .data .. | .bool, .fn .. | .bool, .tvar _
+  | .str, .int | .str, .bool | .str, .num | .str, .never | .str, .data .. | .str, .fn .. | .str, .tvar _
+  | .num, .int | .num, .bool | .num, .str | .num, .never | .num, .data .. | .num, .fn .. | .num, .tvar _
+  | .never, .int | .never, .bool | .never, .str | .never, .num | .never, .data .. | .never, .fn .. | .never, .tvar _
+  | .data .., .int | .data .., .bool | .data .., .str | .data .., .num | .data .., .never | .data .., .fn .. | .data .., .tvar _
+  | .fn .., .int | .fn .., .bool | .fn .., .str | .fn .., .num | .fn .., .never | .fn .., .data .. | .fn .., .tvar _
+  | .tvar _, .int | .tvar _, .bool | .tvar _, .str | .tvar _, .num | .tvar _, .never | .tvar _, .data .. | .tvar _, .fn .. =>
     isFalse (by intro e; cases e)
 def Ty.decEqL : (a b : List Ty) → Decidable (a = b)
   | [], [] => isTrue rfl
@@ -110,6 +116,7 @@ def C.beq : C → C → Bool
   | .int a, .int b => a == b
   | .bool a, .bool b => a == b
   | .str a, .str b => a == b
+  | .num a, .num b => a == b
   | .ctor t ns as, .ctor u ms bs => t == u && ns == ms && C.beqL as bs
   | .lam ts a, .lam us b => decide (ts = us) && C.beq a b
   | .app f as, .app g bs => C.beq f g && C.beqL as bs
@@ -174,6 +181,7 @@ def tr (sc : List String) (ρ : String → C) : Term → C
   | .int i => .int i
   | .bool b => .bool b
   | .str s => .str s
+  | .num n => .num n
   | .ctor t ns as =>
     let fs := sortF (ns.zip (trL sc ρ as))
     .ctor t (fs.map (·.1)) (fs.map (·.2))

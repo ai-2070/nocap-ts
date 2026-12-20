@@ -15,6 +15,7 @@ partial def ty (j : Json) : P Ty := do
   | "int" => pure .int
   | "bool" => pure .bool
   | "str" => pure .str
+  | "num" => pure .num
   | "never" => pure .never
   | "tvar" => pure (.tvar (← (← j.getObjVal? "name").getStr?))
   | "data" => pure (.data (← (← j.getObjVal? "name").getStr?) (← (← (← j.getObjVal? "args").getArr?).toList.mapM ty))
@@ -32,7 +33,20 @@ def params (js : List Json) : P (List (String × Ty)) := js.mapM fun j => do pur
 def op : String → P Op
   | "add" => pure .add | "sub" => pure .sub | "mul" => pure .mul | "neg" => pure .neg | "lt" => pure .lt | "le" => pure .le
   | "eq" => pure .eq | "eqPrim" => pure .eqPrim | "not" => pure .not | "concat" => pure .concat
+  | "fneg" => pure (.f1 .neg) | "ffloor" => pure (.f1 .floor) | "fceil" => pure (.f1 .ceil) | "ftrunc" => pure (.f1 .trunc)
+  | "fround" => pure (.f1 .round) | "fabs" => pure (.f1 .abs) | "fsign" => pure (.f1 .sign) | "fsqrt" => pure (.f1 .sqrt)
+  | "fadd" => pure (.f2 .add) | "fsub" => pure (.f2 .sub) | "fmul" => pure (.f2 .mul) | "fdiv" => pure (.f2 .div)
+  | "fmod" => pure (.f2 .mod) | "fmin" => pure (.f2 .min) | "fmax" => pure (.f2 .max)
+  | "flt" => pure (.fc .lt) | "fle" => pure (.fc .le) | "feq" => pure (.fc .eq)
   | o => throw s!"op {o}"
+
+/-- The last part of a constructor's name. -/
+def short (s : String) : String := (s.splitOn ".").getLastD s
+def opName : Op → String
+  | .f1 o => "f" ++ short (toString (repr o))
+  | .f2 o => "f" ++ short (toString (repr o))
+  | .fc o => "f" ++ short (toString (repr o))
+  | o => short (toString (repr o))
 
 partial def term (j : Json) : P Term := do
   let sub := fun f => do term (← j.getObjVal? f)
@@ -42,6 +56,10 @@ partial def term (j : Json) : P Term := do
   | "int" => match (← str j "v").toInt? with
     | some i => pure (.int i)
     | none => throw "int"
+  -- the 64 bits of the number
+  | "num" => match (← str j "v").toNat? with
+    | some n => pure (.num (UInt64.ofNat n))
+    | none => throw "num"
   | "bool" => pure (.bool (← (← j.getObjVal? "v").getBool?))
   | "str" => pure (.str (← (← arr j "v").mapM fun n => do pure (UInt16.ofNat (← n.getNat?))))
   | "ctor" =>
@@ -83,8 +101,8 @@ partial def proof (j : Json) : P Proof := do
 
 def prog (j : Json) : P Prog := do
   let datas ← (← arr j "datas").mapM fun d => do
-    let ctors ← (← arr d "ctors").mapM fun c => do pure (Ctor.mk (← str c "tag") (← params (← arr c "fields")))
-    pure (Data.mk (← str d "name") (← (← arr d "tparams").mapM (·.getStr?)) ctors)
+    let ctors ← (← arr d "ctors").mapM fun c => do pure (Ctor.mk (← str c "tag") (← params (← arr c "fields")) (← (← c.getObjVal? "taken").getBool?))
+    pure (Data.mk (← str d "name") (← (← arr d "tparams").mapM (·.getStr?)) ctors (← (← arr d "includes").mapM (·.getStr?)))
   let defs ← (← arr j "defs").mapM fun d => do
     let ps ← match d.getObjVal? "params" with
       | .ok .null | .error _ => pure none
@@ -97,7 +115,7 @@ def law (j : Json) : P Law := do pure ⟨← str j "name", ← params (← arr j
 def quote (s : String) : String := (toJson s).compress
 
 partial def tyKey : Ty → String
-  | .int => "int" | .bool => "bool" | .str => "str" | .never => "never"
+  | .int => "int" | .bool => "bool" | .str => "str" | .num => "num" | .never => "never"
   | .tvar n => "'" ++ quote n
   | .data n as => s!"({quote n}{String.join (as.map fun a => " " ++ tyKey a)})"
   | .fn ps r => s!"(fn [{" ".intercalate (ps.map tyKey)}] {tyKey r})"
@@ -108,12 +126,13 @@ partial def tsKey (d : Nat) : C → String
   | .bv i => s!"#{d - 1 - i}"
   | .ref f => "r:" ++ quote f
   | .int i => s!"i{i}"
+  | .num n => s!"n{n}"
   | .bool b => if b then "T" else "F"
   | .str s => "s" ++ quote (String.ofList (s.map fun c => Char.ofNat c.toNat))
   | .ctor t ns as => s!"(c {quote t}{String.join ((ns.zip as).map fun p => s!" {quote p.1}={tsKey d p.2}")})"
   | .lam ts b => s!"(lam [{" ".intercalate (ts.map tyKey)}] {tsKey (d + ts.length) b})"
   | .app f as => s!"(app {tsKey d f}{String.join (as.map fun a => " " ++ tsKey d a)})"
-  | .prim o as => s!"({(toString (repr o)).replace "TsProof.Op." ""}{String.join (as.map fun a => " " ++ tsKey d a)})"
+  | .prim o as => s!"({opName o}{String.join (as.map fun a => " " ++ tsKey d a)})"
   | .ite c a b => s!"(if {tsKey d c} {tsKey d a} {tsKey d b})"
   | .mtch s hdr bs => s!"(match {tsKey d s} {" ".intercalate ((hdr.zip bs).map fun p => s!"(arm {quote p.1.1} [{" ".intercalate (p.1.2.map quote)}] {tsKey (d + p.1.2.length) p.2})")})"
   | .lett v b => s!"(let {tsKey d v} {tsKey (d + 1) b})"
@@ -129,12 +148,13 @@ partial def showC : C → String
   | .bv i => s!"#{i}"
   | .ref f => s!"r:{f}"
   | .int i => s!"i{i}"
+  | .num n => s!"n{n}"
   | .bool b => if b then "T" else "F"
   | .str s => s!"s{s.map (·.toNat)}"
   | .ctor t ns as => s!"(c {t}{String.join ((ns.zip as).map fun p => s!" {p.1}={showC p.2}")})"
   | .lam ts b => s!"(lam {ts.length} {showC b})"
   | .app f as => s!"(app {showC f}{String.join (as.map fun a => " " ++ showC a)})"
-  | .prim o as => s!"({(toString (repr o)).replace "TsProof.Op." ""}{String.join (as.map fun a => " " ++ showC a)})"
+  | .prim o as => s!"({opName o}{String.join (as.map fun a => " " ++ showC a)})"
   | .ite c a b => s!"(if {showC c} {showC a} {showC b})"
   | .mtch s hdr bs => s!"(match {showC s}{String.join ((hdr.zip bs).map fun p => s!" (arm {p.1.1} {p.1.2} {showC p.2})")})"
   | .lett v b => s!"(let {showC v} {showC b})"
@@ -142,7 +162,7 @@ partial def showC : C → String
 def answer (j : Json) : P Json := do
   let p ← prog (← j.getObjVal? "prog")
   match ← str j "q" with
-  | "prog" => pure (toJson (checkProg p))
+  | "prog" => pure (toJson (checkProg p order))
   | "law" => pure (toJson (checkLaw p (← law (← j.getObjVal? "law"))))
   | "norm" =>
     let t ← term (← j.getObjVal? "term")
@@ -167,6 +187,9 @@ def answer (j : Json) : P Json := do
     pure (match checkLawProof p laws order l names (← proof (← j.getObjVal? "proof")) with
       | some deps => toJson deps
       | none => .null)
+  | "verify" =>
+    let entries ← (← arr j "entries").mapM fun e => do pure (Entry.mk (← str e "law") (← (← arr e "names").mapM (·.getStr?)) (← proof (← e.getObjVal? "proof")))
+    pure (toJson ((verify p (← (← arr j "laws").mapM law) (← (← arr j "axioms").mapM law) order entries).map fun r => (r.1, r.2)))
   | q => throw s!"question {q}"
 
 partial def loop (h out : IO.FS.Stream) : IO Unit := do

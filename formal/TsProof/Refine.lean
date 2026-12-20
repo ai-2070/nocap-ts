@@ -16,6 +16,7 @@ inductive VS (P : Sem) (R : C → C → Prop) : C → C → Prop
   | int (i) : VS P R (.int i) (.int i)
   | bool (b) : VS P R (.bool b) (.bool b)
   | str (s) : VS P R (.str s) (.str s)
+  | num (s) : VS P R (.num s) (.num s)
   | ctor {t ns as bs} : P.shape t ns → ns.length = as.length → VSL P R as bs → VS P R (.ctor t ns as) (.ctor t ns bs)
   | fn {v w} : R v w → VS P R v w
 inductive VSL (P : Sem) (R : C → C → Prop) : List C → List C → Prop
@@ -52,6 +53,7 @@ theorem VS.imp {R S : C → C → Prop} (h : ∀ a b, R a b → S a b) : {v w : 
   | _, _, .int i => .int i
   | _, _, .bool b => .bool b
   | _, _, .str s => .str s
+  | _, _, .num s => .num s
   | _, _, .ctor hs hl ha => .ctor hs hl (ha.imp h)
   | _, _, .fn hr => .fn (h _ _ hr)
 theorem VSL.imp {R S : C → C → Prop} (h : ∀ a b, R a b → S a b) : {v w : List C} → VSL P R v w → VSL P S v w
@@ -86,6 +88,7 @@ theorem VS.vals {R : C → C → Prop} (h : ∀ a b, R a b → FnV P a ∧ FnV P
   | _, _, .int i => ⟨⟨.int i, trivial⟩, ⟨.int i, trivial⟩⟩
   | _, _, .bool i => ⟨⟨.bool i, trivial⟩, ⟨.bool i, trivial⟩⟩
   | _, _, .str i => ⟨⟨.str i, trivial⟩, ⟨.str i, trivial⟩⟩
+  | _, _, .num i => ⟨⟨.num i, trivial⟩, ⟨.num i, trivial⟩⟩
   | _, _, .ctor hs hl ha =>
     have h' := ha.vals h
     ⟨⟨.ctor hs hl h'.1.1, h'.1.2⟩, ⟨.ctor hs (by rw [hl, ha.length]) h'.2.1, h'.2.2⟩⟩
@@ -146,6 +149,10 @@ theorem veq_rel {R} (hR : ∀ a b, R a b → FnV P a ∧ FnV P b) : (a b : C) �
     | fn hr => rw [fnr (hR _ _ hr).1] at h; cases h
     | str => exact h
     | _ => simp [veq] at h
+  | num i => cases hb with
+    | fn hr => rw [fnr (hR _ _ hr).1] at h; cases h
+    | num => exact h
+    | _ => simp [veq] at h
   | ctor _ _ has => cases hb with
     | fn hr => rw [fnr (hR _ _ hr).1] at h; cases h
     | ctor _ _ hbs =>
@@ -183,6 +190,7 @@ theorem primSem_rel {R} (hR : ∀ a b, R a b → FnV P a ∧ FnV P b) {o : Op} {
   have ni : ∀ i, ¬ FnV P (.int i) := by rintro i ⟨_, ⟨_, _, h⟩ | ⟨_, _, h, _⟩⟩ <;> cases h
   have nb : ∀ i, ¬ FnV P (.bool i) := by rintro i ⟨_, ⟨_, _, h⟩ | ⟨_, _, h, _⟩⟩ <;> cases h
   have ns : ∀ i, ¬ FnV P (.str i) := by rintro i ⟨_, ⟨_, _, h⟩ | ⟨_, _, h, _⟩⟩ <;> cases h
+  have nn : ∀ i, ¬ FnV P (.num i) := by rintro i ⟨_, ⟨_, _, h⟩ | ⟨_, _, h, _⟩⟩ <;> cases h
   unfold primSem at ho
   split at ho
   case h_9 =>
@@ -190,15 +198,15 @@ theorem primSem_rel {R} (hR : ∀ a b, R a b → FnV P a ∧ FnV P b) {o : Op} {
     simp only [primSem, Option.map_eq_some_iff] at ho ⊢
     obtain ⟨x, hx, rfl⟩ := ho
     exact ⟨x, veq_rel hR _ _ ha hb hx, rfl⟩
-  case h_10 => cases ho
-  case h_4 | h_7 =>
+  case h_13 => cases ho
+  case h_4 | h_7 | h_10 =>
     cases h with | cons ha h => cases h with | nil =>
-    cases lit ha (by intros; simp) (by first | exact ni _ | exact nb _)
+    cases lit ha (by intros; simp) (by first | exact ni _ | exact nb _ | exact nn _)
     simpa [primSem] using ho
   all_goals
     cases h with | cons ha h => cases h with | cons hb h => cases h with | nil =>
-    cases lit ha (by intros; simp) (by first | exact ni _ | exact nb _ | exact ns _)
-    cases lit hb (by intros; simp) (by first | exact ni _ | exact nb _ | exact ns _)
+    cases lit ha (by intros; simp) (by first | exact ni _ | exact nb _ | exact ns _ | exact nn _)
+    cases lit hb (by intros; simp) (by first | exact ni _ | exact nb _ | exact ns _ | exact nn _)
     simpa [primSem] using ho
 
 theorem field_rel {R} {f : String} : {ns : List String} → {as bs : List C} → {a : C} → VSL P R as bs → field f ns as = some a →
@@ -304,10 +312,11 @@ theorem ER.prim {n o as as'} (ha : ERL P n as as') : ER P n (.prim o as) (.prim 
     obtain ⟨ws, j, e, r⟩ := ha _ _ hk h1
     have h3 := primSem_rel (P := P) (fun _ _ => FR.fns) r h2
     refine ⟨u, j, .prim e h3, ?_⟩
-    rcases primSem_lit h2 with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
+    rcases primSem_lit h2 with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact .int _
     · exact .bool _
     · exact .str _
+    · exact .num _
 
 theorem ER.ctor {n t ns as as'} (ha : ERL P n as as') : ER P n (.ctor t ns as) (.ctor t ns as') := by
   intro k u hk hu
@@ -343,6 +352,7 @@ theorem fund_step : (t : C) → ∀ m, m ≤ n → ∀ σ σ', SR P m σ σ' →
   | int i => intro k u _ hu; cases hu; exact ⟨_, _, .int i, .int i⟩
   | bool i => intro k u _ hu; cases hu; exact ⟨_, _, .bool i, .bool i⟩
   | str i => intro k u _ hu; cases hu; exact ⟨_, _, .str i, .str i⟩
+  | num i => intro k u _ hu; cases hu; exact ⟨_, _, .num i, .num i⟩
   | ref f =>
     intro k u hk hu
     cases hu with

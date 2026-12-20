@@ -3,18 +3,21 @@
 type it reports. Together with the termination check this makes every accepted
 definition total: there is no stuck term and no infinite run.
 
-Recursion is handled by `RecOK`: every call of the function being checked is
-on a smaller value of one fixed parameter, so the claim may be assumed for it.
+Recursion is handled by `RecOK`: every call inside a group of functions is on
+a smaller value of one chosen parameter, so the claim may be assumed for it.
 -/
 import TsProof.Mem
+import TsProof.Terminate
 namespace TsProof
 variable {p : Prog}
 
 /-! ### Sizes and calls -/
 
 mutual
+/-- The size of a value: of data, how much it is built from; of an integer, how far it is above zero. -/
 def csize : C → Nat
   | .ctor _ _ as => csizeL as + 1
+  | .int i => i.toNat + 1
   | _ => 1
 def csizeL : List C → Nat
   | [] => 0
@@ -39,36 +42,30 @@ def DefOK (p : Prog) (f : String) : Prop := ∀ d, p.defOf f = some d → ∀ θ
   | none => ∃ w, Evals p.sem (.ref f) w ∧ Mem p (substTy θ d.result) w
   | some ps => ∀ args, MemL p (ps.map fun q => substTy θ q.2) args → Runs p (.ref f) args (substTy θ d.result)
 
-/-- The same for calls whose argument `i` is smaller than `N`. There are none when `N` is zero. -/
-def SelfOK (p : Prog) (f : String) (i N : Nat) : Prop := N = 0 ∨ ∃ d ps, p.defOf f = some d ∧ d.params = some ps ∧
-  ∀ θ, (compares p f = true → NoFn θ) → ∀ args, MemL p (ps.map fun q => substTy θ q.2) args → csize (nth args i) < N → i < args.length →
+/-- The same for calls inside a group whose chosen argument is smaller than `N`. -/
+def SelfOK (p : Prog) (g : Group) (N : Nat) : Prop := ∀ f j, g.pick f = some j → ∃ d ps, p.defOf f = some d ∧ d.params = some ps ∧
+  ∀ θ, (compares p f = true → NoFn θ) → ∀ args, MemL p (ps.map fun q => substTy θ q.2) args → csize (nth args j) < N → j < args.length →
     Runs p (.ref f) args (substTy θ d.result)
 
-def alias (S : String → Prop) : Term → Prop
-  | .var y => S y
-  | _ => False
-
 mutual
-/-- The references of a term are to good definitions, except calls of `self` on something small. -/
-def RecOK (G : String → Prop) (self : String) (i : Nat) (same small : String → Prop) : Term → Prop
-  | .var _ | .int _ | .bool _ | .str _ => True
-  | .ref f => G f
-  | .ctor _ _ as => RecOKL G self i same small as
-  | .lam ps b => RecOK G self i (fun x => x ∉ ps.map (·.1) ∧ same x) (fun x => x ∉ ps.map (·.1) ∧ small x) b
-  | .app (.ref g) as => (G g ∨ (g = self ∧ ∃ x, as[i]? = some (.var x) ∧ small x)) ∧ RecOKL G self i same small as
-  | .app f as => RecOK G self i same small f ∧ RecOKL G self i same small as
-  | .prim _ as => RecOKL G self i same small as
-  | .ite c a b => RecOK G self i same small c ∧ RecOK G self i same small a ∧ RecOK G self i same small b
-  | .mtch s hdr bs => RecOK G self i same small s ∧ RecOKB G self i same small (alias (fun x => same x ∨ small x) s) hdr bs
-  | .lett x _ v b => RecOK G self i same small v ∧
-      RecOK G self i (fun y => (y = x ∧ alias same v) ∨ (y ≠ x ∧ same y)) (fun y => (y = x ∧ alias small v) ∨ (y ≠ x ∧ small y)) b
-def RecOKL (G : String → Prop) (self : String) (i : Nat) (same small : String → Prop) : List Term → Prop
-  | [] => True
-  | t :: ts => RecOK G self i same small t ∧ RecOKL G self i same small ts
-def RecOKB (G : String → Prop) (self : String) (i : Nat) (same small : String → Prop) (part : Prop) : List (String × List (String × String)) → List Term → Prop
-  | h :: hs, t :: ts => RecOK G self i (fun x => x ∉ h.2.map (·.2) ∧ same x) (fun x => (x ∈ h.2.map (·.2) ∧ part) ∨ (x ∉ h.2.map (·.2) ∧ small x)) t ∧
-      RecOKB G self i same small part hs ts
-  | _, _ => True
+/-- The references of a term are to good definitions, except calls inside the group on something small. -/
+def RecOK (G : String → Prop) (g : Group) : Known → Term → Prop
+  | _, .var _ | _, .int _ | _, .bool _ | _, .str _ | _, .num _ => True
+  | _, .ref f => G f
+  | k, .ctor _ _ as => RecOKL G g k as
+  | k, .lam ps b => RecOK G g (k.drop (ps.map (·.1))) b
+  | k, .app (.ref f) as => (G f ∨ k.shrinks g f as = true) ∧ RecOKL G g k as
+  | k, .app f as => RecOK G g k f ∧ RecOKL G g k as
+  | k, .prim _ as => RecOKL G g k as
+  | k, .ite c a b => RecOK G g k c ∧ RecOK G g (k.fact c) a ∧ RecOK G g (k.fact (.prim .not [c])) b
+  | k, .mtch s hdr bs => RecOK G g k s ∧ RecOKB G g k s hdr bs
+  | k, .lett x _ v b => RecOK G g k v ∧ RecOK G g (k.bindLet x v) b
+def RecOKL (G : String → Prop) (g : Group) : Known → List Term → Prop
+  | _, [] => True
+  | k, t :: ts => RecOK G g k t ∧ RecOKL G g k ts
+def RecOKB (G : String → Prop) (g : Group) : Known → Term → List (String × List (String × String)) → List Term → Prop
+  | k, s, h :: hs, t :: ts => RecOK G g (k.arm s (h.2.map (·.2))) t ∧ RecOKB G g k s hs ts
+  | _, _, _, _ => True
 end
 
 /-! ### Lookup -/
@@ -157,7 +154,7 @@ theorem subst_comp {θ b : String → Option Ty} {tv : List String} (hb : ∀ n 
     substTy θ (substTy b t) = substTy (fun n => (b n).map (substTy θ)) t := by
   intro t h
   cases t with
-  | int | bool | str | never => rfl
+  | int | bool | str | num | never => rfl
   | tvar n =>
     have := hb n (by simpa [wfTy] using h)
     simp only [substTy]
@@ -175,26 +172,11 @@ theorem substL_comp {θ b : String → Option Ty} {tv : List String} (hb : ∀ n
 end
 
 mutual
-theorem subst_congr {a b : String → Option Ty} {tv : List String} (h : ∀ n ∈ tv, a n = b n) : (t : Ty) → wfTy p tv t = true → substTy a t = substTy b t := by
-  intro t ht
-  cases t with
-  | int | bool | str | never => rfl
-  | tvar n => simp only [substTy]; rw [h n (by simpa [wfTy] using ht)]
-  | data n as => simp only [wfTy, Bool.and_eq_true] at ht; simp only [substTy]; rw [substL_congr h as ht.2]
-  | fn ps r => simp only [wfTy, Bool.and_eq_true] at ht; simp only [substTy]; rw [substL_congr h ps ht.1, subst_congr h r ht.2]
-theorem substL_congr {a b : String → Option Ty} {tv : List String} (h : ∀ n ∈ tv, a n = b n) : (ts : List Ty) → wfTyL p tv ts = true → substTyL a ts = substTyL b ts := by
-  intro ts ht
-  cases ts with
-  | nil => rfl
-  | cons t ts => simp only [wfTyL, Bool.and_eq_true] at ht; simp only [substTyL]; rw [subst_congr h t ht.1, substL_congr h ts ht.2]
-end
-
-mutual
 /-- A type that mentions no parameter is not changed. -/
 theorem subst_closed {a b : String → Option Ty} {tv : List String} : (t : Ty) → wfTy p tv t = true → mentions tv t = false → substTy a t = substTy b t := by
   intro t ht hm
   cases t with
-  | int | bool | str | never => rfl
+  | int | bool | str | num | never => rfl
   | tvar n => simp only [wfTy] at ht; simp only [mentions] at hm; rw [ht] at hm; cases hm
   | data n as => simp only [wfTy, Bool.and_eq_true] at ht; simp only [substTy]; rw [substL_closed as ht.2 (by simpa [mentions] using hm)]
   | fn ps r =>
@@ -215,7 +197,7 @@ mutual
 theorem subst_novar {a : String → Option Ty} : (t : Ty) → hasTvar t = false → substTy a t = t := by
   intro t h
   cases t with
-  | int | bool | str | never => rfl
+  | int | bool | str | num | never => rfl
   | tvar n => simp [hasTvar] at h
   | data n as => simp only [substTy]; rw [substL_novar as (by simpa [hasTvar] using h)]
   | fn ps r => simp only [hasTvar, Bool.or_eq_false_iff] at h; simp only [substTy]; rw [substL_novar ps h.1, subst_novar r h.2]
@@ -270,7 +252,7 @@ theorem evals_app {P : Sem} {f g b w : C} {es vs : List C} (h1 : Evals P f g) (h
   obtain ⟨_, h1⟩ := h1; obtain ⟨_, h2⟩ := h2; obtain ⟨_, h4⟩ := h4
   exact ⟨_, .app h1 h2 h3 h4⟩
 
-theorem join_sound (hp : p.Datas) {a b c : Ty} (h : join a b = some c) (θ : String → Option Ty) {v : C} :
+theorem join_sound (hp : p.Datas) {a b c : Ty} (h : join p a b = some c) (θ : String → Option Ty) {v : C} :
     (Mem p (substTy θ a) v → Mem p (substTy θ c) v) ∧ (Mem p (substTy θ b) v → Mem p (substTy θ c) v) := by
   unfold join at h
   split at h
