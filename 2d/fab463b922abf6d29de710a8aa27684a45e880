@@ -1,0 +1,29 @@
+tests/purity.test.ts
+  s_efa46d69d44194::t_fbc014969405b9 10-17,21-26
+  s_efa46d69d44194::t_f8336c1a7386dc 27-28
+effects/log.run.ts
+  s_efa46d69d44194::t_fbc014969405b9 1-9
+tsconfig.json
+  s_efa46d69d44194::t_fbc014969405b9 14
+tests/effects/shell.test.ts
+  s_efa46d69d44194::t_fbc014969405b9 1-91
+lib/shell.ts
+  s_efa46d69d44194::t_fbc014969405b9 1-54
+  s_efa46d69d44194::t_acdd001bc782b5 55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2dfab463b922abf6d29de710a8aa27684a45e880",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
