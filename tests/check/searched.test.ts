@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { SEARCH_ID } from "../../src/calculus-id.ts";
 import { check, checkKnowing } from "../../src/check.ts";
-import { remembered } from "../../src/searched.ts";
+import { parseSearched, remembered, renderSearched } from "../../src/searched.ts";
 import { calculusIdOf, searchFiles } from "../../scripts/calculus-files.ts";
 
 const api = readFileSync("lib/nocap-ts.ts", "utf8");
@@ -115,4 +115,12 @@ test("what was used last is kept longest", () => {
   const set = (...keys: string[]): ReadonlySet<string> => new Set(keys);
   expect([...remembered(set("a", "b", "c"), set("a", "d"), 3)]).toEqual(["c", "a", "d"]);
   expect([...remembered(set(), set("a"))]).toEqual(["a"]);
+});
+
+test("only whole keys are taken from a file", () => {
+  const keys: ReadonlySet<string> = new Set(["a".repeat(64), "0".repeat(64)]);
+  expect([...parseSearched(renderSearched(keys))]).toEqual([...keys]);
+  expect(parseSearched(null).size).toBe(0);
+  expect(parseSearched(`other\n${"a".repeat(64)}\n`).size).toBe(0);
+  expect([...parseSearched(`${renderSearched(keys)}${"b".repeat(40)}`)]).toEqual([...keys]);
 });

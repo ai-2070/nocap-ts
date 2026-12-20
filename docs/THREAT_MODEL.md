@@ -73,7 +73,8 @@ effects it asks for as values; the shell performs them.
   file, clock or environment.
 - Reading, types and proofs are checked in full on every run. The one thing that
   is remembered between checks is that the search for a counterexample to a
-  statement found none. `--watch` and `--fix` do this in memory. The key covers the
+  statement found none. `--watch` and `--fix` do this in memory, `--cache` in a file
+  that anything on the machine may write, so CI should run without it. The key covers the
   calculus, the code of the search, the statement with everything it mentions, and
   the literals to try. Wrong keys cannot make a law `proved`: they can show a false
   law as `open` instead of `refuted`, and hide the warning that the kernel accepted

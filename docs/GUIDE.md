@@ -14,6 +14,7 @@ that start with a dot, and what these import. A law in any other file is not
 checked. The last line says how many files were read; `files` in the report names them.
 
     nocap-ts check --fix --text     # write the proofs that follow from the suggested steps
+    nocap-ts check --cache --text   # faster when little has changed
     nocap-ts doctor src              # which functions laws can be about, and what keeps the rest out
 
 ## Files
@@ -290,6 +291,16 @@ name; `records({ ... })` and `lists(...)` build larger values. `compare` returns
 difference instead of throwing. Both functions must return at once, not a promise.
 This is a test: it can find a difference and cannot show that there is none. Keep it
 in your test suite; the verifier does not run it.
+
+## Checking again
+
+Most of the time goes into looking for counterexamples. `--cache` remembers, in
+`node_modules/.cache/nocap-ts`, for which statements there was none to be found, and
+does not look again until the law, a definition it mentions in any file, or the
+version of nocap-ts changes. Proofs are checked in full every time, and the report
+is the same. `--watch` and `--fix` do this by themselves while they run; with
+`--cache` they also start from what was saved. Leave it out in CI, where a fresh
+search is worth its time.
 
 ## Report
 

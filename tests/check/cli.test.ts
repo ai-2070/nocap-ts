@@ -114,3 +114,43 @@ test("--watch checks again when a file changes, also after it could not be read"
     p.kill();
   }
 }, 20_000);
+
+test("--cache remembers searches, and a spoiled file changes no verdict to proved", async () => {
+  const CODE = "export const cap = (n: bigint): bigint => (n > 500n ? 500n : n);\n";
+  const LAWS = `import { law, prove, hole, refl } from "nocap-ts";\nimport { cap } from "./code.ts";\nexport const t = law((n: bigint): boolean => cap(n) <= 500n);\nexport const p = prove(t, (n) => hole());\nexport const u = law((n: bigint): boolean => n === n);\nexport const q = prove(u, (n) => refl);\n`;
+  await put({ "cached/package.json": "{}", "cached/src/laws.ts": LAWS, "cached/src/code.ts": CODE });
+  const at = resolve(folder, "cached/src");
+  const path = resolve(folder, "cached/node_modules/.cache/nocap-ts/searched");
+  const check = async (...args: string[]): Promise<{ code: number; out: string; err: string }> => {
+    const p = Bun.spawn(["bun", resolve("src/main.ts"), "check", ...args], { cwd: at, stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { code: await p.exited, out, err };
+  };
+  const plain = await check();
+  expect(await Bun.file(path).exists()).toBe(false);
+  expect(await check("--cache")).toEqual(plain);
+  const saved = await Bun.file(path).text();
+  expect(saved).toMatch(/^nocap-ts searched 1\n(?:[0-9a-f]{64}\n){2}$/);
+  expect(await check("--cache")).toEqual(plain);
+  expect(await Bun.file(path).text()).toBe(saved);
+
+  // The law is false now, through a file that the cache says nothing about.
+  await put({ "cached/src/code.ts": CODE.replaceAll("500n", "501n") });
+  const broken = await check();
+  expect(JSON.parse(broken.out).verdicts[0].status).toBe("refuted");
+  expect(await check("--cache")).toEqual(broken);
+
+  // A file that cannot be read as one of ours is worth nothing, and is replaced.
+  for (const junk of ["", "{", "nocap-ts searched 0\n" + "a".repeat(64), "\u0000\u0000"]) {
+    await Bun.write(path, junk);
+    expect(await check("--cache")).toEqual(broken);
+    expect(await Bun.file(path).text()).toStartWith("nocap-ts searched 1\n");
+  }
+
+  // Not being able to save is said, and nothing more.
+  await rm(resolve(folder, "cached/node_modules"), { recursive: true });
+  await put({ "cached/node_modules": "a file" });
+  const unsaved = await check("--cache");
+  expect([unsaved.out, unsaved.code]).toEqual([broken.out, broken.code]);
+  expect(unsaved.err).toStartWith("nocap-ts: the cache was not saved: ");
+}, 20_000);

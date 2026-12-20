@@ -125,7 +125,7 @@ A law is about the function it mentions, not the class or handler that wraps it.
 ### From a source checkout
 
     bun install                      # type definitions only
-    bun src/main.ts check [path]... [--text | --json] [--watch] [--deny-axioms] [--against report.json]
+    bun src/main.ts check [path]... [--text | --json] [--watch] [--fix] [--cache] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
     bun run build                    # dist/nocap-ts, a single executable
 
