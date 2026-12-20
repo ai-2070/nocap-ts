@@ -118,6 +118,10 @@ To see where to start in existing code:
 lists the functions that laws can be about as they stand, and everything that
 keeps the others out.
 
+A law is about the function it mentions, not the class or handler that wraps it.
+`nocap-ts/compare` tests that the two agree; see the
+[guide](docs/GUIDE.md#code-around-a-proved-function).
+
 ### From a source checkout
 
     bun install                      # type definitions only

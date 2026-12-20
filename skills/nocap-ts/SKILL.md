@@ -75,6 +75,9 @@ When the request is as short as "add proof, nocap":
    - a case is impossible: `absurd`.
 6. Repeat from 1 until every law is `proved`.
 
+If the code that is really used wraps the proved function, or repeats it, add a test
+with `assertSame` from `nocap-ts/compare`. Say that this part is tested, not proved.
+
 ## Programs with effects
 
 Verified code never performs an effect. Write the program as

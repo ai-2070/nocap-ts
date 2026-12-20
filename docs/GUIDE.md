@@ -273,6 +273,24 @@ that imports `prove` and the law, and adds what the steps need to the import. It
 writes a proof only when the law ends up `proved`, and never touches a law. What
 it cannot finish usually needs a lemma, and that is for you to find.
 
+## Code around a proved function
+
+A law covers the function it mentions, not the method or handler that is meant to
+do the same. `nocap-ts/compare` runs both and shows the first input for which they
+differ:
+
+    import { assertSame, booleans } from "nocap-ts/compare";
+    test("the service follows the rule", () => {
+      assertSame(can, (role, owner) => service.check({ role }, owner), [["admin", "member"], booleans]);
+    });
+
+The last argument has the values to try for each parameter. `bigints(500n)`,
+`numbers()` and `strings("root")` give common and awkward ones, along with those you
+name; `records({ ... })` and `lists(...)` build larger values. `compare` returns the
+difference instead of throwing. Both functions must return at once, not a promise.
+This is a test: it can find a difference and cannot show that there is none. Keep it
+in your test suite; the verifier does not run it.
+
 ## Report
 
 Each law gets a verdict: `proved`, `open` (no proof, or a hole), `invalid-proof`,
