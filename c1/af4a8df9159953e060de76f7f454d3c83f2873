@@ -1,0 +1,16 @@
+src/refute/refute.ts
+  h_64425bc75e3f3d 7,106-107
+tests/refute/refute.test.ts
+  h_64425bc75e3f3d 47-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c1af4a8df9159953e060de76f7f454d3c83f2873",
+  "prompts": {},
+  "humans": {
+    "h_64425bc75e3f3d": {
+      "author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
