@@ -1,0 +1,53 @@
+src/kernel/types.ts
+  s_efa46d69d44194::t_5de8922efdd6c1 1-449
+tsconfig.json
+  s_efa46d69d44194::t_2bd2b3cdd50ded 1-3,5-15
+  s_efa46d69d44194::t_7055077ed02a82 4
+package.json
+  s_efa46d69d44194::t_93dcaf2572aa65 6-14,20-22
+  s_efa46d69d44194::t_2bd2b3cdd50ded 1-5,15-19,23-24
+src/kernel/norm.ts
+  s_efa46d69d44194::t_a18c30758fd75c 1-265
+src/kernel/proof.ts
+  s_efa46d69d44194::t_bb926d6f686ba5 1-474
+src/kernel/check.ts
+  s_efa46d69d44194::t_fe1a823f7f5f8a 1-113
+tests/kernel/kernel.test.ts
+  s_efa46d69d44194::t_93dcaf2572aa65 4,11
+  s_efa46d69d44194::t_cd22e6a60d7faa 165
+  s_efa46d69d44194::t_85633e3af81b32 1-3,5-10,12-164,166-168
+.gitignore
+  s_efa46d69d44194::t_2bd2b3cdd50ded 1-3
+src/kernel/term.ts
+  s_efa46d69d44194::t_58bdb0b83ea72a 1-389
+src/kernel/show.ts
+  s_efa46d69d44194::t_b6d685aceb33e3 1-141
+src/kernel/fail.ts
+  s_efa46d69d44194::t_69b7b8c5776f14 1-43
+tests/kernel/term.test.ts
+  s_efa46d69d44194::t_800187ecf3d204 1-45
+tests/kernel/build.ts
+  s_efa46d69d44194::t_85633e3af81b32 1-69
+src/diag/diagnostic.ts
+  s_efa46d69d44194::t_645d6e83a2beb0 1-79
+src/kernel/terminate.ts
+  s_efa46d69d44194::t_7a46f280de7e8b 1-144
+bun.lock
+  s_efa46d69d44194::t_ee06f8a633aafc 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ccf47cc487c743526055ebc447dd7c04b7cfb541",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
