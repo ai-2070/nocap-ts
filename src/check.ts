@@ -6,6 +6,7 @@ import { claimHash, hasher } from "./claim/claim.ts";
 import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
+import { allProblems } from "./diag/problems.ts";
 import { explainResult, type ExplainInput } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
 import type { ProofResult } from "./kernel/proof.ts";
@@ -68,6 +69,12 @@ export type CheckOptions = {
   readonly calculusId?: string;
   /** Which loaded file each package import leads to. The loader works that out; the checker takes it as given. */
   readonly resolutions?: Resolutions;
+  /**
+   * Explains, and looks for counterexamples to, this law only (its file and
+   * name). The other laws are checked but not more than that. For tools that
+   * check the same files over and over; a report made so is not to be shown.
+   */
+  readonly focus?: string;
   /** Make any use of an axiom an error. */
   readonly denyAxioms?: boolean;
 };
@@ -78,11 +85,16 @@ export type Report = {
   /** True only when there is at least one law and every law is proved. */
   readonly ok: boolean;
   readonly summary: Readonly<Record<Status, number>>;
+  /** Every file that was read, imports included. A law in any other file was not checked. */
+  readonly files: readonly string[];
   readonly verdicts: readonly Verdict[];
   readonly axioms: readonly AxiomReport[];
   /** Problems that belong to no single law. */
   readonly diagnostics: readonly JsonDiagnostic[];
 };
+
+/** How many problems of one declaration are printed. */
+const MAX_REASONS = 10;
 
 type Prelim = {
   readonly key: string;
@@ -162,6 +174,38 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   /** Does this file hold proofs too? Then a law in it is a lemma, proved next to where it is declared. */
   const nearby = (file: string): boolean => [...E.world.scopes.get(file)!.values.values()].some((b) => b.k === "api" && b.name === "prove");
 
+  /** What a file calls a declaration, if it can name it. */
+  const nameIn = (file: string, key: string): string | null => {
+    const short = shortName(key);
+    for (const [local, binding] of E.world.scopes.get(file)?.values ?? []) {
+      if (binding.k === "ns" && key === `${binding.file}:${short}`) return `${local}.${short}`;
+      if (binding.k === "def" && binding.key === key) return local;
+    }
+    return null;
+  };
+
+  /** A first proof for a law that has none: a line at the end of a file that has proofs and can name the law. */
+  const firstProof = (src: LawSource): Diagnostic["fix"] => {
+    const file = [src.file, ...files.keys()].find((f) => E.world.scopes.has(f) && nearby(f) && nameIn(f, src.decl.name) !== null);
+    if (file === undefined) return undefined;
+    const taken = E.world.scopes.get(file)!.values;
+    let name = `${src.short}Proof`;
+    for (let i = 2; taken.has(name); i++) name = `${src.short}Proof${i}`;
+    const text = files.get(file)!;
+    const bound = [...taken.values()].some((b) => b.k === "api" && b.name === "hole");
+    return {
+      at: { file, start: text.length, end: text.length },
+      text: `${text === "" || text.endsWith("\n") ? "" : "\n"}export const ${name} = prove(${nameIn(file, src.decl.name)}, (${src.decl.params.map((p) => p.name).join(", ")}) => hole());\n`,
+      needs: bound ? [] : ["hole"],
+    };
+  };
+
+  /** Why a declaration is outside the subset, with everything else that keeps it out. */
+  const reasonsFor = (name: string): readonly Diagnostic[] => {
+    const file = name.slice(0, name.lastIndexOf(":"));
+    return allProblems(E.rejected.get(name)!, files.get(file), E.world.scopes.get(file)?.own.get(name.slice(file.length + 1))?.at);
+  };
+
   /** Why a statement cannot be checked at all, if it cannot. */
   const unsupported = (src: LawSource): Diagnostic[] | null => {
     const law = src.decl;
@@ -177,7 +221,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
           notes: [],
           help: [`the reasons follow; fix them, or state the ${what} over definitions that are in the subset`],
         },
-        ...outside.slice(0, 3).map((name) => E.rejected.get(name)!),
+        ...outside.slice(0, 3).flatMap((name) => reasonsFor(name).slice(0, MAX_REASONS)),
       ];
     const failure = checkStatement(prog, broken, law);
     if (!failure) return null;
@@ -227,7 +271,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     if (bad.axiom) {
       top.push(bad.diag);
       unreadableAxioms.push({ name: bad.short, file: bad.file, status: "unsupported", usedBy: [] });
-    } else prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: [bad.diag], deps: [] });
+    } else prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: allProblems(bad.diag, files.get(bad.file), bad.whole).slice(0, MAX_REASONS), deps: [] });
   }
 
   for (const src of E.laws) {
@@ -248,6 +292,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     const statementHash = hashes.statementHash(law);
     const found = proofsOf.get(law.name) ?? [];
     if (found.length === 0) {
+      const fix = firstProof(src);
       prelims.push({
         ...base,
         decl: law,
@@ -264,6 +309,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
             label: "every law needs one `prove`",
             notes: [{ label: "statement", text: statement }],
             help: [`start with: \`export const ${src.short}Proof = prove(${nearby(src.file) ? "" : "laws."}${src.short}, (${law.params.map((p) => p.name).join(", ")}) => hole());\``],
+            ...(fix ? { fix } : {}),
           },
         ],
       });
@@ -287,16 +333,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     const proof = sha256Hex(text.slice(source.span.start, source.span.end));
     try {
       const { names, proof: term } = elaborateProof(E.world, source, law);
-      const scope = E.world.scopes.get(source.file);
-      const lawName = (key: string): string | null => {
-        if (key !== law.name && reliesOn(key, law.name)) return null;
-        const short = shortName(key);
-        for (const [local, binding] of scope?.values ?? []) {
-          if (binding.k === "ns" && key === `${binding.file}:${short}`) return `${local}.${short}`;
-          if (binding.k === "def" && binding.key === key) return local;
-        }
-        return null;
-      };
+      const lawName = (key: string): string | null => (key !== law.name && reliesOn(key, law.name) ? null : nameIn(source.file, key));
       const result = checkLawProof(prog, laws, law, names, term, source.at);
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       const prelim: Prelim = { ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [] };
@@ -323,13 +360,17 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     return false;
   }
   for (const { prelim, input, result } of unexplained) {
+    if (options.focus !== undefined && options.focus !== prelim.key) {
+      prelim.diags = [...result.errors, ...result.holes].map(fromFailure);
+      continue;
+    }
     const { errors, holes } = explainResult(input, result);
     const bound = [...(E.world.scopes.get(input.proof.at?.file ?? prelim.file)?.values.values() ?? [])];
-    const usable = (name: string): boolean => bound.some((b) => b.k === "api-ns" || (b.k === "api" && b.name === name));
+    const usable = (name: string): boolean => bound.some((b) => b.k === "api" && b.name === name);
     prelim.diags = [...errors, ...holes].map(fromFailure).map((d) => {
-      const step = d.help.filter((line) => line.startsWith("verified")).join("\n");
-      const missing = [...new Set(step.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
-      return missing.length ? { ...d, help: [...d.help, `this needs ${missing.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
+      if (!d.fix) return d;
+      const needs = [...new Set(d.fix.text.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
+      return needs.length ? { ...d, fix: { ...d.fix, needs }, help: [...d.help, `this needs ${needs.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
     });
   }
 
@@ -349,7 +390,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   };
   // A false law has a counterexample. Looking for one never makes a law proved.
   for (const p of prelims) {
-    if (!p.decl) continue;
+    if (!p.decl || (options.focus !== undefined && options.focus !== p.key)) continue;
     const found = refute(prog, p.decl);
     if (!found) continue;
     const values = found.values.map(([name, value]) => [name, show(value)] as const);
@@ -501,6 +542,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     calculus: { id: calculusId, label: CALCULUS },
     ok: top.length === 0 && verdicts.length > 0 && verdicts.every((x) => x.status === "proved"),
     summary,
+    files: E.read,
     verdicts,
     axioms: axiomReports,
     diagnostics: top.map((d) => toJson(d, files)),
@@ -531,7 +573,7 @@ export const renderReport = (report: Report): string => {
     ...lines,
     ...(diagnostics.length ? ["", diagnostics.join("\n\n")] : []),
     "",
-    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"}${assumed ? `, ${assumed} of them under assumptions` : ""} (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
+    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"}${assumed ? `, ${assumed} of them under assumptions` : ""}; ${report.files.length} file${report.files.length === 1 ? "" : "s"} read (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
   ].join("\n");
 };
 

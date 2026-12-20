@@ -92,17 +92,37 @@ export const empty = law((): boolean => total([]) === 0n && asked(["a", "b"]) ==
 export const emptyProof = prove(empty, () => refl);
 `,
     "main.ts": `import { runShell } from "nocap-ts/shell";
+import { assertSame, bigints, lists } from "nocap-ts/compare";
 import { empty } from "./laws.ts";
 import { step, total } from "./total.ts";
 const r = await runShell({ step, initial: 0n, events: ["a"], handlers: { "http/get": () => {} } });
-console.log(total([1n, 2n]), empty.holds(), r.steps);
+const { tried } = assertSame(total, (xs) => xs.reduce((a, b) => a + b, BigInt(xs.length)), [lists(bigints(), 1)]);
+console.log(total([1n, 2n]), empty.holds(), r.steps, tried);
 `,
   });
   const checked = await run([NODE, cli, "check", "laws.ts"]);
   expect([checked.err, checked.code]).toEqual(["", 0]);
-  expect((await run([NODE, "main.ts"])).out).toBe("5n true 1\n");
-  expect((await run(["bun", "main.ts"])).out).toBe("5n true 1\n");
+  expect((await run([NODE, "main.ts"])).out).toBe("5n true 1 10\n");
+  expect((await run(["bun", "main.ts"])).out).toBe("5n true 1 10\n");
   expect((await run(["npx", "--no-install", "nocap-ts", "version"], app, { PATH: `${dirname(Bun.which(NODE)!)}:${process.env["PATH"]}` })).out).toStartWith("nocap-ts ");
+});
+
+onNode("finding files, `doctor` and `--fix` work on Node as they do on Bun", async () => {
+  const proofs = 'import { prove } from "nocap-ts";\nimport * as laws from "./laws.ts";\n';
+  const files = (dir: string): Record<string, string> => ({
+    [`${dir}/roles.ts`]: 'export type Role = "admin" | "member";\nexport const rank = (r: Role | null): bigint => (r === null ? 0n : r === "admin" ? 2n : 1n);\nexport const bad = (x?: string) => x!;\n',
+    [`${dir}/laws.ts`]: 'import { law } from "nocap-ts";\nimport { rank, type Role } from "./roles.ts";\nexport const ranked = law((r: Role | null): boolean => rank(r) >= 0n);\n',
+    [`${dir}/proofs.ts`]: proofs,
+  });
+  await write({ ...files("onnode"), ...files("onbun") });
+  const main = resolve(repo, "src/main.ts");
+  for (const args of [["check"], ["check", "--text"], ["doctor", "--text"], ["doctor"], ["check", "--fix"], ["check", "--fix"], ["check", "--text"]]) {
+    const [node, bun] = await Promise.all([run([NODE, cli, ...args], resolve(app, "onnode")), run(["bun", main, ...args], resolve(app, "onbun"))]);
+    expect([args, node]).toEqual([args, bun]);
+  }
+  const fixed = readFileSync(resolve(app, "onnode/proofs.ts"), "utf8");
+  expect(fixed).toContain("prove(laws.ranked");
+  expect(fixed).toBe(readFileSync(resolve(app, "onbun/proofs.ts"), "utf8"));
 });
 
 onNode("an import that Node cannot load is not guessed at, and Bun still follows its own rules", async () => {

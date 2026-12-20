@@ -19,7 +19,7 @@ ${end} */ ; export const f = (x: bigint): bigint => x;
 export const target = law((x: bigint): boolean => f(x) === x);
 export const p = prove(target, (x) => refl);`;
 
-// Guarding with a large literal hides the counterexample from the search, so the kernel is on its own.
+// The search for counterexamples is not what rejects these: had the kernel accepted one, the run would say K0900.
 const attacks: Record<string, string> = {
   "a renamed binder captures a generated name": `
 export const all = (p: (x: bigint) => boolean, xs: readonly bigint[]): boolean => xs.length === 0 ? true : p(xs[0]) && all(p, xs.slice(1));
@@ -234,6 +234,55 @@ export const both = (a: boolean, b: boolean): boolean => a && b;
 export const f = (a: bigint, b: bigint, c: bigint, d: bigint): boolean => both(a < b, c > (d));
 export const target = law((x: bigint): boolean => f(1n, 2n, 4n, 3n));
 export const p = prove(target, (x) => refl);`,
+
+  "an object is taken for a string of a union": `
+export type Role = "admin" | "member";
+export const isAdmin = (r: Role): boolean => r === "admin";
+export const target = law((k: bigint): boolean => isAdmin({ tag: "admin" }));
+export const p = prove(target, (k) => refl);`,
+  "an object whose tag looks like `null`": `
+export type Odd = { readonly tag: "?null" } | { readonly tag: "x" };
+export const none = (x: bigint | null): boolean => x === null;
+export const target = law((k: bigint): boolean => none({ tag: "?null" }));
+export const p = prove(target, (k) => refl);`,
+  "a string of a union has a field `tag`": `
+export type Role = "admin" | "member";
+export const f = (r: Role): boolean => r.tag === "admin";
+export const target = law((k: bigint): boolean => f("admin"));
+export const p = prove(target, (k) => refl);`,
+  "`null` inside a type parameter is told from `null` around it": `
+export const isNone = <T,>(x: T | null): boolean => x === null;
+export const f = (x: bigint | null): boolean => isNone(x);
+export const target = law((k: bigint): boolean => !f(null));
+export const p = prove(target, (k) => refl);`,
+  "the field \`value\` of something that may be missing": `
+export type Box = { readonly value: bigint };
+export const f = (x: Box | null): bigint => x.value;
+export const target = law((k: bigint): boolean => f({ value: k }) === k);
+export const p = prove(target, (k) => refl);`,
+  "numbers that may be missing are compared as the same value": `
+export const same = (x: number | null, y: number | null): boolean => x === y;
+export const target = law((x: number | null): boolean => same(x, x));
+export const p = prove(target, (x) => cases(x, { null: () => refl, some: ({ value }) => refl }));`,
+  "objects that may be missing are compared by identity": `
+export type Box = { readonly value: bigint };
+export const same = (x: Box | null, y: Box | null): boolean => x === y;
+export const target = law((k: bigint): boolean => same({ value: k }, { value: k }));
+export const p = prove(target, (k) => refl);`,
+  "a narrowed name is used where another hides it": `
+export const ap = (g: (x: bigint | null) => boolean): boolean => g(null);
+export const f = (x: bigint | null): boolean => x === null ? false : ap((x: bigint | null): boolean => x !== null);
+export const target = law((k: bigint): boolean => f(k));
+export const p = prove(target, (k) => refl);`,
+  "a case of the union is left out of the proof": `
+export type Role = "admin" | "member" | "viewer";
+export const f = (r: Role): boolean => r !== "viewer";
+export const target = law((r: Role): boolean => f(r));
+export const p = prove(target, (r) => cases(r, { admin: () => refl, member: () => refl }));`,
+  "`??` is mixed with `||`": `
+export const f = (x: boolean | null): boolean => x ?? false || true;
+export const target = law((x: boolean | null): boolean => f(x));
+export const p = prove(target, (x) => cases(x, { null: () => refl, some: ({ value }) => cases(value, { true: () => refl, false: () => refl }) }));`,
 
   "a type parameter is read as the alias of the same name": `
 export type T = { readonly tag: "a" } | { readonly tag: "b" };

@@ -3,6 +3,7 @@ import { checkProgram } from "../../src/kernel/check.ts";
 import { normalizer } from "../../src/kernel/norm.ts";
 import { show } from "../../src/kernel/show.ts";
 import type { Term } from "../../src/kernel/term.ts";
+import { readFileSync } from "node:fs";
 import { fromDisk, fromText } from "./load.ts";
 
 const names = (m: ReadonlyMap<string, unknown>) => [...m.keys()].map((k) => k.slice(k.lastIndexOf(":") + 1)).sort();
@@ -133,4 +134,53 @@ test("the labels of one body may include `default`, and a case may be a block", 
     'switch (n.tag) { case "zero": return 0n; default: } return 1n;',
   ];
   expect(sources.map((body) => gate(`export const f = (n: Nat): bigint => { ${body} };`))).toEqual(sources.map(() => "ok"));
+});
+
+test("string unions, `null`, `undefined` and optional fields are read; what cannot be is said plainly", () => {
+  const types = `export type Role = "admin" | "member";
+export type Staff = "admin" | "boss";
+export type User = { readonly name: string; readonly role: Role; readonly note?: string; readonly boss: User | null };
+export type Maybe<T> = T | null;
+export type Pair = { readonly left: User; readonly right: User };
+`;
+  const fine = [
+    "(r: Role): bigint => { switch (r) { case \"admin\": return 1n; case \"member\": return 2n; } }",
+    '(r: Role): string => concat("a ", r)',
+    "(u: User): boolean => u.boss !== null && u.boss.role === \"admin\"",
+    "(u: User): string => u.note ?? u.name",
+    "(x: Maybe<bigint>): bigint => (x === null ? 0n : x + 1n)",
+    "(x: Maybe<Maybe<bigint>>): bigint => x ?? 0n",
+    '(x: "a" | "b" | null): "a" | "b" => x ?? "a"',
+    "(x: bigint | null | undefined): bigint => x ?? 0n",
+    "(r: Role, s: Staff): boolean => r === s",
+    '(name: string): User => ({ name, role: "member", boss: null })',
+    "(xs: readonly (Role | null)[]): boolean => xs.length === 0 ? true : xs[0] === null",
+    "(g: (x: bigint) => Role): Role => g(1n)",
+    "(x: bigint | null, y: bigint): boolean => x === y",
+    "(p: Pair): string => concat(p.left.name, p.right.role)",
+    "(p: Pair, g: (p: Pair) => Pair): boolean => g(p).left.role === \"admin\"",
+  ];
+  const read = (f: string): string => {
+    const e = fromText({ "nocap-ts.ts": readFileSync("lib/nocap-ts.ts", "utf8"), "m.ts": `import { concat, eq } from "./nocap-ts.ts";\n${types}export const f = ${f};` });
+    const bad = e.rejected.get("m.ts:f") ?? checkProgram(e.prog).get("m.ts:f");
+    return bad ? `${bad.code}: ${bad.title}` : "ok";
+  };
+  expect(fine.map((f) => [f, read(f)])).toEqual(fine.map((f) => [f, "ok"]));
+  const bad: [string, string][] = [
+    ['(r: Role): boolean => r === "boss"', 'S0139: `r` is never "boss"'],
+    ['(x: bigint): Role => "boss"', 'S0139: "boss" is not one of `"admin" | "member"`'],
+    ["(s: string): Role => s", "T0100: mismatched types"],
+    ["(u: User): string => u.boss.name", "S0116: this may be `null` here"],
+    ["(u: User | null): string => u.name", "S0116: `u` may be `null` here"],
+    ["(x: bigint | null): bigint => x", "T0100: mismatched types"],
+    ["(x: bigint): boolean => x === null", "S0116: this is never `null`"],
+    ["(x: bigint): bigint => x ?? 1n", "S0116: this is never `null` or `undefined`"],
+    ["<T,>(x: T | null): boolean => x === null", "S0138: `T | null` is outside the verifiable subset"],
+    ['(x: "a" | bigint): boolean => true', "S0125: this union is outside the verifiable subset"],
+    ['(x: { readonly tag: "a" } | null): boolean => true', "S0125: object types inside another type are outside the verifiable subset"],
+    ["(r: Role): bigint => { switch (r) { case \"admin\": return 1n; } }", 'S0123: the case "member" is not handled'],
+    ["(x: null): boolean => true", "S0120: `null` by itself is outside the verifiable subset"],
+    ["(x: bigint): boolean => eq(null, null)", "S0120: nothing here says that `null` is expected"],
+  ];
+  expect(bad.map(([f]) => [f, read(f)])).toEqual(bad);
 });

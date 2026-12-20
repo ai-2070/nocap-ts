@@ -107,7 +107,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
   // ---- types --------------------------------------------------------------
 
   const unsupportedType = (t: Tok, what: string): never =>
-    reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, boolean, string, readonly arrays, tagged unions, records and function types");
+    reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, number, boolean, string, unions of string literals, `T | null`, readonly arrays, tagged unions, records and function types");
 
   const parseType = (): TypeExpr => level(readType);
   const readType = (): TypeExpr => {
@@ -167,17 +167,17 @@ const parser = (file: string, toks: readonly Tok[]) => {
     }
     if (is("{")) {
       i++;
-      const fields: { name: string; type: TypeExpr; readonly: boolean; at: Span }[] = [];
+      const fields: { name: string; type: TypeExpr; readonly: boolean; optional: boolean; at: Span }[] = [];
       while (!is("}")) {
         const readonly = is("readonly") && !is(":", 1) && !is("?", 1);
         if (readonly) i++;
         const name = peek();
         if (name.kind !== "id" && name.kind !== "str") unexpected("expected a field name");
         i++;
-        if (is("?")) unsupportedType(peek(), "optional fields");
+        const optional = eat("?");
         if (is("(")) unsupportedType(peek(), "method signatures");
         expect(":");
-        fields.push({ name: name.value, type: parseType(), readonly, at: at(name) });
+        fields.push({ name: name.value, type: parseType(), readonly, optional, at: at(name) });
         if (!eat(";") && !eat(",") && !is("}") && !peek().nl) unexpected("expected `;`");
       }
       expect("}");
@@ -235,6 +235,9 @@ const parser = (file: string, toks: readonly Tok[]) => {
     return false;
   };
 
+  /** Expressions written in parentheses, where that makes a difference. */
+  const inParens = new WeakSet<Expr>();
+
   const parseBinary = (min: number): Expr => {
     const start = peek().start;
     let left = parseUnary();
@@ -249,6 +252,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (t.text === "as" || t.text === "satisfies")
         reject("S0108", at(t), `\`${t.text}\` is outside the verifiable subset`, "a cast can claim a type the value does not have", ["give the value the right type instead"]);
       const right = parseBinary(prec + 1);
+      if (t.text === "??" && [left, right].some((x) => x.k === "binary" && (x.op === "&&" || x.op === "||") && !inParens.has(x)))
+        reject("S0001", at(t), "`??` cannot be mixed with `&&` or `||` without parentheses", "JavaScript does not allow it");
       left = { k: "binary", op: t.text, l: left, r: right, at: span(start, prevEnd()), opAt: at(t) };
     }
     return left;
@@ -294,7 +299,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
         const name = ident();
         e = { k: "member", obj: e, name: name.text, at: span(start, prevEnd()) };
       } else if (is("?."))
-        reject("S0119", at(peek()), "optional chaining is outside the verifiable subset", "`null` and `undefined` do not exist here", ["model a missing value with a tagged union"]);
+        reject("S0119", at(peek()), "optional chaining is outside the verifiable subset", "it gives `undefined` also for `null`", ["write the test out: `x === null ? ... : x.name`"]);
       else if (is("[") && !peek().nl) {
         i++;
         const index = parseExpr();
@@ -364,6 +369,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
           i++;
           const e = parseExpr();
           expect(")");
+          inParens.add(e);
           return e;
         }
         if (t.text === "<") return parseArrow(false)!;
@@ -421,7 +427,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       }
       expect("}");
     } else name = ident().text;
-    if (is("?")) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
+    if (is("?") && (is(":", 1) || is(",", 1) || is(")", 1) || is("=", 1))) reject("S0128", at(peek()), "optional parameters are outside the verifiable subset", "every parameter is always passed");
     const type = eat(":") ? parseType() : undefined;
     if (is("=")) reject("S0128", at(peek()), "default values are outside the verifiable subset", "every parameter is always passed");
     return { name, ...(pattern ? { pattern } : {}), ...(type ? { type } : {}), at: span(start.start, prevEnd()) };
@@ -458,7 +464,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (eat(":")) ret = parseType();
       expect("=>");
     } catch (e) {
-      if (!speculative || !(e instanceof Reject)) throw e;
+      // `(x ? ...` can still be a value in parentheses, but nothing else has a parameter like `x?: T` in it.
+      if (!speculative || !(e instanceof Reject) || e.diag.code === "S0128") throw e;
       i = saved;
       nesting = savedNesting;
       return null;

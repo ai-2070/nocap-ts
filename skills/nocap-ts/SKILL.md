@@ -30,6 +30,8 @@ Read the full language first. It is short and it is the only reference:
 When the request is as short as "add proof, nocap":
 
 1. Find the code it is about, usually what just changed. Ask if that is unclear.
+   `nocap-ts doctor src --text` lists which functions laws can be about already,
+   and everything that keeps the others out.
 2. If no law covers the code, add one to `laws.ts` that says what the code is
    for, not how it works.
 3. Prove it with the loop below. Tests passing is not a proof.
@@ -55,7 +57,9 @@ When the request is as short as "add proof, nocap":
 
 ## Loop
 
-1. Run `nocap-ts check laws.ts proofs.ts --text`.
+1. Run `nocap-ts check --fix --text`. It finds the law and proof files by their
+   names, writes the proofs that need no idea of yours, and reports the rest. The
+   proofs file has to exist and import `prove` and the laws.
 2. For a law with no proof, start with the line the `L0101` diagnostic gives:
    `export const nameProof = prove(laws.name, (x) => hole());`
 3. Read each diagnostic: `goal` is what remains to show, `in scope` lists the
@@ -70,6 +74,9 @@ When the request is as short as "add proof, nocap":
    - a comparison is hidden inside a call: `have(a <= b, arith, (h) => ...)`;
    - a case is impossible: `absurd`.
 6. Repeat from 1 until every law is `proved`.
+
+If the code that is really used wraps the proved function, or repeats it, add a test
+with `assertSame` from `nocap-ts/compare`. Say that this part is tested, not proved.
 
 ## Programs with effects
 
@@ -91,8 +98,8 @@ Rerun the check after every edit to code that laws mention. A proof written for
 the old code usually becomes `invalid-proof`; repair it with the same loop. To
 detect a law that silently stopped being proved, save a report and compare:
 
-    nocap-ts check laws.ts proofs.ts > report.json
-    nocap-ts check laws.ts proofs.ts --against report.json
+    nocap-ts check --json > report.json
+    nocap-ts check --against report.json
 
 ## Checking in CI
 
@@ -123,7 +130,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npx nocap-ts check laws.ts proofs.ts --text
+      - run: npx nocap-ts check --text
 ```
 
 Bun:
@@ -146,17 +153,19 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - run: bunx nocap-ts check laws.ts proofs.ts --text
+      - run: bunx nocap-ts check --text
 ```
 
 - Use the project's own default branch, install command and runtime version.
   nocap-ts has to be in its dev dependencies and its lockfile, so that every run
   uses one version.
-- Name every file that holds laws or proofs. A file that is neither named nor
-  imported is not checked, and the run passes without it.
+- `check` finds `laws.ts`, `proofs.ts`, `*.laws.ts` and `*.proofs.ts`. Do not keep
+  laws in files with other names: unless something imports them they are not
+  checked, and the run passes without them.
 - The step fails by itself when a law is not proved. Do not hide that with
   `|| true` or `continue-on-error`.
 - CI cannot tell that a law was deleted or weakened. Tell the human to review
-  every change to the laws, for example with a `CODEOWNERS` entry for `laws.ts`.
+  every change to the laws, for example with a `CODEOWNERS` entry for `laws.ts`
+  and `*.laws.ts`.
 - Leave `--against` out of it. It also fails when a law is still proved but the
   code it is about has changed, which most pull requests do.

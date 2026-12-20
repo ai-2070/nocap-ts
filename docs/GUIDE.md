@@ -4,8 +4,17 @@ nocap-ts checks proofs of laws about pure TypeScript functions. A law is a
 boolean function that must return `true` for every argument. A proof is a term
 the verifier checks; it is never run. This guide is the whole language.
 
-    nocap-ts check laws.ts proofs.ts          # JSON report, exit 0 only if every law is proved
-    nocap-ts check laws.ts proofs.ts --text   # the same report as text
+    nocap-ts check --text           # every law in the project; exit 0 only if all are proved
+    nocap-ts check --json           # the same report as JSON, the default outside a terminal
+    nocap-ts check src/money --text # one folder, or name files
+
+Without file names it reads `laws.ts`, `proofs.ts`, `*.laws.ts` and `*.proofs.ts`,
+in every folder but `node_modules`, `dist`, `build`, `out`, `coverage` and those
+that start with a dot, and what these import. A law in any other file is not
+checked. The last line says how many files were read; `files` in the report names them.
+
+    nocap-ts check --fix --text     # write the proofs that follow from the suggested steps
+    nocap-ts doctor src              # which functions laws can be about, and what keeps the rest out
 
 ## Files
 
@@ -24,11 +33,17 @@ the module that declares it: re-exports are not followed.
 ## The verifiable subset
 
 Types: `bigint`, `number`, `boolean`, `string`, `readonly T[]`, function types,
-and named types declared as
+unions of string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and
+named types declared as
 
     type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
     type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
     type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+
+Fields can be optional: `readonly note?: string` is a field that may be
+`undefined`, and leaving it out is the same thing, also for `eq`. In `T | null` the
+`T` cannot be a type parameter, and an object type needs a name first:
+`type Found = User | null`.
 
 A union can also be built out of other tagged unions. It has all their cases,
 and a value of a member can be used where the union is expected:
@@ -61,6 +76,11 @@ Taking data apart:
   annotation, or a field of one.
   Once a value of a union is known to be a member's case, it can be passed as
   the member.
+- String union: compare with `===`, or `switch (role) { case "admin": ... }`. It can
+  be passed where a `string` or a larger union is expected.
+- `T | null`, `T | undefined`: test `x === null`; in the other branch `x` is a `T`.
+  `x ?? d` works too. `===` between two values that may be missing is not for
+  numbers or objects; use `eq`.
 - Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
@@ -72,8 +92,8 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
-`undefined`, and every global (`console`, `Date`, ...) except the part of
+methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`,
+`?.`, optional parameters, and every global (`console`, `Date`, ...) except the part of
 `Math` listed below. The error says what to write instead.
 
 Recursion must get smaller. Every recursive call passes, in one fixed
@@ -140,6 +160,8 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
     cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
+    cases(role, { admin: () => p1, member: () => p2 })               // one case per string
+    cases(x, { null: () => p1, some: ({ value }) => p2 })            // `undefined` likewise
     cases(e, { "http/get": ({ url }) => p1, "log/info": () => p2 })  // namespaced tags are quoted keys
     cases(x <= y, { true: (h) => p1, false: (h) => p2 })             // a term: h is the new fact
     cases(f(x), { zero: ({}, h) => p1, succ: ({ pred }, h) => p2 })  // h: f(x) === succ(pred)
@@ -245,12 +267,37 @@ A `help:` line that starts with `verified:` gives a step the kernel has already
 accepted in that exact place: apply it as written. Other `help:` lines are
 advice.
 
+`nocap-ts check --fix` applies these steps for you, again and again, until a law
+is proved. It also starts a proof for a law that has none, at the end of a file
+that imports `prove` and the law, and adds what the steps need to the import. It
+writes a proof only when the law ends up `proved`, and never touches a law. What
+it cannot finish usually needs a lemma, and that is for you to find.
+
+## Code around a proved function
+
+A law covers the function it mentions, not the method or handler that is meant to
+do the same. `nocap-ts/compare` runs both and shows the first input for which they
+differ:
+
+    import { assertSame, booleans } from "nocap-ts/compare";
+    test("the service follows the rule", () => {
+      assertSame(can, (role, owner) => service.check({ role }, owner), [["admin", "member"], booleans]);
+    });
+
+The last argument has the values to try for each parameter. `bigints(500n)`,
+`numbers()` and `strings("root")` give common and awkward ones, along with those you
+name; `records({ ... })` and `lists(...)` build larger values. `compare` returns the
+difference instead of throwing. Both functions must return at once, not a promise.
+This is a test: it can find a difference and cannot show that there is none. Keep it
+in your test suite; the verifier does not run it.
+
 ## Report
 
 Each law gets a verdict: `proved`, `open` (no proof, or a hole), `invalid-proof`,
 `unsupported` (the statement or something it mentions is outside the subset),
 or `refuted`. Every law that is not proved is also evaluated on small values
-of its parameters; if one makes it `false`, the law is `refuted` and the
+of its parameters, and on the literals that it and its code mention, with the
+numbers next to them; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
 proved. `axioms` lists the models a law's statement mentions and the axioms

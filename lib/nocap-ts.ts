@@ -20,7 +20,13 @@ export type Law<A extends readonly unknown[]> = {
 
 export type Proved = { readonly proved: true };
 
-type ArmsOf<T> = [T] extends [boolean]
+type ArmsOf<T> = null extends T
+  ? { readonly null: (fields: {}, h: Fact) => Proof; readonly some: (fields: { readonly value: Exclude<T, null> }, h: Fact) => Proof }
+  : undefined extends T
+  ? { readonly undefined: (fields: {}, h: Fact) => Proof; readonly some: (fields: { readonly value: Exclude<T, undefined> }, h: Fact) => Proof }
+  : [T] extends [string]
+  ? { readonly [K in T]: (fields: {}, h: Fact) => Proof }
+  : [T] extends [boolean]
   ? { readonly true: (h: Fact) => Proof; readonly false: (h: Fact) => Proof }
   : T extends readonly (infer E)[]
     ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
@@ -86,8 +92,10 @@ export const eq = <T>(a: T, b: T): boolean => {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((x, i) => eq(x, b[i]));
   }
-  const ka = Object.keys(a).sort();
-  const kb = Object.keys(b).sort();
+  // An optional field that is `undefined` reads like one that is not there, so they are the same value.
+  const given = (x: object): string[] => Object.keys(x).filter((k) => (x as Record<string, unknown>)[k] !== undefined).sort();
+  const ka = given(a);
+  const kb = given(b);
   if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
   return ka.every((k) => eq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 };

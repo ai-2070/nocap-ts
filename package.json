@@ -53,6 +53,12 @@
       "bun": "./lib/shell.ts",
       "default": "./build/lib/shell.js"
     },
+    "./compare": {
+      "types": "./lib/compare.ts",
+      "nocap-ts": "./lib/compare.ts",
+      "bun": "./lib/compare.ts",
+      "default": "./build/lib/compare.js"
+    },
     "./prelude/*.ts": {
       "types": "./prelude/*.ts",
       "nocap-ts": "./prelude/*.ts",

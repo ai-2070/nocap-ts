@@ -53,10 +53,10 @@ export const proof = prove(maxIsBigger, (a, b) => cases(a > b, { true: () => ari
 ```
 
 ```
-$ npx nocap-ts check max.ts --text      # or bunx
+$ npx nocap-ts check max.ts      # or bunx
 proved  maxIsBigger  max.ts  claim <hash>
 
-ok: 1 proved (calculus 1, <hash>)
+ok: 1 proved; 1 file read (calculus 1, <hash>)
 ```
 
 Now change `>=` to `>` in the law. That's false, and you get told why:
@@ -74,12 +74,17 @@ There are no runtime dependencies.
 From npm, with Bun 1.5 or later:
 
     bun add -d nocap-ts
-    bunx nocap-ts check laws.ts proofs.ts --text
+    bunx nocap-ts check
 
 or with Node 24 or later:
 
     npm install -D nocap-ts
-    npx nocap-ts check laws.ts proofs.ts --text
+    npx nocap-ts check
+
+`check` reads every `laws.ts`, `proofs.ts`, `*.laws.ts` and `*.proofs.ts` in the
+project, and what they import. It can be given files and folders instead. A law in
+a file with another name that nothing imports is not checked; the last line says
+how many files were read. `--watch` checks again after every change.
 
 Check with what runs your code. Bun and Node load different files for some
 imports, and the verifier reads the one that would run: on Node, write the whole
@@ -106,15 +111,27 @@ import { append, length } from "nocap-ts/prelude/list.ts";
 
 The binaries do not include the prelude, so add the package to use it.
 
+To see where to start in existing code:
+
+    npx nocap-ts doctor src
+
+lists the functions that laws can be about as they stand, and everything that
+keeps the others out.
+
+A law is about the function it mentions, not the class or handler that wraps it.
+`nocap-ts/compare` tests that the two agree; see the
+[guide](docs/GUIDE.md#code-around-a-proved-function).
+
 ### From a source checkout
 
     bun install                      # type definitions only
-    bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]
+    bun src/main.ts check [path]... [--text | --json] [--watch] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
     bun run build                    # dist/nocap-ts, a single executable
 
-Exit status is 0 only when every law is proved. The default output is JSON;
-`--text` prints the same report with Rust-style diagnostics. Give agents
+Exit status is 0 only when every law is proved. In a terminal the output is text
+with Rust-style diagnostics, and JSON anywhere else; `--text` and `--json` choose.
+Give agents
 [`skills/nocap-ts/SKILL.md`](skills/nocap-ts/SKILL.md) and `nocap-ts guide`.
 
 Each law gets one verdict:
@@ -128,7 +145,8 @@ Each law gets one verdict:
 ## How it works
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
-  `bigint`, `number`, `boolean`, `string`, readonly arrays and tagged unions. Anything else
+  `bigint`, `number`, `boolean`, `string`, string unions, `T | null`, readonly arrays,
+  records and tagged unions. Anything else
   in a file is skipped unless a law mentions it. Modules are loaded by relative
   path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
@@ -139,7 +157,8 @@ Each law gets one verdict:
   bounded by step counts rather than time, so the same input gives the same
   bytes. Only [`src/main.ts`](src/main.ts) does IO; a test scans the rest for effects.
 - **Verified suggestions.** A `help:` line marked `verified:` is a step the
-  kernel has already accepted in that exact place.
+  kernel has already accepted in that exact place. `check --fix` applies them
+  and writes the proofs that go through.
 - **Axioms are visible.** `axiom(...)` states something without proof. Every
   law that rests on one lists it, the search for counterexamples runs on it,
   and `--deny-axioms` refuses them all.

@@ -22,7 +22,8 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   Review has found soundness bugs in it before.
 - **The front end** (`src/syntax/`): proofs are about the core terms it
   produces. If it misreads TypeScript, a law is proved about the wrong
-  program. A test compares the core interpreter with Bun on the examples and
+  program. It reads string unions, `null` and optional fields as data, which is a
+  larger step than the rest: random programs over them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to
@@ -90,8 +91,8 @@ effects it asks for as values; the shell performs them.
 ## Axioms and numbers
 
 - **An axiom is trusted by whoever accepts the report.** Nothing checks it
-  beyond a search for a counterexample on small values, which finds only some
-  false axioms. A false axiom makes every law provable. Every law that rests
+  beyond a search for a counterexample, on small values and the literals in the
+  code, which finds only some false axioms. A false axiom makes every law provable. Every law that rests
   on an axiom lists it; `--deny-axioms` refuses them all.
 - **Numbers are computed by the host.** The kernel evaluates number arithmetic
   and the admitted `Math` functions by calling JavaScript's own, on the
@@ -115,5 +116,5 @@ effects it asks for as values; the shell performs them.
 - Recursion must shrink one parameter on every call; laws may not prove each
   other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.
-- The counterexample search tries small values only. Not finding one means
-  nothing.
+- The counterexample search tries small values, and the literals in the law and its
+  code. Not finding one means nothing.

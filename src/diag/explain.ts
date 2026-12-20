@@ -151,7 +151,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     return false;
   };
 
-  const help = (lines: readonly string[]): ProofFailure => (lines.length ? { ...f, help: [...f.help, ...lines] } : f);
+  const help = (lines: readonly string[], step?: string): ProofFailure => ({ ...f, help: [...f.help, ...lines], ...(step !== undefined ? { step } : {}) });
   const varsOf = (type: Type): Term[] => [...ctx.vars].filter(([name, t]) => isIdent(name) && assignable(prog, t, type)).map(([name]) => ({ k: "var", name }) as Term);
 
   // ---- a rewrite that goes the wrong way --------------------------------
@@ -177,7 +177,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
 
   for (const closer of CLOSERS) {
     if (closer.proof.k === kind) continue;
-    if (local(closer.proof) && confirmed(kind, closer.proof)) return help([`verified: ${verb} \`${closer.text}\``]);
+    if (local(closer.proof) && confirmed(kind, closer.proof)) return help([`verified: ${verb} \`${closer.text}\``], closer.text);
   }
 
   // ---- facts in scope, then a closing step ---------------------------------
@@ -208,14 +208,14 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   for (const s of applies)
     for (const closer of CLOSERS.slice(0, 2)) {
       const proof: Proof = { k: "rewrite", fact: s.fact, back: s.back, then: closer.proof };
-      if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${s.text}${closer.text})\``]);
+      if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${s.text}${closer.text})\``], `${s.text}${closer.text})`);
     }
 
   if (applies.length <= 16)
     for (const a of applies)
       for (const b of steps) {
         const proof: Proof = { k: "rewrite", fact: a.fact, back: a.back, then: { k: "rewrite", fact: b.fact, back: b.back, then: { k: "refl" } } };
-        if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${a.text}${b.text}refl))\``]);
+        if (local(proof) && confirmed(kind, proof)) return help([`verified: ${verb} \`${a.text}${b.text}refl))\``], `${a.text}${b.text}refl))`);
       }
 
   // ---- a case split on what evaluation is waiting for ------------------------
@@ -265,9 +265,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
               return `${armKey(arm.tag)}: (${params}) => ${texts[i]}`;
             });
             const done = texts.every((t) => t !== "hole()");
-            return help([
-              `${done ? "verified" : "verified: evaluation is waiting on `" + show(blocker) + "`"}: ${verb} \`cases(${show(blocker, true)}, { ${armText.join(", ")} })\``,
-            ]);
+            const split = `cases(${show(blocker, true)}, { ${armText.join(", ")} })`;
+            return help([`${done ? "verified" : "verified: evaluation is waiting on `" + show(blocker) + "`"}: ${verb} \`${split}\``], split);
           }
         }
       }
