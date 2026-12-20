@@ -13,6 +13,7 @@ import {
   tInt,
   tNever,
   tStr,
+  typeKey,
   type Ctor,
   type DataDecl,
   type Def,
@@ -44,7 +45,7 @@ export const substType = (t: Type, bind: ReadonlyMap<string, Type>): Type => {
   }
 };
 
-export const assignable = (from: Type, to: Type): boolean => {
+export const assignable = (prog: Program, from: Type, to: Type): boolean => {
   if (from.k === "never") return true;
   switch (to.k) {
     case "int":
@@ -55,23 +56,21 @@ export const assignable = (from: Type, to: Type): boolean => {
     case "tvar":
       return from.k === "tvar" && from.name === to.name;
     case "data":
-      return (
-        from.k === "data" &&
-        from.name === to.name &&
-        from.args.length === to.args.length &&
-        from.args.every((a, i) => assignable(a, to.args[i]!))
-      );
+      if (from.k !== "data") return false;
+      // A union built out of other unions accepts a value of any of them.
+      if (from.name !== to.name) return dataOf(prog, to.name)?.includes?.includes(from.name) ?? false;
+      return from.args.length === to.args.length && from.args.every((a, i) => assignable(prog, a, to.args[i]!));
     case "fn":
       return (
         from.k === "fn" &&
         from.params.length === to.params.length &&
-        from.params.every((p, i) => assignable(to.params[i]!, p)) &&
-        assignable(from.result, to.result)
+        from.params.every((p, i) => assignable(prog, to.params[i]!, p)) &&
+        assignable(prog, from.result, to.result)
       );
   }
 };
 
-const join = (a: Type, b: Type): Type | null => (assignable(a, b) ? b : assignable(b, a) ? a : null);
+const join = (prog: Program, a: Type, b: Type): Type | null => (assignable(prog, a, b) ? b : assignable(prog, b, a) ? a : null);
 
 const mentions = (t: Type, names: ReadonlySet<string>): boolean => {
   switch (t.k) {
@@ -86,20 +85,20 @@ const mentions = (t: Type, names: ReadonlySet<string>): boolean => {
   }
 };
 
-const matchType = (pattern: Type, actual: Type, tps: ReadonlySet<string>, bind: Map<string, Type>): void => {
+const matchType = (prog: Program, pattern: Type, actual: Type, tps: ReadonlySet<string>, bind: Map<string, Type>): void => {
   if (actual.k === "never") return;
   if (pattern.k === "tvar" && tps.has(pattern.name)) {
     const prev = bind.get(pattern.name);
-    bind.set(pattern.name, prev ? (join(prev, actual) ?? prev) : actual);
+    bind.set(pattern.name, prev ? (join(prog, prev, actual) ?? prev) : actual);
     return;
   }
   if (pattern.k === "data" && actual.k === "data" && pattern.name === actual.name) {
-    pattern.args.forEach((a, i) => actual.args[i] && matchType(a, actual.args[i]!, tps, bind));
+    pattern.args.forEach((a, i) => actual.args[i] && matchType(prog, a, actual.args[i]!, tps, bind));
     return;
   }
   if (pattern.k === "fn" && actual.k === "fn" && pattern.params.length === actual.params.length) {
-    pattern.params.forEach((p, i) => matchType(p, actual.params[i]!, tps, bind));
-    matchType(pattern.result, actual.result, tps, bind);
+    pattern.params.forEach((p, i) => matchType(prog, p, actual.params[i]!, tps, bind));
+    matchType(prog, pattern.result, actual.result, tps, bind);
   }
 };
 
@@ -165,7 +164,7 @@ const findCtors = (prog: Program, tag: string, fieldNames: readonly string[]): {
   const out: { decl: DataDecl; ctor: Ctor }[] = [];
   const consider = (decl: DataDecl): void => {
     for (const ctor of decl.ctors) {
-      if (ctor.tag !== tag) continue;
+      if (ctor.tag !== tag || ctor.from !== undefined) continue;
       if (ctor.fields.map((f) => f.name).sort().join(",") === wanted) out.push({ decl, ctor });
     }
   };
@@ -198,13 +197,13 @@ const applyParams = (
       return null;
     }
     const actual = synth(env, a);
-    matchType(pt, actual, tps, bind);
+    matchType(env.prog, pt, actual, tps, bind);
     return actual;
   });
   const full = new Map(tparams.map((name) => [name, bind.get(name) ?? tNever] as const));
   found.forEach((actual, i) => {
     const expected = substType(params[i]!.type, full);
-    if (actual && !assignable(actual, expected)) mismatch(args[i]!.at ?? at, expected, actual);
+    if (actual && !assignable(env.prog, actual, expected)) mismatch(args[i]!.at ?? at, expected, actual);
   });
   return substType(result, full);
 };
@@ -295,7 +294,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
         case "eqPrim": {
           const ta = synth(env, a!);
           const tb = synth(env, b!);
-          const both = join(ta, tb);
+          const both = join(env.prog, ta, tb);
           if (!both) return mismatch(b!.at ?? t.at, ta, tb, "the two sides of an equality have different types");
           if (t.op === "eqPrim" && both.k !== "int" && both.k !== "bool" && both.k !== "str" && both.k !== "never")
             bail("T0141", t.at, "`===` compares object identity in JavaScript", {
@@ -312,14 +311,14 @@ export const synth = (env: TypeEnv, t: Term): Type => {
       check(env, t.cond, tBool);
       const a = synth(env, t.then);
       const b = synth(env, t.else);
-      return join(a, b) ?? mismatch(t.else.at ?? t.at, a, b, "the two branches have different types");
+      return join(env.prog, a, b) ?? mismatch(t.else.at ?? t.at, a, b, "the two branches have different types");
     }
     case "match": {
       const arms = matchArms(env, t);
       let out: Type = tNever;
       for (const { vars, body } of arms) {
         const type = synth({ ...env, vars }, body);
-        out = join(out, type) ?? mismatch(body.at ?? t.at, out, type, "the arms have different types");
+        out = join(env.prog, out, type) ?? mismatch(body.at ?? t.at, out, type, "the arms have different types");
       }
       return out;
     }
@@ -400,7 +399,7 @@ export const check = (env: TypeEnv, t: Term, expected: Type): void => {
       if (expected.k !== "fn" || expected.params.length !== t.params.length) break;
       t.params.forEach((p, i) => {
         wfType(env, p.type, t.at);
-        if (!assignable(expected.params[i]!, p.type)) mismatch(t.at, expected.params[i]!, p.type, `parameter \`${p.name}\` has the wrong type`);
+        if (!assignable(env.prog, expected.params[i]!, p.type)) mismatch(t.at, expected.params[i]!, p.type, `parameter \`${p.name}\` has the wrong type`);
       });
       const vars = new Map(env.vars);
       t.params.forEach((p) => vars.set(p.name, p.type));
@@ -411,7 +410,7 @@ export const check = (env: TypeEnv, t: Term, expected: Type): void => {
       break;
   }
   const actual = synth(env, t);
-  if (!assignable(actual, expected)) mismatch(t.at, expected, actual);
+  if (!assignable(env.prog, actual, expected)) mismatch(t.at, expected, actual);
 };
 
 // ---- declarations ---------------------------------------------------------
@@ -419,6 +418,7 @@ export const check = (env: TypeEnv, t: Term, expected: Type): void => {
 const hasFn = (t: Type): boolean => t.k === "fn" || (t.k === "data" && t.args.some(hasFn));
 
 export const checkData = (prog: Program, decl: DataDecl): void => {
+  checkIncludes(prog, decl);
   const env: TypeEnv = { prog, vars: new Map(), tvars: new Set(decl.tparams) };
   const tags = new Set<string>();
   for (const ctor of decl.ctors) {
@@ -431,6 +431,25 @@ export const checkData = (prog: Program, decl: DataDecl): void => {
           label: "data in the verifiable subset is first-order",
           help: ["keep functions out of tagged unions; pass them as parameters instead"],
         });
+    }
+  }
+};
+
+/** A union may only claim to contain another if it really has every case of it, unchanged. */
+const checkIncludes = (prog: Program, decl: DataDecl): void => {
+  for (const name of decl.includes ?? []) {
+    const inner = dataOf(prog, name);
+    if (!inner || inner.tparams.length) return bail("T0162", decl.at, `this union claims to contain \`${showType({ k: "data", name, args: [] })}\`, which is not a plain tagged union`);
+    for (const ctor of inner.ctors) {
+      const mine = decl.ctors.find((c) => c.tag === ctor.tag);
+      const same =
+        mine !== undefined &&
+        mine.fields.length === ctor.fields.length &&
+        ctor.fields.every((f) => {
+          const g = mine.fields.find((x) => x.name === f.name);
+          return g !== undefined && typeKey(g.type) === typeKey(f.type);
+        });
+      if (!same) bail("T0162", decl.at, `this union claims to contain \`${showType({ k: "data", name, args: [] })}\` but does not have its case ${tagName(ctor.tag)} unchanged`);
     }
   }
 };

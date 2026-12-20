@@ -133,7 +133,8 @@ export const resolveImport = (files: ReadonlySet<string>, from: string, spec: st
   return { k: "unloaded", file: base };
 };
 
-const isTag = (s: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(s);
+/** A tag is a name, optionally namespaced: `get`, `http/get`, `app.start`. */
+const isTag = (s: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*(?:[/.\-][A-Za-z0-9_$]+)*$/.test(s);
 
 export const bind = (sc: Scope, name: string, info: Local): Scope => {
   const out = new Map<string, Local>();
@@ -207,7 +208,27 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
 
   // ---- types --------------------------------------------------------------
 
-  const isDataShape = (t: TypeExpr): boolean => t.k === "object" || (t.k === "union" && t.members.every((m) => m.k === "object"));
+  /** The declaration a type name refers to from a file, if it is a type alias of a loaded module. */
+  const aliasFor = (file: string, name: string): { file: string; decl: Decl & { k: "type" } } | null => {
+    const binding = scopes.get(file)!.types.get(name);
+    if (binding?.k !== "alias") return null;
+    const decl = scopes.get(binding.file)!.ownTypes.get(binding.name);
+    return decl ? { file: binding.file, decl } : null;
+  };
+
+  /** Does an alias declare data: an object type, or a union of object types and of other such unions? */
+  const isDataShape = (file: string, t: TypeExpr, seen: ReadonlySet<string> = new Set()): boolean => {
+    if (t.k === "object") return true;
+    if (t.k !== "union") return false;
+    return t.members.every((m) => {
+      if (m.k === "object") return true;
+      if (m.k !== "name") return false;
+      const target = aliasFor(file, m.name);
+      if (!target) return false;
+      const key = keyOf(target.file, target.decl.name);
+      return !seen.has(key) && isDataShape(target.file, target.decl.type, new Set([...seen, key]));
+    });
+  };
 
   const resolveType = (file: string, te: TypeExpr, tvars: ReadonlySet<string>, depth = 0): Type => {
     const scope = scopes.get(file)!;
@@ -262,7 +283,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
         if (bad) throw new Reject(bad);
         const alias = scopes.get(binding.file)!.ownTypes.get(binding.name)!;
         const args = te.args.map((a) => resolveType(file, a, tvars, depth));
-        if (isDataShape(alias.type)) return { k: "data", name: key, args };
+        if (isDataShape(binding.file, alias.type)) return { k: "data", name: key, args };
         if (depth > 32) return reject("S0125", te.at, `type alias \`${te.name}\` refers to itself`);
         if (alias.tparams.length !== args.length) return reject("S0125", te.at, `type \`${te.name}\` takes ${alias.tparams.length} type argument(s), found ${args.length}`);
         const body = resolveType(binding.file, alias.type, new Set(alias.tparams), depth + 1);
@@ -271,34 +292,73 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
     }
   };
 
-  for (const m of modules) {
-    for (const d of m.decls) {
-      if (d.k !== "type" || !isDataShape(d.type)) continue;
-      const key = keyOf(m.file, d.name);
-      try {
-        const members = d.type.k === "union" ? d.type.members : [d.type];
-        const tvars = new Set(d.tparams);
-        const ctors: Ctor[] = members.map((member) => {
-          if (member.k !== "object") return reject("S0125", member.at, "a union must list its cases as object types");
-          const tagField = member.fields.find((f) => f.name === "tag");
-          if (!tagField && members.length > 1)
-            return reject("S0125", member.at, "every case of a union needs a `tag` field", "the tag tells the cases apart", ["add `readonly tag: \"name\"` to this case"]);
-          let tag = "";
-          if (tagField) {
-            if (tagField.type.k !== "strlit") return reject("S0125", tagField.at, "the `tag` field must have a string literal type", undefined, ["write `readonly tag: \"name\"`"]);
-            tag = tagField.type.value;
-            if (!isTag(tag)) return reject("S0125", tagField.at, `the tag "${tag}" must be a plain name`, "tags are used as keys in proofs");
+  const building = new Set<string>();
+
+  /** Builds the data declaration of a type alias, and first those of the unions it is made of. */
+  const buildData = (file: string, d: Decl & { k: "type" }): void => {
+    const key = keyOf(file, d.name);
+    if (datas.has(key) || rejectedTypes.has(key)) return;
+    building.add(key);
+    try {
+      const members = d.type.k === "union" ? d.type.members : [d.type];
+      const tvars = new Set(d.tparams);
+      const ctors: Ctor[] = [];
+      const includes: string[] = [];
+      const origin = new Map<string, string>();
+      const where = (source: string): string => `\`${source.slice(source.lastIndexOf(":") + 1)}\` (${source.slice(0, source.lastIndexOf(":"))})`;
+      const add = (ctor: Ctor, source: string, at: Span): void => {
+        const prev = origin.get(ctor.tag);
+        // The same case can be reached twice, through two unions that both contain it.
+        if (prev === source) return;
+        if (prev !== undefined)
+          reject("S0132", at, `the tag "${ctor.tag}" is declared by both ${where(prev)} and ${where(source)}`, "the cases of a union are told apart by their tags", [
+            "rename one of them; by convention a library's tags start with its name, as in \"http/get\"",
+          ]);
+        origin.set(ctor.tag, source);
+        ctors.push(ctor);
+      };
+      for (const member of members) {
+        if (member.k === "name") {
+          const target = aliasFor(file, member.name)!;
+          const inner = keyOf(target.file, target.decl.name);
+          if (member.args.length || target.decl.tparams.length)
+            reject("S0125", member.at, `\`${member.name}\` takes type arguments, which a member of a union cannot yet`, "a union is built out of plain tagged unions");
+          if (building.has(inner)) reject("S0125", member.at, `the union \`${member.name}\` is made of itself`);
+          buildData(target.file, target.decl);
+          const bad = rejectedTypes.get(inner);
+          if (bad) throw new Reject(bad);
+          const decl = datas.get(inner)!;
+          includes.push(inner, ...(decl.includes ?? []));
+          for (const c of decl.ctors) {
+            if (c.tag === "") reject("S0125", member.at, `\`${member.name}\` has no \`tag\`, so it cannot be a member of a union`, undefined, ["add `readonly tag: \"name\"` to it"]);
+            add({ tag: c.tag, fields: c.fields, from: c.from ?? inner }, c.from ?? inner, member.at);
           }
-          const fields: Param[] = member.fields.filter((f) => f.name !== "tag").map((f) => ({ name: f.name, type: resolveType(m.file, f.type, tvars) }));
-          return { tag, fields };
-        });
-        datas.set(key, { name: key, tparams: d.tparams, ctors, at: d.at });
-      } catch (e) {
-        if (!(e instanceof Reject)) throw e;
-        rejectedTypes.set(key, e.diag);
+          continue;
+        }
+        if (member.k !== "object") return reject("S0125", member.at, "a union must list its cases as object types or as other tagged unions");
+        const tagField = member.fields.find((f) => f.name === "tag");
+        if (!tagField && members.length > 1)
+          return reject("S0125", member.at, "every case of a union needs a `tag` field", "the tag tells the cases apart", ["add `readonly tag: \"name\"` to this case"]);
+        let tag = "";
+        if (tagField) {
+          if (tagField.type.k !== "strlit") return reject("S0125", tagField.at, "the `tag` field must have a string literal type", undefined, ["write `readonly tag: \"name\"`"]);
+          tag = tagField.type.value;
+          if (!isTag(tag))
+            return reject("S0125", tagField.at, `the tag "${tag}" is not a name`, "a tag is a name, optionally namespaced with `/`, `.` or `-`", ["write a tag such as \"get\" or \"http/get\""]);
+        }
+        const fields: Param[] = member.fields.filter((f) => f.name !== "tag").map((f) => ({ name: f.name, type: resolveType(file, f.type, tvars) }));
+        add({ tag, fields }, key, member.at);
       }
+      datas.set(key, { name: key, tparams: d.tparams, ctors, ...(includes.length ? { includes: [...new Set(includes)] } : {}), at: d.at });
+    } catch (e) {
+      if (!(e instanceof Reject)) throw e;
+      rejectedTypes.set(key, e.diag);
+    } finally {
+      building.delete(key);
     }
-  }
+  };
+
+  for (const m of modules) for (const d of m.decls) if (d.k === "type" && isDataShape(m.file, d.type)) buildData(m.file, d);
 
   const declOf = (type: Type | undefined): DataDecl | undefined => (type?.k === "data" ? (type.name === LIST ? LIST_DECL : datas.get(type.name)) : undefined);
 
@@ -398,6 +458,19 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
       return { k: "if", cond: expr(e, sc), then: yes(sc), else: no(sc), at: e.at };
     };
 
+    /**
+     * The value of a local. Once a value of a union is known to be a case that
+     * the union took from another union, it is rebuilt as that case, so that it
+     * can be passed where the other union is expected.
+     */
+    const valueAt = (path: string, sc: Scope, at: Span): Term => {
+      const info = sc.get(path);
+      const decl = declOf(info?.type);
+      const ctor = info?.narrowed !== undefined ? decl?.ctors.find((c) => c.tag === info.narrowed) : undefined;
+      if (!ctor || ctor.from === undefined) return { k: "var", name: path, at };
+      return { k: "ctor", tag: ctor.tag, fields: ctor.fields.map((f) => [f.name, { k: "var", name: `${path}.${f.name}` } as Term] as const), at };
+    };
+
     const fieldAccess = (e: Expr & { k: "member" }, sc: Scope): Term => {
       const base = place(e.obj, sc);
       if (base === null) {
@@ -450,7 +523,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
         case "bool":
           return { k: "bool", v: e.v, at: e.at };
         case "id": {
-          if (sc.has(e.name)) return { k: "var", name: e.name, at: e.at };
+          if (sc.has(e.name)) return valueAt(e.name, sc, e.at);
           const b = scope.values.get(e.name);
           if (b) return useBinding(b, e.name, e.at);
           if (e.name === "undefined" || e.name === "null")
@@ -523,7 +596,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
         }
         case "member": {
           const path = place(e, sc);
-          if (path !== null) return { k: "var", name: path, at: e.at };
+          if (path !== null) return valueAt(path, sc, e.at);
           const b = bindingOf(e, sc);
           if (b) return useBinding(b, e.name, e.at);
           return fieldAccess(e, sc);
