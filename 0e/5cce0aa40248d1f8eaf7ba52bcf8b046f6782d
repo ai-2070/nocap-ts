@@ -1,0 +1,33 @@
+tests/check/retry.test.ts
+  s_efa46d69d44194::t_f42f444fa050ea 1-32,36-42,44-50
+  s_efa46d69d44194::t_e5f804894f9088 33-35,43
+  s_efa46d69d44194::t_297f94fd0623c8 51
+examples/retry/proofs.ts
+  s_efa46d69d44194::t_0a08c54c0b0979 1-110
+examples/retry/laws.ts
+  s_efa46d69d44194::t_0a08c54c0b0979 1-14
+effects/http.ts
+  s_efa46d69d44194::t_bc1fd4b0241a0d 1-11
+effects/log.ts
+  s_efa46d69d44194::t_78914e4d769ca3 1-6
+examples/retry/app.ts
+  s_efa46d69d44194::t_3121a8eb102b08 1-45
+src/refute/refute.ts
+  s_efa46d69d44194::t_6c4cf0befde7b8 7,16-18,56-66,68,70-80,93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e5cce0aa40248d1f8eaf7ba52bcf8b046f6782d",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
