@@ -28,3 +28,25 @@ test("usage errors exit 2; guide and version print", async () => {
   expect((await run("guide")).out).toStartWith("# tsproof guide");
   expect((await run("version")).out).toMatch(/^tsproof 0\.1\.0\ncalculus 1 [0-9a-f]{64}\n$/);
 });
+
+test("the compiled executable gives the same report as the source", async () => {
+  const build = Bun.spawn(["bun", "build", "--compile", "--trim", "src/main.ts", "--outfile", "dist/tsproof"], { stdout: "pipe", stderr: "pipe" });
+  expect(await build.exited).toBe(0);
+  const args = ["check", "examples/sort/laws.ts", "examples/sort/proofs.ts"];
+  const bin = Bun.spawn(["./dist/tsproof", ...args], { stdout: "pipe" });
+  const [fromBinary, code] = await Promise.all([new Response(bin.stdout).text(), bin.exited]);
+  expect(code).toBe(0);
+  expect(fromBinary).toBe((await run(...args)).out);
+}, 30_000);
+
+test("--against refuses a report from another calculus", async () => {
+  const good = await run("check", "examples/nat/laws.ts", "examples/nat/proofs.ts");
+  const path = `dist/report-${process.pid}.json`;
+  await Bun.write(path, good.out);
+  expect((await run("check", "examples/nat/laws.ts", "examples/nat/proofs.ts", "--against", path)).code).toBe(0);
+  await Bun.write(path, good.out.replace(/"id": "[0-9a-f]{8}/, '"id": "00000000'));
+  const r = await run("check", "examples/nat/laws.ts", "examples/nat/proofs.ts", "--against", path, "--text");
+  expect(r.code).toBe(1);
+  expect(r.out).toContain("error[K0001]: the saved report was made under another calculus");
+  await Bun.file(path).delete();
+});

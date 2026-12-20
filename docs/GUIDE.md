@@ -86,6 +86,7 @@ is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
 
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
+    cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
     cases(x <= y, { true: (h) => p1, false: (h) => p2 })             // a term: h is the new fact
     cases(f(x), { zero: ({}, h) => p1, succ: ({ pred }, h) => p2 })  // h: f(x) === succ(pred)
 
@@ -143,7 +144,10 @@ report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
 proved. `claim` is a hash of the calculus, the statement with every definition
 it mentions, and the axioms used; it does not change when code is reformatted
-or renamed, and it changes when any rule or definition does.
+or renamed, and it changes when any rule or definition does. To catch a law
+that stops being proved, save a report and pass it back with
+`--against report.json`: the run fails if a law that report proved is not
+proved now (`K0002`) or if the report was made under other rules (`K0001`).
 
 ## Error codes
 

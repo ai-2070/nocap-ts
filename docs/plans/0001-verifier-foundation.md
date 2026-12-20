@@ -58,7 +58,15 @@
 - `number` and floats, effects or IO in verified code, classes, mutation, `async`.
 - A second independent kernel, incremental checking, any cache.
 
-## Open decisions
+## Outcome
 
-- Tool name (working name: `tsproof`).
-- Whether milestone 1 starts on this branch (`LZL0/init`) or a new one.
+All seven milestones are built on `LZL0/init`; the tool is named `tsproof`.
+
+Where the build differs from this plan:
+
+- The type checker is in `src/kernel/`, not `src/syntax/`: there is one checker, and it is the trusted one.
+- The calculus id also covers `src/claim/` and `src/check.ts`, since they decide what a claim is and when a law counts as proved.
+- `@types/bun` is a dev dependency, needed for `bun check`. There are still no runtime dependencies.
+- Counterexample search runs inside the pure checker on small enumerated values, not under `bun test`; the differential test against Bun is a test of the tool.
+- `tests/valid` and `tests/invalid` are the regression corpus.
+- No axioms exist yet, so the axiom list in every verdict is empty.

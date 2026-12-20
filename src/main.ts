@@ -4,7 +4,7 @@
 
 import guide from "../docs/GUIDE.md" with { type: "text" };
 import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
-import { check, renderReport } from "./check.ts";
+import { against, check, renderReport } from "./check.ts";
 import { resolveImport } from "./syntax/elaborate.ts";
 import { importsOf } from "./syntax/parser.ts";
 
@@ -16,6 +16,8 @@ const USAGE = `tsproof ${VERSION}: checks proofs of laws about pure TypeScript
 usage:
   tsproof check <file.ts>...   check every law in these files and the modules they import
       --text                   print Rust-style text instead of JSON
+      --against <report.json>  also compare with a saved report: fail if a law it proved
+                               is not proved now, or if it was made under another calculus
   tsproof guide                print the guide to the subset, the proof forms and the error codes
   tsproof version              print the version and the calculus id
 
@@ -60,11 +62,20 @@ const main = async (argv: readonly string[]): Promise<number> => {
   switch (command) {
     case "check": {
       const text = rest.includes("--text");
-      const unknown = rest.find((a) => a.startsWith("-") && a !== "--text");
+      const at = rest.indexOf("--against");
+      const baseline = at >= 0 ? rest[at + 1] : undefined;
+      if (at >= 0 && (baseline === undefined || baseline.startsWith("-"))) fail(`--against needs a file\n\n${USAGE}`);
+      const args = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
+      const unknown = args.find((a) => a.startsWith("-") && a !== "--text");
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
-      const entries = rest.filter((a) => !a.startsWith("-"));
+      const entries = args.filter((a) => !a.startsWith("-"));
       if (entries.length === 0) fail(`check needs at least one file\n\n${USAGE}`);
-      const report = check(await load(entries));
+      let report = check(await load(entries));
+      if (baseline !== undefined) {
+        const saved = Bun.file(baseline);
+        if (!(await saved.exists())) fail(`cannot read ${baseline}`);
+        report = against(report, await saved.text());
+      }
       console.log(text ? renderReport(report) : JSON.stringify(report, null, 2));
       return report.ok ? 0 : 1;
     }

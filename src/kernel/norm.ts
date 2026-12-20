@@ -7,7 +7,7 @@
 // Evaluation is bounded by fuel, never by time, so the result depends on the
 // input alone.
 
-import { FALSE, TRUE, containsKey, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
+import { FALSE, LIST_DECL, TRUE, containsKey, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
 
 /** Steps allowed for checking one law. Part of the calculus. */
 export const FUEL = 2_000_000;
@@ -74,6 +74,22 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget): Norma
     }
   };
   const freshName = (name: string): string => `${name.split("'")[0]}'${++fresh}`;
+
+  /** Is a constructor with this tag certain to have exactly these fields? */
+  let shapes: Map<string, Set<string>> | null = null;
+  const shapeKnown = (tag: string, fields: readonly string[]): boolean => {
+    if (shapes === null) {
+      shapes = new Map();
+      for (const decl of [LIST_DECL, ...prog.datas.values()])
+        for (const ctor of decl.ctors) {
+          const set = shapes.get(ctor.tag) ?? new Set<string>();
+          set.add(ctor.fields.map((f) => f.name).sort().join(","));
+          shapes.set(ctor.tag, set);
+        }
+    }
+    const known = shapes.get(tag);
+    return known !== undefined && known.size === 1 && known.has([...fields].sort().join(","));
+  };
 
   const rule = (t: Term): Term => (rules.size === 0 ? t : (rules.get(termKey(t)) ?? t));
 
@@ -225,7 +241,8 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget): Norma
             return [field, renamed] as const;
           });
           const shape: Term = { k: "ctor", tag: arm.tag, fields: sortFields(binders.map(([field, name]) => [field, v(name)] as const)) };
-          const known = binders.length === arm.binders.length && !isValue(s) ? [[termKey(s), shape] as const] : [];
+          // Inside the arm the scrutinee is this case, provided the arm names every field of it.
+          const known = !isValue(s) && shapeKnown(arm.tag, binders.map(([field]) => field)) ? [[termKey(s), shape] as const] : [];
           return { tag: arm.tag, binders, body: assuming(known, () => norm(arm.body, inner, false)) };
         });
         return rule({ k: "match", scrut: s, arms });

@@ -32,7 +32,7 @@ import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type Type
 
 export const API_NAMES = new Set(["law", "prove", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
-const EFFECTS = new Set([
+export const EFFECTS = new Set([
   "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
   "setImmediate", "queueMicrotask", "performance", "crypto", "localStorage", "sessionStorage", "navigator", "XMLHttpRequest",
   "WebSocket", "Deno", "alert", "prompt", "Worker", "Promise",

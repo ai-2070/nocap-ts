@@ -166,3 +166,50 @@ test("non-terminating and ill-typed definitions are rejected", () => {
   const usesLoop = law("usesLoop", [["n", nat]], eq(call("loop", x("n")), zero));
   expect(checkStatement(program([loop, illTyped]), broken, usesLoop)!.code).toBe("L0201");
 });
+
+test("a reused name does not inherit the standing of the variable it replaced", () => {
+  // x is split away; the name x is then given to a part of add(y, y), which is no part of the law's x.
+  const stale: Proof = {
+    k: "cases",
+    scrut: x("x"),
+    arms: [
+      { tag: "zero", binders: [], body: { k: "hole" } },
+      {
+        tag: "succ",
+        binders: [["pred", "p"]],
+        body: {
+          k: "cases",
+          scrut: call("add", x("y"), x("y")),
+          arms: [
+            { tag: "zero", binders: [], body: { k: "hole" } },
+            {
+              tag: "succ",
+              binders: [["pred", "x"]],
+              body: {
+                k: "cases",
+                scrut: x("x"),
+                arms: [
+                  { tag: "zero", binders: [], body: { k: "hole" } },
+                  {
+                    tag: "succ",
+                    binders: [["pred", "q"]],
+                    // Uses the law on q as if q were smaller than the law's first parameter.
+                    body: {
+                      k: "have",
+                      claim: eq(call("add", x("q"), x("y")), call("add", x("y"), x("q"))),
+                      by: { k: "rewrite", fact: { k: "law", name: "addComm", args: [x("q"), x("y")] }, back: false, then: refl },
+                      hyp: "h",
+                      then: { k: "hole" },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const r = checkLawProof(prog, laws, addComm, ["x", "y"], stale, undefined);
+  expect(r.errors.map((e) => e.code)).toEqual(["P0401"]);
+});

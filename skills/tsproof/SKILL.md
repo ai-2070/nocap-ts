@@ -1,0 +1,50 @@
+---
+name: tsproof
+description: Prove laws about pure TypeScript functions with tsproof, and keep them proved. Use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `tsproof check` reports a law as open, invalid-proof, refuted or unsupported.
+---
+
+# tsproof
+
+tsproof checks proofs that a boolean TypeScript function (a law) returns `true`
+for every input. Proofs are data in a `.ts` file; the verifier never runs them.
+
+Read the full language first. It is short and it is the only reference:
+
+    tsproof guide
+
+## Rules
+
+- Never edit `laws.ts` to make a check pass. Laws are the human's statement of
+  what must hold. If a law is `refuted`, the code is wrong or the law is; say
+  which, with the counterexample, and fix the code or ask.
+- A law is done only when its status is `proved` and the run exits 0. `open`,
+  `invalid-proof`, `unsupported` and `refuted` are all failures.
+- Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
+- Do not use `any`, `as`, `!`, mutation or globals in code that laws mention;
+  the diagnostic for each says what to write instead.
+
+## Loop
+
+1. Run `tsproof check laws.ts proofs.ts --text`.
+2. For a law with no proof, start with the line the `L0101` diagnostic gives:
+   `export const nameProof = prove(laws.name, (x) => hole());`
+3. Read each diagnostic: `goal` is what remains to show, `in scope` lists the
+   variables, `fact` lists what is known.
+4. If a `help:` line starts with `verified:`, apply it exactly as written. The
+   kernel has already accepted that step in that place.
+5. Otherwise make one step and leave `hole()` for the rest:
+   - evaluation is stuck on a variable or a condition: `cases` on it;
+   - the goal needs an induction hypothesis: `rewrite(laws.thisLaw(smaller), ...)`;
+   - the goal is linear arithmetic over the facts: `arith`;
+   - a comparison is hidden inside a call: `have(a <= b, arith, (h) => ...)`;
+   - a case is impossible: `absurd`.
+6. Repeat from 1 until every law is `proved`.
+
+## When the code changes
+
+Rerun the check after every edit to code that laws mention. A proof written for
+the old code usually becomes `invalid-proof`; repair it with the same loop. To
+detect a law that silently stopped being proved, save a report and compare:
+
+    tsproof check laws.ts proofs.ts > report.json
+    tsproof check laws.ts proofs.ts --against report.json

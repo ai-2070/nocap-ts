@@ -26,7 +26,9 @@ type ArmsOf<T> = [T] extends [boolean]
     ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
     : T extends { readonly tag: string }
       ? { readonly [K in T["tag"]]: (fields: Omit<Extract<T, { readonly tag: K }>, "tag">, h: Fact) => Proof }
-      : never;
+      : T extends object
+        ? { readonly record: (fields: T, h: Fact) => Proof }
+        : never;
 
 const term = (kind: string): Proof => ({ kind }) as unknown as Proof;
 const FACT = {} as Fact;

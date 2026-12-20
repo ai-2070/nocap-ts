@@ -16,7 +16,7 @@
     "test": "bun test",
     "check": "bun check",
     "calculus-id": "bun scripts/gen-calculus-id.ts",
-    "build": "bun build --compile src/main.ts --outfile dist/tsproof"
+    "build": "bun build --compile --trim src/main.ts --outfile dist/tsproof"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"

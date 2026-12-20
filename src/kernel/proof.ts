@@ -197,6 +197,13 @@ const freshField = (ctx: Ctx, taken: ReadonlySet<string>, base: string): string 
   }
 };
 
+const forget = (set: ReadonlySet<string>, names: readonly string[]): ReadonlySet<string> => {
+  if (!names.some((n) => set.has(n))) return set;
+  const out = new Set(set);
+  names.forEach((n) => out.delete(n));
+  return out;
+};
+
 export type Split = { readonly tag: string; readonly label: string; readonly fields: readonly { name: string; type: Type }[] };
 
 export const splitsOf = (E: Pick<ProofEnv, "prog">, type: Type): readonly Split[] | null => {
@@ -210,7 +217,7 @@ export const splitsOf = (E: Pick<ProofEnv, "prog">, type: Type): readonly Split[
   if (!decl) return null;
   return decl.ctors.map((c) => ({
     tag: c.tag,
-    label: type.name === LIST ? (c.tag === NIL ? "nil" : "cons") : c.tag,
+    label: type.name === LIST ? (c.tag === NIL ? "nil" : "cons") : c.tag === "" ? "record" : c.tag,
     fields: ctorFields(decl, c, type.args),
   }));
 };
@@ -311,6 +318,11 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
       const n = normalizer(E.prog, rules, E.budget);
       let goal = n.norm(ctx.goal);
       const before = goal;
+      if (goal.k === "bool" && goal.v)
+        throw proofFail("P0314", p.at, "the goal already evaluates to `true` here", ctx, {
+          label: "no rewrite is needed",
+          help: ["replace this step with `refl`"],
+        });
       let count = 0;
       for (const c of conjuncts(fact)) {
         let from: Term;
@@ -432,6 +444,8 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
             });
           const name = (s as { name: string }).name;
           const map = new Map([[name, value]]);
+          // The fields of a value that stands for, or is smaller than, a law parameter are smaller than it.
+          // The split variable leaves scope, so its name must stop counting: a later binder may reuse it.
           const grow = ctx.same.map((set, i) => set.has(name) || ctx.smaller[i]!.has(name));
           checkProof(
             E,
@@ -439,8 +453,8 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
               vars,
               hyps: ctx.hyps.map((h) => ({ name: h.name, term: subst(h.term, map) })),
               goal: subst(ctx.goal, map),
-              same: ctx.same,
-              smaller: ctx.smaller.map((set, i) => (grow[i] ? new Set([...set, ...names]) : set)),
+              same: ctx.same.map((set) => forget(set, [name, ...names])),
+              smaller: ctx.smaller.map((set, i) => (grow[i] ? new Set([...forget(set, [name]), ...names]) : forget(set, [name, ...names]))),
             },
             arm.body,
           );
@@ -451,7 +465,12 @@ export const checkProof = (E: ProofEnv, ctx: Ctx, p: Proof): void => {
         if (ctx.hyps.some((h) => h.name === hypName) || vars.has(hypName))
           throw proofFail("P0507", arm.at ?? p.at, `the name \`${hypName}\` is already in scope`, ctx, { label: "choose another name for this fact" });
         const term: Term = type.k === "bool" ? (split.tag === "true" ? s : prim("not", s)) : prim("eq", s, value);
-        checkProof(E, { ...ctx, vars, hyps: [...ctx.hyps, { name: hypName, term }] }, arm.body);
+        // Variables introduced here are parts of the scrutinee, not of any law parameter.
+        checkProof(
+          E,
+          { ...ctx, vars, hyps: [...ctx.hyps, { name: hypName, term }], same: ctx.same.map((set) => forget(set, names)), smaller: ctx.smaller.map((set) => forget(set, names)) },
+          arm.body,
+        );
       }
       return;
     }

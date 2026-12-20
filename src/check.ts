@@ -3,6 +3,7 @@
 
 import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
 import { claimHash, hasher } from "./claim/claim.ts";
+import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
 import { explainResult } from "./diag/explain.ts";
@@ -282,6 +283,12 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     verdicts,
     diagnostics: top.map((d) => toJson(d, files)),
   };
+};
+
+/** Adds what a saved report claimed and this one does not. Any difference makes the report not ok. */
+export const against = (report: Report, savedJson: string): Report => {
+  const extra = compareReceipt(savedJson, report).map((d) => toJson(d, new Map()));
+  return extra.length ? { ...report, ok: false, diagnostics: [...report.diagnostics, ...extra] } : report;
 };
 
 /** The report as text: one line per law, then every diagnostic. */
