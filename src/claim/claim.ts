@@ -2,61 +2,94 @@
 // rules: the calculus, the statement with everything it mentions, and the
 // axioms used. It does not cover the proof.
 
-import { dataOf, refsOf, termKey, typeKey, type KeyOpts, type LawDecl, type Program, type Term } from "../kernel/term.ts";
+import { dataOf, refsOf, termKey, typeKey, type KeyOpts, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { sha256Hex } from "./sha256.ts";
 
 export const CLAIM_DOMAIN = "tsproof-claim-v1";
 
-/** Content hashes of declarations: names do not matter, meaning does. */
+const dataNamesIn = (t: Type, out: Set<string>): void => {
+  if (t.k === "data") {
+    out.add(t.name);
+    t.args.forEach((a) => dataNamesIn(a, out));
+  } else if (t.k === "fn") {
+    t.params.forEach((p) => dataNamesIn(p, out));
+    dataNamesIn(t.result, out);
+  }
+};
+
+/**
+ * Content hashes of declarations: names do not matter, meaning does.
+ *
+ * Declarations that refer to each other in a circle are hashed as a group.
+ * Each member starts from its own text with the group's members left blank,
+ * and is then re-hashed as many times as the group is large, each time with
+ * the previous hashes of the members it mentions. The result depends neither
+ * on names nor on which member is asked for first.
+ */
 export const hasher = (prog: Program) => {
   const defMemo = new Map<string, string>();
   const dataMemo = new Map<string, string>();
-  const defStack = new Set<string>();
-  const dataStack: string[] = [];
 
-  // A recursive type refers to itself by how far up the stack it sits, so the
-  // hash of a type does not depend on where it was first reached from.
-  const dataGo = (name: string): { hash: string; low: number } => {
-    const done = dataMemo.get(name);
-    if (done) return { hash: done, low: Infinity };
-    const decl = dataOf(prog, name);
-    if (!decl) return { hash: `missing:${name}`, low: Infinity };
-    const pos = dataStack.lastIndexOf(name);
-    if (pos >= 0) return { hash: `rec:${dataStack.length - 1 - pos}`, low: pos };
-    const mine = dataStack.length;
-    dataStack.push(name);
-    let low = Infinity;
-    const opts: KeyOpts = {
-      data: (n) => {
-        const r = dataGo(n);
-        low = Math.min(low, r.low);
-        return r.hash;
-      },
-    };
-    const text = `data|${decl.tparams.join(",")}|${decl.ctors.map((c) => `${JSON.stringify(c.tag)}{${c.fields.map((f) => `${f.name}:${typeKey(f.type, opts)}`).join(",")}}`).join("|")}`;
-    dataStack.pop();
-    const hash = sha256Hex(text);
-    if (low >= mine) dataMemo.set(name, hash);
-    return { hash, low: low >= mine ? Infinity : low };
+  const reach = (start: string, next: (name: string) => readonly string[]): ReadonlySet<string> => {
+    const seen = new Set<string>();
+    const stack = [...next(start)];
+    while (stack.length) {
+      const name = stack.pop()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      stack.push(...next(name));
+    }
+    return seen;
   };
-  const dataHash = (name: string): string => dataGo(name).hash;
 
-  const defHash = (name: string): string => {
-    const done = defMemo.get(name);
+  const grouped = (
+    kind: string,
+    name: string,
+    memo: Map<string, string>,
+    next: (name: string) => readonly string[],
+    text: (name: string, ref: (other: string) => string) => string | null,
+  ): string => {
+    const done = memo.get(name);
     if (done) return done;
+    if (text(name, () => "") === null) return `missing:${name}`;
+    const group = [name, ...[...reach(name, next)].filter((other) => other !== name && reach(other, next).has(name))];
+    const inGroup = new Set(group);
+    const outside = (other: string): string => grouped(kind, other, memo, next, text);
+    let prev = new Map<string, string>(group.map((m) => [m, "rec"]));
+    for (let round = 0; round <= group.length; round++) {
+      const before = prev;
+      prev = new Map(group.map((m) => [m, sha256Hex(text(m, (other) => (inGroup.has(other) ? before.get(other)! : outside(other))) ?? "")]));
+    }
+    for (const m of group) memo.set(m, sha256Hex(`${kind}|${group.length}|${prev.get(m)}`));
+    return memo.get(name)!;
+  };
+
+  const dataNext = (name: string): readonly string[] => {
+    const out = new Set<string>();
+    for (const c of dataOf(prog, name)?.ctors ?? []) for (const f of c.fields) dataNamesIn(f.type, out);
+    return [...out];
+  };
+  const dataText = (name: string, ref: (other: string) => string): string | null => {
+    const decl = dataOf(prog, name);
+    if (!decl) return null;
+    const opts: KeyOpts = { data: ref };
+    return `data|${decl.tparams.join(",")}|${decl.ctors.map((c) => `${JSON.stringify(c.tag)}{${c.fields.map((f) => `${f.name}:${typeKey(f.type, opts)}`).join(",")}}`).join("|")}`;
+  };
+  const dataHash = (name: string): string => grouped("data", name, dataMemo, dataNext, dataText);
+
+  const defNext = (name: string): readonly string[] => {
     const def = prog.defs.get(name);
-    if (!def) return `missing:${name}`;
-    if (defStack.has(name)) return "self";
-    defStack.add(name);
-    const opts: KeyOpts = { ref: defHash, data: dataHash };
+    return def ? [...refsOf(def.body)].filter((other) => prog.defs.has(other)) : [];
+  };
+  const defText = (name: string, ref: (other: string) => string): string | null => {
+    const def = prog.defs.get(name);
+    if (!def) return null;
+    const opts: KeyOpts = { ref: (other) => (prog.defs.has(other) ? ref(other) : `missing:${other}`), data: dataHash };
     const params = def.params === null ? "const" : def.params.map((p) => typeKey(p.type, opts)).join(",");
     const body: Term = def.params === null ? def.body : { k: "lam", params: def.params, body: def.body };
-    const text = `def|${def.tparams.join(",")}|${params}|${typeKey(def.result, opts)}|${termKey(body, opts)}`;
-    defStack.delete(name);
-    const hash = sha256Hex(text);
-    defMemo.set(name, hash);
-    return hash;
+    return `def|${def.tparams.join(",")}|${params}|${typeKey(def.result, opts)}|${termKey(body, opts)}`;
   };
+  const defHash = (name: string): string => grouped("def", name, defMemo, defNext, defText);
 
   const statementHash = (law: LawDecl): string => {
     const opts: KeyOpts = { ref: defHash, data: dataHash };

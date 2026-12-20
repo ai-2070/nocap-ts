@@ -126,7 +126,7 @@ test("claims: formatting and names do not move them, meaning and rules do", () =
   expect(only(project(renamed)).claim).toBe(base);
   const changed = NAT.replace('a.tag === "zero" ? b :', 'a.tag === "zero" ? zero :');
   expect(only(project({ "nat.ts": changed })).claim).not.toBe(base);
-  expect(check(project(), "another-calculus").verdicts[0]!.claim).not.toBe(base);
+  expect(check(project(), { calculusId: "another-calculus" }).verdicts[0]!.claim).not.toBe(base);
 });
 
 test("the calculus id is the content hash of the calculus", async () => {

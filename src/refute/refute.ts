@@ -19,6 +19,8 @@ const LIST_ELEMENTS = 3;
 
 const INTS: readonly bigint[] = [0n, 1n, 2n, -1n, 3n, -2n];
 const STRINGS: readonly string[] = ["", "a", "b", "ab"];
+/** Small values first, then the ones where floats stop behaving like numbers. */
+const NUMBERS: readonly number[] = [0, 1, -1, 0.5, 0.1, 0.2, 0.3, -0, NaN, Infinity];
 
 const product = <T>(lists: readonly (readonly T[])[], cap: number): T[][] => {
   let out: T[][] = [[]];
@@ -42,6 +44,8 @@ export const valuesOf = (prog: Program, type: Type, depth: number, cap: number =
       ];
     case "str":
       return STRINGS.slice(0, Math.min(cap, depth + 1)).map((v) => ({ k: "str", v }) as Term);
+    case "num":
+      return NUMBERS.slice(0, Math.min(cap, depth <= 0 ? 4 : NUMBERS.length)).map((v) => ({ k: "num", v }) as Term);
     case "never":
     case "tvar":
       return [];

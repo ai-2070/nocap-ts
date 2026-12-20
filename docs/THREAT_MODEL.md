@@ -78,10 +78,27 @@ effects it asks for as values; the shell performs them.
 - Laws that were weakened. Compare reports with `--against`, and review
   changes to the laws file.
 
+## Axioms and numbers
+
+- **An axiom is trusted by whoever accepts the report.** Nothing checks it
+  beyond a search for a counterexample on small values, which finds only some
+  false axioms. A false axiom makes every law provable. Every law that rests
+  on an axiom lists it; `--deny-axioms` refuses them all.
+- **Numbers are computed by the host.** The kernel evaluates number arithmetic
+  and the admitted `Math` functions by calling JavaScript's own, on the
+  assumption that the language fixes their results exactly. That was checked
+  against the ECMAScript specification through a summarizing reader, not word
+  for word. A proof that rests on such a computation is as good as that
+  assumption and as the engine's conformance.
+- **Which operation an operator stands for is chosen by the front end** from
+  the types in sight, and checked by the kernel. A wrong choice is a type
+  error, not a wrong proof.
+
 ## Known limits
 
-- No `number`, no mutual recursion, no recursion on a bigint, no axioms beyond
-  models, no foreign code.
+- Nothing symbolic is provable about `number` beyond case analysis.
+- Recursion must shrink one parameter on every call; laws may not prove each
+  other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.
 - The counterexample search tries small values only. Not finding one means
   nothing.

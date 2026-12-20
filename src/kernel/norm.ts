@@ -22,7 +22,61 @@ export type Budget = { fuel: number };
 
 const EMPTY: ReadonlyMap<string, Term> = new Map();
 
-const isLit = (t: Term): boolean => t.k === "int" || t.k === "bool" || t.k === "str";
+const isLit = (t: Term): boolean => t.k === "int" || t.k === "bool" || t.k === "str" || t.k === "num";
+
+/**
+ * Arithmetic on numbers, computed by the host exactly as the program would
+ * compute it. Only literals are computed; nothing is simplified symbolically,
+ * because the usual algebra does not hold for floats.
+ */
+const numeric = (op: PrimOp, x: number, y: number | undefined): Term | undefined => {
+  const num = (v: number): Term => ({ k: "num", v });
+  switch (op) {
+    case "fneg":
+      return num(-x);
+    case "ffloor":
+      return num(Math.floor(x));
+    case "fceil":
+      return num(Math.ceil(x));
+    case "ftrunc":
+      return num(Math.trunc(x));
+    case "fround":
+      return num(Math.round(x));
+    case "fabs":
+      return num(Math.abs(x));
+    case "fsign":
+      return num(Math.sign(x));
+    case "fsqrt":
+      return num(Math.sqrt(x));
+    default:
+      break;
+  }
+  if (y === undefined) return undefined;
+  switch (op) {
+    case "fadd":
+      return num(x + y);
+    case "fsub":
+      return num(x - y);
+    case "fmul":
+      return num(x * y);
+    case "fdiv":
+      return num(x / y);
+    case "fmod":
+      return num(x % y);
+    case "fmin":
+      return num(Math.min(x, y));
+    case "fmax":
+      return num(Math.max(x, y));
+    case "flt":
+      return x < y ? TRUE : FALSE;
+    case "fle":
+      return x <= y ? TRUE : FALSE;
+    case "feq":
+      return x === y ? TRUE : FALSE;
+    default:
+      return undefined;
+  }
+};
 
 export const mkAnd = (a: Term, b: Term): Term => ({ k: "if", cond: a, then: b, else: FALSE });
 
@@ -153,6 +207,12 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget): Norma
       case "eq":
       case "eqPrim":
         return eq(a!, b!);
+      default: {
+        // Number operations: computed on literals, left alone otherwise.
+        if (a?.k !== "num" || (b !== undefined && b.k !== "num")) break;
+        const result = numeric(op, a.v, b?.k === "num" ? b.v : undefined);
+        if (result) return result;
+      }
     }
     return rule({ k: "prim", op, args });
   };
@@ -193,6 +253,8 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget): Norma
         return t.v ? TRUE : FALSE;
       case "str":
         return { k: "str", v: t.v };
+      case "num":
+        return { k: "num", v: t.v };
       case "ctor":
         return { k: "ctor", tag: t.tag, fields: sortFields(t.fields.map(([n, f]) => [n, norm(f, env, unfolding)] as const)) };
       case "lam": {

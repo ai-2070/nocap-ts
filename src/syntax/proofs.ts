@@ -2,7 +2,8 @@
 // a kernel proof term. Nothing here is executed.
 
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
-import type { LawDecl } from "../kernel/term.ts";
+import { CONS, LIST, LIST_DECL, NIL, type LawDecl, type Type } from "../kernel/term.ts";
+import { ctorFields } from "../kernel/types.ts";
 import { reject, type Expr } from "./ast.ts";
 import { API_NAMES, bind, type ProofSource, type Scope, type World } from "./elaborate.ts";
 
@@ -24,6 +25,16 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
   if (Array.isArray(src.body.body)) return reject("L0301", src.body.at, "a proof is one expression, not a block", "there are no statements in a proof", ["write `(x) => cases(x, { ... })`"]);
 
   let unnamed = 0;
+
+  /** The types of the fields of one case of the value being split, when the value is a variable whose type is in sight. */
+  const fieldTypes = (scrutinee: Expr, scope: Scope, label: string): ReadonlyMap<string, Type> => {
+    const type = scrutinee.k === "id" ? scope.get(scrutinee.name)?.type : undefined;
+    if (type?.k !== "data") return new Map();
+    const decl = type.name === LIST ? LIST_DECL : world.datas.get(type.name);
+    const tag = type.name === LIST ? (label === "nil" ? NIL : CONS) : label === "record" ? "" : label;
+    const ctor = decl?.ctors.find((c) => c.tag === tag);
+    return new Map(decl && ctor ? ctorFields(decl, ctor, type.args).map((f) => [f.name, f.type] as const) : []);
+  };
 
   const fact = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): FactRef => {
     if (e.k === "id" && hyps.has(e.name)) return { k: "hyp", name: e.name, at: e.at };
@@ -90,7 +101,12 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
             let whole: string | undefined;
             if (first?.pattern) {
               binders = first.pattern.map((b) => [b.field, b.name] as const);
-              for (const b of first.pattern) inner = bind(inner, b.name, {});
+              // The fields of a split variable keep their types, so that operators on them resolve.
+              const fields = fieldTypes(e.args[0]!, scope, prop.name);
+              for (const b of first.pattern) {
+                const type = fields.get(b.field);
+                inner = bind(inner, b.name, type ? { type } : {});
+              }
               hyp = second?.name;
             } else if (first) {
               if (boolean && !second) hyp = first.name;

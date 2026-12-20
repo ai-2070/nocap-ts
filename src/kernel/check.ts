@@ -74,11 +74,21 @@ export const checkLawProof = (
   proof: Proof,
   at: Span | undefined,
 ): ProofResult => {
+  // A proof may name fewer parameters than the law has; the rest keep the law's own names.
+  if (names.length < law.params.length) {
+    const taken = new Set(names);
+    names = [...names, ...law.params.slice(names.length).map((p) => {
+      let name = p.name;
+      for (let i = 2; taken.has(name); i++) name = `${p.name}${i}`;
+      taken.add(name);
+      return name;
+    })];
+  }
   if (names.length !== law.params.length)
     return {
       errors: [
         failure("P0101", at, `law \`${shortName(law.name)}\` has ${law.params.length} parameter(s), but the proof names ${names.length}`, {
-          label: "the proof's parameters stand for the law's, in order",
+          label: "the proof's parameters stand for the law's, in order; it may name fewer, never more",
           notes: [{ label: "law", text: `(${law.params.map((p) => p.name).join(", ")}) => ${show(law.body)}` }],
         }),
       ],
@@ -101,6 +111,7 @@ export const checkLawProof = (
         notes: [{ label: "use", text: `${shortName(law.name)}(${bad.args.map((a) => show(a)).join(", ")})` }],
         help: [
           "pass a variable that a `cases` on one of the proof's parameters brought into scope",
+          "or, for a bigint parameter `n`, an argument that the facts in scope show is non-negative and below `n`: split on `n <= 0n` first",
           "every inductive use must shrink the same parameter",
         ],
       }),

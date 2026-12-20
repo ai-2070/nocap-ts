@@ -15,12 +15,14 @@ import {
   tBool,
   tInt,
   tList,
+  tNum,
   tStr,
   type Arm,
   type Ctor,
   type DataDecl,
   type Def,
   type LawDecl,
+  type NumOp,
   type Param,
   type Program,
   type Span,
@@ -30,13 +32,39 @@ import {
 import { ctorFields, substType } from "../kernel/types.ts";
 import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
-export const API_NAMES = new Set(["law", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
 export const EFFECTS = new Set([
   "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
   "setImmediate", "queueMicrotask", "performance", "crypto", "localStorage", "sessionStorage", "navigator", "XMLHttpRequest",
   "WebSocket", "Deno", "alert", "prompt", "Worker", "Promise",
 ]);
+
+/** The functions of `Math` whose result the language specifies exactly, with their operation and number of arguments. */
+const MATH_FUNCTIONS: Record<string, readonly [NumOp, number]> = {
+  floor: ["ffloor", 1],
+  ceil: ["fceil", 1],
+  trunc: ["ftrunc", 1],
+  round: ["fround", 1],
+  abs: ["fabs", 1],
+  sign: ["fsign", 1],
+  sqrt: ["fsqrt", 1],
+  min: ["fmin", 2],
+  max: ["fmax", 2],
+};
+
+const MATH_CONSTANTS: Record<string, number> = {
+  PI: Math.PI,
+  E: Math.E,
+  LN2: Math.LN2,
+  LN10: Math.LN10,
+  LOG2E: Math.LOG2E,
+  LOG10E: Math.LOG10E,
+  SQRT2: Math.SQRT2,
+  SQRT1_2: Math.SQRT1_2,
+};
+
+const MATH_HELP = "admitted: `Math.floor`, `ceil`, `trunc`, `round`, `abs`, `sign`, `sqrt`, `min` and `max` of two arguments, and the constants; functions such as `sin`, `exp`, `log` and `pow` are not, because their results may differ between machines";
 
 const BUILTINS = new Set([
   "Math", "Object", "Array", "JSON", "Number", "String", "BigInt", "Boolean", "Map", "Set", "WeakMap", "WeakSet", "Symbol",
@@ -82,7 +110,8 @@ export type ModuleScope = {
 export type Local = { readonly type?: Type; readonly narrowed?: string };
 export type Scope = ReadonlyMap<string, Local>;
 
-export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string };
+/** A law, or an axiom: a statement of the same shape that is assumed instead of proved. */
+export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string; readonly axiom: boolean };
 export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span; readonly span: Span };
 
 export type Elaborated = {
@@ -91,7 +120,7 @@ export type Elaborated = {
   readonly rejected: ReadonlyMap<string, Diagnostic>;
   readonly laws: readonly LawSource[];
   /** Laws whose statement is outside the subset. */
-  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic }[];
+  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic; readonly axiom: boolean }[];
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
@@ -271,9 +300,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "string":
               return tStr;
             case "number":
-              return reject("S0109", te.at, "`number` is outside the verifiable subset", "a number is a 64-bit float, so `0.1 + 0.2 !== 0.3` and large integers lose precision", [
-                "use `bigint` and write literals with an `n` suffix: `0n`, `1n`",
-              ]);
+              return tNum;
             case "any":
             case "unknown":
             case "object":
@@ -487,6 +514,87 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return { k: "ctor", tag: ctor.tag, fields: ctor.fields.map((f) => [f.name, { k: "var", name: `${path}.${f.name}` } as Term] as const), at };
     };
 
+    const isMath = (e: Expr, sc: Scope): boolean => e.k === "id" && e.name === "Math" && !sc.has("Math") && !scope.values.has("Math");
+
+    /** The declared result type of what a call calls, when it can be seen from here. */
+    const resultOf = (fn: Expr, sc: Scope): Type | undefined => {
+      const local = place(fn, sc);
+      if (local !== null) {
+        const type = sc.get(local)?.type;
+        return type?.k === "fn" ? type.result : undefined;
+      }
+      const b = bindingOf(fn, sc);
+      if (b?.k !== "def") return undefined;
+      const file = b.key.slice(0, b.key.lastIndexOf(":"));
+      const decl = scopes.get(file)?.own.get(b.key.slice(file.length + 1));
+      if (decl?.k !== "const") return undefined;
+      const arrow = decl.init.k === "arrow" ? decl.init : decl.init.k === "call" && decl.init.args[0]?.k === "arrow" ? decl.init.args[0] : undefined;
+      if (!arrow?.ret) return undefined;
+      try {
+        return resolveType(file, arrow.ret, new Set(arrow.tparams));
+      } catch (err) {
+        if (!(err instanceof Reject)) throw err;
+        return undefined;
+      }
+    };
+
+    /**
+     * Whether an expression is a number or a bigint, as far as the annotations
+     * in sight say. This only picks which operation `+` or `<` stands for; the
+     * kernel checks the choice, so a wrong guess is an error, never a wrong proof.
+     */
+    const kindOf = (e: Expr, sc: Scope): "num" | "int" | "unknown" => {
+      const of = (type: Type | undefined): "num" | "int" | "unknown" => (type?.k === "num" ? "num" : type?.k === "int" ? "int" : "unknown");
+      const first = (...kinds: ("num" | "int" | "unknown")[]): "num" | "int" | "unknown" => kinds.find((k) => k !== "unknown") ?? "unknown";
+      switch (e.k) {
+        case "num":
+          return "num";
+        case "bigint":
+          return "int";
+        case "id": {
+          if (sc.has(e.name)) return of(sc.get(e.name)!.type);
+          if (e.name === "NaN" || e.name === "Infinity") return "num";
+          const b = scope.values.get(e.name);
+          if (b?.k !== "def") return "unknown";
+          const file = b.key.slice(0, b.key.lastIndexOf(":"));
+          const decl = scopes.get(file)?.own.get(b.key.slice(file.length + 1));
+          if (decl?.k !== "const" || !decl.type) return "unknown";
+          try {
+            return of(resolveType(file, decl.type, new Set()));
+          } catch (err) {
+            if (!(err instanceof Reject)) throw err;
+            return "unknown";
+          }
+        }
+        case "unary":
+          return e.op === "-" ? kindOf(e.arg, sc) : "unknown";
+        case "binary":
+          return ["+", "-", "*", "/", "%"].includes(e.op) ? first(kindOf(e.l, sc), kindOf(e.r, sc)) : "unknown";
+        case "cond":
+          return first(kindOf(e.t, sc), kindOf(e.e, sc));
+        case "member": {
+          const path = place(e, sc);
+          if (path !== null) return of(sc.get(path)?.type);
+          if (isMath(e.obj, sc)) return "num";
+          // A field of a one-case value.
+          const base = place(e.obj, sc);
+          const decl = base !== null ? declOf(sc.get(base)?.type) : undefined;
+          const type = sc.get(base ?? "")?.type;
+          if (!decl || decl.ctors.length !== 1 || type?.k !== "data") return "unknown";
+          return of(ctorFields(decl, decl.ctors[0]!, type.args).find((f) => f.name === e.name)?.type);
+        }
+        case "index":
+        case "call": {
+          const path = place(e, sc);
+          if (path !== null) return of(sc.get(path)?.type);
+          if (e.k === "call" && e.fn.k === "member" && isMath(e.fn.obj, sc)) return "num";
+          return e.k === "call" ? of(resultOf(e.fn, sc)) : "unknown";
+        }
+        default:
+          return "unknown";
+      }
+    };
+
     const fieldAccess = (e: Expr & { k: "member" }, sc: Scope): Term => {
       const base = place(e.obj, sc);
       if (base === null) {
@@ -500,7 +608,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (!type) return reject("S0116", e.obj.at, `the type of \`${base}\` is not known here`, "reading a field needs the value's type", [`give \`${base}\` a type annotation where it is declared`]);
       if (type.k === "data" && type.name === LIST) {
         if (e.name === "length")
-          return reject("S0109", e.at, "`length` is a `number`, which is outside the verifiable subset", "only the test `xs.length === 0` is supported", [
+          return reject("S0109", e.at, "the length of an array is not a value in the verifiable subset", "only the test `xs.length === 0` is supported", [
             "count with a recursive function that returns a bigint, such as `length(xs)` from the prelude",
           ]);
         return reject("S0110", e.at, `arrays have no property \`${e.name}\` in the verifiable subset`, "arrays are taken apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
@@ -532,8 +640,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       switch (e.k) {
         case "bigint":
           return { k: "int", v: e.v, at: e.at };
-        case "num":
-          return reject("S0109", e.at, "number literals are outside the verifiable subset", "a number is a 64-bit float", [`write a bigint literal: \`${/^[0-9_]+$/.test(e.text) ? e.text : "0"}n\``]);
+        case "num": {
+          const value = Number(e.text.replace(/_/g, ""));
+          if (Number.isNaN(value)) return reject("S0109", e.at, `the number literal \`${e.text}\` is not in a form the verifier reads`, "decimal, hexadecimal, octal and binary literals are supported");
+          return { k: "num", v: value, at: e.at };
+        }
         case "str":
           return { k: "str", v: e.v, at: e.at };
         case "bool":
@@ -544,7 +655,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (b) return useBinding(b, e.name, e.at);
           if (e.name === "undefined" || e.name === "null")
             return reject("S0120", e.at, `\`${e.name}\` is outside the verifiable subset`, "a missing value is modelled explicitly", ["use a tagged union with a case such as `{ tag: \"none\" }`"]);
-          if (e.name === "NaN" || e.name === "Infinity") return reject("S0109", e.at, `\`${e.name}\` is a \`number\`, which is outside the verifiable subset`);
+          if (e.name === "NaN") return { k: "num", v: NaN, at: e.at };
+          if (e.name === "Infinity") return { k: "num", v: Infinity, at: e.at };
           if (EFFECTS.has(e.name))
             return reject("S0111", e.at, `\`${e.name}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", [
               "do input and output outside the functions that laws mention, and pass the data in as arguments",
@@ -555,9 +667,13 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             ]);
           return reject("S0201", e.at, `unknown name \`${e.name}\``, "not a parameter, a `const`, or a declaration of this module");
         }
-        case "unary":
-          if (e.op === "-") return e.arg.k === "bigint" ? { k: "int", v: -e.arg.v, at: e.at } : { k: "prim", op: "neg", args: [expr(e.arg, sc)], at: e.at };
-          return { k: "prim", op: "not", args: [expr(e.arg, sc)], at: e.at };
+        case "unary": {
+          if (e.op === "!") return { k: "prim", op: "not", args: [expr(e.arg, sc)], at: e.at };
+          if (e.arg.k === "bigint") return { k: "int", v: -e.arg.v, at: e.at };
+          const arg = expr(e.arg, sc);
+          if (arg.k === "num") return { k: "num", v: -arg.v, at: e.at };
+          return { k: "prim", op: kindOf(e.arg, sc) === "num" ? "fneg" : "neg", args: [arg], at: e.at };
+        }
         case "cond":
           return cond(
             e.c,
@@ -567,6 +683,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           );
         case "binary": {
           const two = (): [Term, Term] => [expr(e.l, sc), expr(e.r, sc)];
+          // Whether this is the number or the bigint operation: decided from the types that can be seen here.
+          const numeric = (): boolean => kindOf(e.l, sc) === "num" || kindOf(e.r, sc) === "num";
           switch (e.op) {
             case "&&":
               return cond(e.l, sc, (s) => expr(e.r, s), () => FALSE);
@@ -575,33 +693,38 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "===":
             case "!==": {
               if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
-              const eq: Term = { k: "prim", op: "eqPrim", args: two(), at: e.at };
+              const eq: Term = { k: "prim", op: numeric() ? "feq" : "eqPrim", args: two(), at: e.at };
               return e.op === "===" ? eq : { k: "prim", op: "not", args: [eq], at: e.at };
             }
             case "+":
-              return { k: "prim", op: "add", args: two(), at: e.at };
+              return { k: "prim", op: numeric() ? "fadd" : "add", args: two(), at: e.at };
             case "-":
-              return { k: "prim", op: "sub", args: two(), at: e.at };
+              return { k: "prim", op: numeric() ? "fsub" : "sub", args: two(), at: e.at };
             case "*":
-              return { k: "prim", op: "mul", args: two(), at: e.at };
+              return { k: "prim", op: numeric() ? "fmul" : "mul", args: two(), at: e.at };
             case "<":
-              return { k: "prim", op: "lt", args: two(), at: e.at };
+              return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
             case "<=":
-              return { k: "prim", op: "le", args: two(), at: e.at };
+              return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
             case ">": {
               if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
               const [l, r] = two();
-              return { k: "prim", op: "lt", args: [r, l], at: e.at };
+              return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
             }
             case ">=": {
               const [l, r] = two();
-              return { k: "prim", op: "le", args: [r, l], at: e.at };
+              return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
             }
             case "/":
             case "%":
-            case "**":
-              return reject("S0112", e.opAt, `the operator \`${e.op}\` is outside the verifiable subset`, "on bigint it can throw: division by zero, or a negative exponent", [
+              if (numeric()) return { k: "prim", op: e.op === "/" ? "fdiv" : "fmod", args: two(), at: e.at };
+              return reject("S0112", e.opAt, `the operator \`${e.op}\` on bigint is outside the verifiable subset`, "on bigint it throws when the divisor is zero", [
                 "write the operation as a recursive function that returns a tagged union for the failing case",
+                "on `number` it is allowed: if these operands are numbers, give them a type the verifier can see",
+              ]);
+            case "**":
+              return reject("S0112", e.opAt, "the operator `**` is outside the verifiable subset", "on bigint it throws for a negative exponent, and on number its result is not exactly specified", [
+                "write the power as a recursive function",
               ]);
             case "==":
             case "!=":
@@ -613,6 +736,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "member": {
           const path = place(e, sc);
           if (path !== null) return valueAt(path, sc, e.at);
+          if (isMath(e.obj, sc)) {
+            if (Object.hasOwn(MATH_CONSTANTS, e.name)) return { k: "num", v: MATH_CONSTANTS[e.name]!, at: e.at };
+            return reject("S0131", e.at, `\`Math.${e.name}\` is outside the verifiable subset`, "only what the language specifies exactly is admitted", [MATH_HELP]);
+          }
           const b = bindingOf(e, sc);
           if (b) return useBinding(b, e.name, e.at);
           return fieldAccess(e, sc);
@@ -647,6 +774,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               default:
                 return reject("S0130", e.at, `\`${b.name}\` is not a value`, "it belongs in a laws or proofs file, at the top level");
             }
+          }
+          if (e.fn.k === "member" && !b && isMath(e.fn.obj, sc)) {
+            const name = e.fn.name;
+            if (name === "random")
+              return reject("S0111", e.at, "`Math.random` has effects, which are outside the verifiable subset", "verified functions depend only on their arguments", ["pass the random value in as an argument"]);
+            const op = Object.hasOwn(MATH_FUNCTIONS, name) ? MATH_FUNCTIONS[name]! : undefined;
+            if (!op)
+              return reject("S0131", e.at, `\`Math.${name}\` is outside the verifiable subset`, "its result is not exactly specified, so it can differ between machines", [MATH_HELP]);
+            if (e.args.length !== op[1]) return reject("S0131", e.at, `\`Math.${name}\` takes exactly ${op[1]} argument(s) in the verifiable subset, found ${e.args.length}`);
+            return { k: "prim", op: op[0], args: e.args.map((a) => expr(a, sc)), at: e.at };
           }
           if (e.fn.k === "member" && !b) {
             const m = e.fn.name;
@@ -792,7 +929,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   // ---- pass 2: declarations -----------------------------------------------
 
   const laws: LawSource[] = [];
-  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic }[] = [];
+  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic; axiom: boolean }[] = [];
   const proofs: ProofSource[] = [];
   const badProofs: { file: string; diag: Diagnostic }[] = [];
   const models = new Set<string>();
@@ -803,24 +940,24 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (d.k === "bad" && d.callee !== undefined) {
         const b = scopes.get(m.file)!.values.get(d.callee);
         if (b?.k === "api" && b.name === "prove") badProofs.push({ file: m.file, diag: d.diag });
-        if (b?.k === "api" && b.name === "law" && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag });
+        if (b?.k === "api" && (b.name === "law" || b.name === "axiom") && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag, axiom: b.name === "axiom" });
       }
       if (d.k !== "const") continue;
       const key = keyOf(m.file, d.name);
       const apiCall = d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
       const which = apiCall?.k === "api" ? apiCall.name : null;
       try {
-        if (which === "law" && d.init.k === "call") {
+        if ((which === "law" || which === "axiom") && d.init.k === "call") {
           const arg = d.init.args[0];
           if (d.init.args.length !== 1 || arg?.k !== "arrow")
-            reject("L0110", d.init.at, "`law` takes one arrow function", "its parameters are the values the law holds for, and its body is a boolean", [
-              "write `law((x: T): boolean => ...)`",
+            reject("L0110", d.init.at, `\`${which}\` takes one arrow function`, "its parameters are the values the law holds for, and its body is a boolean", [
+              `write \`${which}((x: T): boolean => ...)\``,
             ]);
           const arrow = arg as Expr & { k: "arrow" };
-          if (arrow.tparams.length) reject("L0110", arrow.at, "a law cannot have type parameters yet", "state it for a concrete type");
+          if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
-          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is a law, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
-          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name });
+          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
+          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });
           continue;
         }
         if (which === "prove" && d.init.k === "call") {
@@ -853,7 +990,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: E.expr(d.init, new Map()), at: d.nameAt });
       } catch (e) {
         if (!(e instanceof Reject)) throw e;
-        if (which === "law") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag });
+        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag, axiom: which === "axiom" });
         else if (which === "prove") badProofs.push({ file: m.file, diag: e.diag });
         else rejected.set(key, e.diag);
       }

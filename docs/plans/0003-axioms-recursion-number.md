@@ -73,3 +73,17 @@ Plan 0002 (effects as values) is built first. Then, smallest and most reused fir
 - Axioms need no permission. They are declared inline with `axiom(...)`, always listed, and can be refused for a whole run with `--deny-axioms`.
 - `Math` for number: the exactly specified functions only. They are what makes number code reach the gate at all; they add reach and refutation, not symbolic proofs.
 - This plan follows plan 0002.
+
+## Outcome
+
+All four milestones are built on `LZL0/axioms-recursion-number`, one commit each.
+
+Where the build differs from this plan:
+
+- Number operators are resolved by the front end, not by the kernel's type checker. The front end picks the number or the bigint operation from the types in sight; the kernel checks the choice and rejects a wrong one (`T0143`). The kernel's checker still only validates, so the structural change the plan expected was not needed.
+- `eq` is "the same value" on numbers (`NaN` equals itself, `0` differs from `-0`), and `===` is the IEEE comparison as a separate operation. This keeps `eq` reflexive and safe to rewrite with, instead of switching a shortcut off by type.
+- `Math.sqrt` is admitted. The specification was read through a summarizing fetch, which reported its result as exactly specified.
+- Hashing of declarations that refer to each other in a circle was redone for both functions and types: the scheme from plan 0001 depended on which member was reached first.
+- A field read from a one-case value counts as smaller, and a proof may name fewer parameters than its law; both came up while writing the examples.
+- A proved law that has a counterexample now blames its axioms when it rests on any, rather than reporting a kernel bug.
+- An unreadable axiom is reported; laws that use it fail with "unknown law" rather than a message about the axiom.

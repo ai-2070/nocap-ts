@@ -19,6 +19,7 @@ usage:
   tsproof check <file.ts>...   check every law in these files and the modules they import,
                                by relative path or from packages that ship TypeScript source
       --text                   print Rust-style text instead of JSON
+      --deny-axioms            make any use of an axiom an error
       --against <report.json>  also compare with a saved report: fail if a law it proved
                                is not proved now, or if it was made under another calculus
   tsproof guide                print the guide to the subset, the proof forms and the error codes
@@ -99,12 +100,12 @@ const main = async (argv: readonly string[]): Promise<number> => {
       const baseline = at >= 0 ? rest[at + 1] : undefined;
       if (at >= 0 && (baseline === undefined || baseline.startsWith("-"))) fail(`--against needs a file\n\n${USAGE}`);
       const args = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-      const unknown = args.find((a) => a.startsWith("-") && a !== "--text");
+      const unknown = args.find((a) => a.startsWith("-") && a !== "--text" && a !== "--deny-axioms");
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
       const entries = args.filter((a) => !a.startsWith("-"));
       if (entries.length === 0) fail(`check needs at least one file\n\n${USAGE}`);
       const { files, resolutions } = await load(entries);
-      let report = check(files, undefined, resolutions);
+      let report = check(files, { resolutions, denyAxioms: args.includes("--deny-axioms") });
       if (baseline !== undefined) {
         const saved = Bun.file(baseline);
         if (!(await saved.exists())) fail(`cannot read ${baseline}`);

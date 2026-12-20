@@ -36,7 +36,7 @@ const gate = (body: string): string => {
 test("the gate names what is outside the subset", () => {
   const cases: [string, string][] = [
     ["export const f = (x: bigint): bigint => x + 1n;", "ok"],
-    ["export const f = (x: number): number => x + 1;", "S0109"],
+    ["export const f = (x: number): number => x + 1;", "ok"],
     ["export const f = (x: bigint): bigint => { let y = x; y += 1n; return y; };", "S0101"],
     ["export const f = (xs: readonly bigint[]): readonly bigint[] => { const out: bigint[] = []; out.push(1n); return out; };", "S0104"],
     ["export const f = (x: bigint): bigint => { for (;;) {} };", "S0103"],
@@ -60,7 +60,8 @@ test("the gate names what is outside the subset", () => {
     ["export const f = (n: Nat): bigint => { switch (n.tag) { case \"zero\": return 0n; } };", "S0123"],
     ["export async function f(x: bigint): Promise<bigint> { return x; }", "S0107"],
     ["export class f {}", "S0105"],
-    ["export const f = (x: bigint): bigint => Math.abs(1n);", "S0131"],
+    ["export const f = (x: bigint): bigint => (Number(x) > 0 ? x : x);", "S0131"],
+    ["export const f = (x: bigint): bigint => Math.abs(1n);", "T0100"],
     ["export const f = (x: bigint): bigint => missing(x);", "S0201"],
   ];
   expect(cases.map(([src]) => gate(src))).toEqual(cases.map(([, code]) => code));

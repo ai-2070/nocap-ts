@@ -1,7 +1,7 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, NIL, type Term, type Type } from "./term.ts";
+import { CONS, LIST, NIL, numText, type Term, type Type } from "./term.ts";
 
 export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
 
@@ -13,6 +13,8 @@ export const showType = (t: Type): string => {
       return "boolean";
     case "str":
       return "string";
+    case "num":
+      return "number";
     case "never":
       return "never";
     case "tvar":
@@ -76,6 +78,8 @@ export const show = (term: Term, ts = false): string => {
         return String(t.v);
       case "str":
         return JSON.stringify(t.v);
+      case "num":
+        return t.v < 0 || Object.is(t.v, -0) ? paren(numText(t.v), P.Unary, min) : numText(t.v);
       case "ctor": {
         const asList = list(t);
         if (asList !== null) return asList;
@@ -116,6 +120,34 @@ export const show = (term: Term, ts = false): string => {
             return paren(`!${go(a!, P.Unary)}`, P.Unary, min);
           case "concat":
             return `concat(${go(a!, P.Cond)}, ${go(b!, P.Cond)})`;
+          case "fadd":
+            return bin("+", P.Add);
+          case "fsub":
+            return bin("-", P.Add);
+          case "fmul":
+            return bin("*", P.Mul);
+          case "fdiv":
+            return bin("/", P.Mul);
+          case "fmod":
+            return bin("%", P.Mul);
+          case "flt":
+            return bin("<", P.Cmp);
+          case "fle":
+            return bin("<=", P.Cmp);
+          case "feq":
+            return bin("===", P.Eq);
+          case "fneg":
+            return paren(`-${go(a!, P.Unary)}`, P.Unary, min);
+          case "ffloor":
+          case "fceil":
+          case "ftrunc":
+          case "fround":
+          case "fabs":
+          case "fsign":
+          case "fsqrt":
+          case "fmin":
+          case "fmax":
+            return `Math.${t.op.slice(1)}(${t.args.map((x) => go(x, P.Cond)).join(", ")})`;
         }
       }
       // falls through is impossible: every prim case returns

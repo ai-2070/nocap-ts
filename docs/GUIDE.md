@@ -27,8 +27,8 @@ loaded.
 
 ## The verifiable subset
 
-Types: `bigint`, `boolean`, `string`, `readonly T[]`, function types, and
-named types declared as
+Types: `bigint`, `number`, `boolean`, `string`, `readonly T[]`, function types,
+and named types declared as
 
     type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
     type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
@@ -46,10 +46,10 @@ Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R 
 with every parameter and the return type annotated, and `const c: T = ...`.
 Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
 
-Expressions: literals (`1n`, `"s"`, `true`), `+ - *` and `< <= > >=` on bigint,
-`=== !==` on bigint, boolean and string, `&& || !`, `c ? a : b`, calls, arrow
-functions with annotated parameters, `{ tag: "succ", pred: n }`, `[]`,
-`[x, ...rest]`.
+Expressions: literals (`1n`, `1.5`, `"s"`, `true`), `+ - *` and `< <= > >=` on
+bigint and on number, `/ %` on number, `=== !==` on bigint, number, boolean and
+string, `&& || !`, `c ? a : b`, calls, arrow functions with annotated
+parameters, `{ tag: "succ", pred: n }`, `[]`, `[x, ...rest]`.
 
 Statements in a block body: `const x: T = e;`, `if (c) ... else ...`,
 `switch (x.tag) { case "a": return ...; }`, `return e;`. Every path returns.
@@ -65,17 +65,50 @@ Taking data apart:
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
 
-From tsproof: `eq(a, b)` is structural equality on any data, `implies(a, b)`,
-`concat(a, b)` joins strings.
+From tsproof: `eq(a, b)` is structural equality on any data ("the same
+value"), `implies(a, b)`, `concat(a, b)` joins strings.
 
-Not in the subset: `number`, `let`, assignment, loops, classes, `this`, `throw`,
-`async`, methods, `/ % **`, template strings, `any`, `as`, `!`, `null`,
-`undefined`, and every global (`console`, `Math`, `Date`, ...). The error says
-what to write instead.
+Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
+methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
+`undefined`, and every global (`console`, `Date`, ...) except the part of
+`Math` listed below. The error says what to write instead.
 
-Recursion must be structural: every recursive call passes, in one fixed
-parameter, a field read out of that parameter (`x.pred`, `xs.slice(1)`). There
-is no mutual recursion and no recursion on a bigint.
+Recursion must get smaller. Every recursive call passes, in one fixed
+parameter, either
+
+- a field read out of that parameter (`x.pred`, `xs.slice(1)`, or `t.kids` of a
+  one-case type), or
+- a bigint that the conditions around the call show is non-negative and
+  smaller: `n <= 0n ? base : f(n - 1n)`.
+
+Functions may call each other. Then each has its own such parameter, and every
+call between them passes something smaller than the caller's parameter into
+the callee's. Passing the parameter on unchanged does not count.
+
+## Numbers
+
+`number` is JavaScript's 64-bit float, and the verifier treats it exactly so.
+
+- Concrete values are computed as JavaScript computes them: `0.1 + 0.2 !== 0.3`
+  evaluates to `true`.
+- Nothing is simplified on a symbolic number. `x + 0`, `x * 1` and `x - x` stay
+  as written, `arith` does not read numbers, and `not(x < 0)` does not give
+  `0 <= x`, because of `NaN`. Laws about numbers are proved by `cases` on the
+  comparisons the code makes, until evaluation finishes.
+- `===` on numbers is the IEEE comparison: `NaN === NaN` is `false` and
+  `0 === -0` is `true`. `eq(a, b)` is "the same value": `eq(NaN, NaN)` holds and
+  `eq(0, -0)` does not. Use `eq` when a law means "equal".
+- From `Math`: `floor`, `ceil`, `trunc`, `round`, `abs`, `sign`, `sqrt`, `min`
+  and `max` of two arguments, and the constants (`Math.PI`, ...). Functions
+  such as `sin`, `exp`, `log` and `pow` are not admitted: the language does not
+  fix their results, so they can differ between machines.
+- bigint and number do not mix, and there are no conversions between them.
+- An operator is read as the number or the bigint one from the types in sight.
+  If an operand's type cannot be seen (error `T0143`), bind it with an
+  annotated `const` first.
+
+Expect the counterexample search to find `NaN`, `-0` and `Infinity` whenever a
+law about numbers forgets them.
 
 ## Goals and evaluation
 
@@ -138,8 +171,36 @@ took out of one of the proof's parameters:
       }),
     );
 
+Induction on a bigint works the same way: the law may be used on an argument
+that the facts in scope show is non-negative and below the proof's own
+variable. Split on the guard first:
+
+    export const sumNonNegative = prove(laws.sumNonNegative, (n) =>
+      cases(n <= 0n, {
+        true: () => refl,
+        false: () => have(0n <= sumTo(n - 1n), rewrite(laws.sumNonNegative(n - 1n), refl), () => arith),
+      }),
+    );
+
 A proof may use any other law; the law is proved only if those are, and they
-may not rely on each other in a circle.
+may not rely on each other in a circle. A fact about two functions that call
+each other is stated as one law with `&&`.
+
+A proof may name fewer parameters than its law has; the rest keep the law's
+names.
+
+## Axioms
+
+`export const name = axiom((x: T): boolean => ...)` states something that is
+taken as true without proof. It is used in proofs like a law:
+`rewrite(name(x), ...)`. Prefer a proved law. When an axiom is used:
+
+- every law whose proof rests on it, directly or through other laws, lists it
+  under `axioms`, and its claim hash changes;
+- the report lists each axiom and the laws that use it;
+- the counterexample search runs on it: a false axiom is reported (`A0002`),
+  and nothing that rests on it is proved;
+- `--deny-axioms` makes any use an error (`A0001`).
 
 ## Effects
 
@@ -189,7 +250,8 @@ or `refuted`. Every law that is not proved is also evaluated on small values
 of its parameters; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
-proved. `axioms` lists the models a law's statement mentions. `claim` is a hash of the
+proved. `axioms` lists the models a law's statement mentions and the axioms
+its proof rests on. `claim` is a hash of the
 calculus, the statement with every definition it mentions, and those axioms; it does not change when code is reformatted
 or renamed, and it changes when any rule or definition does. To catch a law
 that stops being proved, save a report and pass it back with
@@ -202,5 +264,7 @@ proved now (`K0002`) or if the report was made under other rules (`K0001`).
 - `T....` type errors and termination (`T03..`).
 - `L....` laws and proof files: missing proof, not a proof, not a law.
 - `R0001` the law is false: a counterexample is given.
+- `A....` axioms: `A0001` used under `--deny-axioms`, `A0002` false, `A0003`
+  proves a false law.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
   facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith.

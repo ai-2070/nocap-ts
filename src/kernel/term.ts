@@ -7,12 +7,20 @@ export type Type =
   | { readonly k: "int" }
   | { readonly k: "bool" }
   | { readonly k: "str" }
+  /** A JavaScript number: a 64-bit float. */
+  | { readonly k: "num" }
   | { readonly k: "never" }
   | { readonly k: "data"; readonly name: string; readonly args: readonly Type[] }
   | { readonly k: "fn"; readonly params: readonly Type[]; readonly result: Type }
   | { readonly k: "tvar"; readonly name: string };
 
-export type PrimOp = "add" | "sub" | "mul" | "neg" | "lt" | "le" | "eq" | "eqPrim" | "not" | "concat";
+/** Operations on numbers. They are separate from the bigint ones: no algebra applies to them. */
+export type NumOp =
+  | "fadd" | "fsub" | "fmul" | "fdiv" | "fmod" | "fneg"
+  | "flt" | "fle" | "feq"
+  | "ffloor" | "fceil" | "ftrunc" | "fround" | "fabs" | "fsign" | "fsqrt" | "fmin" | "fmax";
+
+export type PrimOp = "add" | "sub" | "mul" | "neg" | "lt" | "le" | "eq" | "eqPrim" | "not" | "concat" | NumOp;
 
 export type Param = { readonly name: string; readonly type: Type };
 
@@ -29,6 +37,7 @@ export type Term =
   | { readonly k: "int"; readonly v: bigint; readonly at?: Span }
   | { readonly k: "bool"; readonly v: boolean; readonly at?: Span }
   | { readonly k: "str"; readonly v: string; readonly at?: Span }
+  | { readonly k: "num"; readonly v: number; readonly at?: Span }
   | { readonly k: "ctor"; readonly tag: string; readonly fields: readonly (readonly [string, Term])[]; readonly at?: Span }
   | { readonly k: "lam"; readonly params: readonly Param[]; readonly body: Term; readonly at?: Span }
   | { readonly k: "app"; readonly fn: Term; readonly args: readonly Term[]; readonly at?: Span }
@@ -81,6 +90,10 @@ export const CONS = "::";
 export const tInt: Type = { k: "int" };
 export const tBool: Type = { k: "bool" };
 export const tStr: Type = { k: "str" };
+export const tNum: Type = { k: "num" };
+
+/** Canonical text of a number: `-0` and `NaN` are values of their own. */
+export const numText = (v: number): string => (Object.is(v, -0) ? "-0" : String(v));
 export const tNever: Type = { k: "never" };
 export const tList = (elem: Type): Type => ({ k: "data", name: LIST, args: [elem] });
 
@@ -110,7 +123,7 @@ export const sortFields = <T>(fields: readonly (readonly [string, T])[]): readon
   [...fields].sort(byName);
 
 export const isValue = (t: Term): boolean =>
-  t.k === "int" || t.k === "bool" || t.k === "str" || t.k === "ctor" || t.k === "lam";
+  t.k === "int" || t.k === "bool" || t.k === "str" || t.k === "num" || t.k === "ctor" || t.k === "lam";
 
 // ---- canonical keys -------------------------------------------------------
 
@@ -126,6 +139,7 @@ export const typeKey = (t: Type, opts: KeyOpts = {}): string => {
     case "int":
     case "bool":
     case "str":
+    case "num":
     case "never":
       return t.k;
     case "tvar":
@@ -156,6 +170,8 @@ export const termKey = (term: Term, opts: KeyOpts = {}): string => {
         return t.v ? "T" : "F";
       case "str":
         return `s${JSON.stringify(t.v)}`;
+      case "num":
+        return `n${numText(t.v)}`;
       case "ctor":
         return `(c ${JSON.stringify(t.tag)}${sortFields(t.fields).map(([n, f]) => ` ${n}=${go(f, scope, depth)}`).join("")})`;
       case "lam": {
@@ -204,6 +220,7 @@ export const freeVars = (term: Term): ReadonlySet<string> => {
       case "int":
       case "bool":
       case "str":
+      case "num":
         return;
       case "ctor":
         t.fields.forEach(([, f]) => go(f, bound));
@@ -263,6 +280,7 @@ export const subst = (term: Term, map: ReadonlyMap<string, Term>): Term => {
       case "int":
       case "bool":
       case "str":
+      case "num":
         return t;
       case "ctor":
         return { ...t, fields: t.fields.map(([n, f]) => [n, go(f, m)] as const) };
@@ -323,6 +341,7 @@ export const replaceAll = (term: Term, fromKey: string, to: Term): { readonly te
       case "int":
       case "bool":
       case "str":
+      case "num":
         return t;
       case "ctor":
         return { ...t, fields: t.fields.map(([n, f]) => [n, go(f)] as const) };
@@ -358,6 +377,7 @@ export const refsOf = (term: Term): ReadonlySet<string> => {
       case "int":
       case "bool":
       case "str":
+      case "num":
         return;
       case "ctor":
         t.fields.forEach(([, f]) => go(f));

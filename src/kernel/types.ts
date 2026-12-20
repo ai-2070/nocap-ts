@@ -12,6 +12,7 @@ import {
   tBool,
   tInt,
   tNever,
+  tNum,
   tStr,
   typeKey,
   type Ctor,
@@ -51,6 +52,7 @@ export const assignable = (prog: Program, from: Type, to: Type): boolean => {
     case "int":
     case "bool":
     case "str":
+    case "num":
     case "never":
       return from.k === to.k;
     case "tvar":
@@ -208,6 +210,29 @@ const applyParams = (
   return substType(result, full);
 };
 
+/**
+ * The front end decides whether `+`, `<` or `===` is the bigint or the number
+ * operation, from the annotations it can see. When it could not see that an
+ * operand is a number, the operation arrives here as the bigint one.
+ */
+const unresolved = (at: Span | undefined): never =>
+  bail("T0143", at, "this operates on a `number`, but reads as a bigint operation", {
+    label: "the operand's type could not be seen where the operator is",
+    help: [
+      "give the operand a visible type: bind it first with `const x: number = ...`, or annotate the function it comes from",
+      "in a proof, a name gets its type from the law's parameters or from splitting a variable with `cases`",
+    ],
+  });
+
+/** The operands of a bigint operation. */
+const bigints = (env: TypeEnv, t: Term & { k: "prim" }): void => {
+  for (const arg of t.args) {
+    const type = synth(env, arg);
+    if (type.k === "num") unresolved(arg.at ?? t.at);
+    if (!assignable(env.prog, type, tInt)) mismatch(arg.at ?? t.at, tInt, type);
+  }
+};
+
 export const synth = (env: TypeEnv, t: Term): Type => {
   switch (t.k) {
     case "var": {
@@ -230,6 +255,8 @@ export const synth = (env: TypeEnv, t: Term): Type => {
       return tBool;
     case "str":
       return tStr;
+    case "num":
+      return tNum;
     case "ctor": {
       const names = t.fields.map(([n]) => n);
       const found = findCtors(env.prog, t.tag, names);
@@ -272,16 +299,40 @@ export const synth = (env: TypeEnv, t: Term): Type => {
         case "add":
         case "sub":
         case "mul":
-          check(env, a!, tInt);
-          check(env, b!, tInt);
+          bigints(env, t);
           return tInt;
         case "neg":
-          check(env, a!, tInt);
+          bigints(env, t);
           return tInt;
         case "lt":
         case "le":
-          check(env, a!, tInt);
-          check(env, b!, tInt);
+          bigints(env, t);
+          return tBool;
+        case "fadd":
+        case "fsub":
+        case "fmul":
+        case "fdiv":
+        case "fmod":
+        case "fmin":
+        case "fmax":
+          check(env, a!, tNum);
+          check(env, b!, tNum);
+          return tNum;
+        case "fneg":
+        case "ffloor":
+        case "fceil":
+        case "ftrunc":
+        case "fround":
+        case "fabs":
+        case "fsign":
+        case "fsqrt":
+          check(env, a!, tNum);
+          return tNum;
+        case "flt":
+        case "fle":
+        case "feq":
+          check(env, a!, tNum);
+          check(env, b!, tNum);
           return tBool;
         case "not":
           check(env, a!, tBool);
@@ -296,6 +347,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
           const tb = synth(env, b!);
           const both = join(env.prog, ta, tb);
           if (!both) return mismatch(b!.at ?? t.at, ta, tb, "the two sides of an equality have different types");
+          if (t.op === "eqPrim" && both.k === "num") unresolved(t.at);
           if (t.op === "eqPrim" && both.k !== "int" && both.k !== "bool" && both.k !== "str" && both.k !== "never")
             bail("T0141", t.at, "`===` compares object identity in JavaScript", {
               label: `both sides have type \`${showType(both)}\``,
