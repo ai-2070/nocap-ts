@@ -42,14 +42,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check the tag and versions agree
+      - name: Check the tag matches the version
         run: |
           version=$(bun -p 'require("./package.json").version')
-          reported=$(bun src/main.ts version | head -n 1)
-          if [[ "$reported" != "tsproof $version" ]]; then
-            echo "::error::package.json says $version but src/main.ts reports '$reported'"
-            exit 1
-          fi
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
             exit 1

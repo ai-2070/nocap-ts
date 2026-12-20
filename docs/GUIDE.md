@@ -18,6 +18,11 @@ Import the surface from `tsproof` (in this repository: `lib/tsproof.ts`), and
 other modules by relative path. Every file reached by a relative import is
 loaded.
 
+The prelude is such a module, `prelude/list.ts` in the tsproof package. From a
+file at the project root, import it as
+`./node_modules/tsproof/prelude/list.ts`; `tsproof/prelude/list.ts` is not
+loaded.
+
 ## The verifiable subset
 
 Types: `bigint`, `boolean`, `string`, `readonly T[]`, function types, and
