@@ -4,8 +4,14 @@ nocap-ts checks proofs of laws about pure TypeScript functions. A law is a
 boolean function that must return `true` for every argument. A proof is a term
 the verifier checks; it is never run. This guide is the whole language.
 
-    nocap-ts check laws.ts proofs.ts          # JSON report, exit 0 only if every law is proved
-    nocap-ts check laws.ts proofs.ts --text   # the same report as text
+    nocap-ts check --text           # every law in the project; exit 0 only if all are proved
+    nocap-ts check --json           # the same report as JSON, the default outside a terminal
+    nocap-ts check src/money --text # one folder, or name files
+
+Without file names it reads `laws.ts`, `proofs.ts`, `*.laws.ts` and `*.proofs.ts`,
+in every folder but `node_modules`, `dist`, `build`, `out`, `coverage` and those
+that start with a dot, and what these import. A law in any other file is not
+checked. The last line says how many files were read; `files` in the report names them.
 
 ## Files
 

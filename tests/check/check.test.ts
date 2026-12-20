@@ -177,5 +177,5 @@ test("sha256 matches Bun's", () => {
 test("the text report lists each law and ends with a summary", () => {
   const text = renderReport(check(project()));
   expect(text.split("\n")[0]).toMatch(/^proved  addZero  laws\.ts  claim [0-9a-f]{16}$/);
-  expect(text.split("\n").at(-1)).toMatch(/^ok: 1 proved \(calculus 1, [0-9a-f]{16}\)$/);
+  expect(text.split("\n").at(-1)).toMatch(/^ok: 1 proved; 3 files read \(calculus 1, [0-9a-f]{16}\)$/);
 });

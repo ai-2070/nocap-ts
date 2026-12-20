@@ -78,6 +78,8 @@ export type Report = {
   /** True only when there is at least one law and every law is proved. */
   readonly ok: boolean;
   readonly summary: Readonly<Record<Status, number>>;
+  /** Every file that was read, imports included. A law in any other file was not checked. */
+  readonly files: readonly string[];
   readonly verdicts: readonly Verdict[];
   readonly axioms: readonly AxiomReport[];
   /** Problems that belong to no single law. */
@@ -501,6 +503,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     calculus: { id: calculusId, label: CALCULUS },
     ok: top.length === 0 && verdicts.length > 0 && verdicts.every((x) => x.status === "proved"),
     summary,
+    files: E.read,
     verdicts,
     axioms: axiomReports,
     diagnostics: top.map((d) => toJson(d, files)),
@@ -531,7 +534,7 @@ export const renderReport = (report: Report): string => {
     ...lines,
     ...(diagnostics.length ? ["", diagnostics.join("\n\n")] : []),
     "",
-    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"}${assumed ? `, ${assumed} of them under assumptions` : ""} (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
+    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"}${assumed ? `, ${assumed} of them under assumptions` : ""}; ${report.files.length} file${report.files.length === 1 ? "" : "s"} read (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
   ].join("\n");
 };
 

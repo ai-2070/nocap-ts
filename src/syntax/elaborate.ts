@@ -124,6 +124,8 @@ export type ProofSource = { readonly file: string; readonly name: string; readon
 
 export type Elaborated = {
   readonly prog: Program;
+  /** The files read, without nocap-ts itself. */
+  readonly read: readonly string[];
   /** Definitions outside the subset, by global name, with the reason. */
   readonly rejected: ReadonlyMap<string, Diagnostic>;
   readonly laws: readonly LawSource[];
@@ -1242,5 +1244,5 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     },
   };
 
-  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
+  return { prog: { datas, defs }, read: modules.filter((m) => !m.api).map((m) => m.file), rejected, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
 };

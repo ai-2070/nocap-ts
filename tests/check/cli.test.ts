@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdir, rm } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 
 const run = async (...args: string[]) => {
@@ -23,8 +25,9 @@ test("laws without proofs exit 1", async () => {
 });
 
 test("usage errors exit 2; guide and version print", async () => {
-  expect((await run("check")).code).toBe(2);
   expect((await run("check", "no-such-file.ts")).code).toBe(2);
+  expect((await run("check", "scripts")).err).toBe("nocap-ts: no files called laws.ts, proofs.ts, *.laws.ts or *.proofs.ts in scripts\n");
+  expect((await run("check", "--text", "--json")).code).toBe(2);
   expect((await run("frobnicate")).code).toBe(2);
   expect((await run("guide")).out).toStartWith("# nocap-ts guide");
   const [name, calculus] = (await run("version")).out.split("\n");
@@ -53,3 +56,61 @@ test("--against refuses a report from another calculus", async () => {
   expect(r.out).toContain("error[K0001]: the saved report was made under another calculus");
   await Bun.file(path).delete();
 });
+
+const folder = resolve(`dist/cli-${process.pid}`);
+const put = async (files: Record<string, string>): Promise<void> => {
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(resolve(folder, path)), { recursive: true });
+    await Bun.write(resolve(folder, path), text);
+  }
+};
+const LAW = (name: string, statement: string): string => `import { law, prove, refl } from "nocap-ts";
+export const ${name} = law((): boolean => ${statement});
+export const ${name}Proof = prove(${name}, () => refl);
+`;
+afterAll(async () => {
+  await rm(folder, { recursive: true, force: true });
+});
+
+test("check finds the files with laws by itself, and leaves out other people's", async () => {
+  await put({
+    "laws.ts": LAW("a", "true"), "src/money.laws.ts": LAW("b", "1n < 2n"), "src/deep/proofs.ts": LAW("c", "true"),
+    "src/mylaws.ts": LAW("no1", "true"), "node_modules/x/laws.ts": LAW("no2", "false"), ".cache/laws.ts": LAW("no3", "false"), "dist/laws.ts": LAW("no4", "false"),
+  });
+  const laws = async (...args: string[]): Promise<string[]> => {
+    const p = Bun.spawn(["bun", resolve("src/main.ts"), "check", ...args], { cwd: folder, stdout: "pipe" });
+    return JSON.parse(await new Response(p.stdout).text()).verdicts.map((x: { law: string; file: string }) => `${x.file} ${x.law}`);
+  };
+  expect(await laws()).toEqual(["laws.ts a", "src/deep/proofs.ts c", "src/money.laws.ts b"]);
+  expect(await laws("src/")).toEqual(["src/deep/proofs.ts c", "src/money.laws.ts b"]);
+  expect(await laws("src/deep", "laws.ts")).toEqual(["src/deep/proofs.ts c", "laws.ts a"]);
+});
+
+test("--watch checks again when a file changes, also after it could not be read", async () => {
+  await put({ "watch/laws.ts": LAW("w", "true") });
+  const p = Bun.spawn(["bun", resolve("src/main.ts"), "check", "watch", "--text", "--watch"], { cwd: folder, stdout: "pipe", stderr: "pipe" });
+  try {
+    const reader = p.stdout.getReader();
+    const decoder = new TextDecoder();
+    let seen = "";
+    const until = async (text: string): Promise<void> => {
+      while (!seen.includes(text)) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`ended before ${text}: ${seen}`);
+        seen += decoder.decode(value);
+      }
+      seen = "";
+    };
+    await until("\nok: 1 proved; 1 file read");
+    await Bun.sleep(200);
+    await put({ "watch/laws.ts": LAW("w", "false") });
+    await until("\nnot ok: 1 refuted");
+    await Bun.sleep(200);
+    await rm(resolve(folder, "watch/laws.ts"));
+    await Bun.sleep(200);
+    await put({ "watch/laws.ts": LAW("w", "true") });
+    await until("\nok: 1 proved");
+  } finally {
+    p.kill();
+  }
+}, 20_000);

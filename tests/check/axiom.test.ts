@@ -25,7 +25,7 @@ test("the text report shows what is assumed and counts it apart", () => {
   expect(lines[0]).toMatch(/^proved  addZeroTwice  a\.ts  claim [0-9a-f]{16}  assumes addZero$/);
   expect(lines[2]).toMatch(/^proved  zeroLeft      a\.ts  claim [0-9a-f]{16}$/);
   expect(lines[3]).toBe("axiom  addZero  a.ts  used by addZeroTwice, thrice");
-  expect(lines.at(-1)).toStartWith("ok: 3 proved, 2 of them under assumptions (calculus");
+  expect(lines.at(-1)).toStartWith("ok: 3 proved, 2 of them under assumptions; 1 file read (calculus");
 });
 
 test("--deny-axioms makes any use of an axiom an error", () => {

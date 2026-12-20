@@ -53,10 +53,10 @@ export const proof = prove(maxIsBigger, (a, b) => cases(a > b, { true: () => ari
 ```
 
 ```
-$ npx nocap-ts check max.ts --text      # or bunx
+$ npx nocap-ts check max.ts      # or bunx
 proved  maxIsBigger  max.ts  claim <hash>
 
-ok: 1 proved (calculus 1, <hash>)
+ok: 1 proved; 1 file read (calculus 1, <hash>)
 ```
 
 Now change `>=` to `>` in the law. That's false, and you get told why:
@@ -74,12 +74,17 @@ There are no runtime dependencies.
 From npm, with Bun 1.5 or later:
 
     bun add -d nocap-ts
-    bunx nocap-ts check laws.ts proofs.ts --text
+    bunx nocap-ts check
 
 or with Node 24 or later:
 
     npm install -D nocap-ts
-    npx nocap-ts check laws.ts proofs.ts --text
+    npx nocap-ts check
+
+`check` reads every `laws.ts`, `proofs.ts`, `*.laws.ts` and `*.proofs.ts` in the
+project, and what they import. It can be given files and folders instead. A law in
+a file with another name that nothing imports is not checked; the last line says
+how many files were read. `--watch` checks again after every change.
 
 Check with what runs your code. Bun and Node load different files for some
 imports, and the verifier reads the one that would run: on Node, write the whole
@@ -109,12 +114,13 @@ The binaries do not include the prelude, so add the package to use it.
 ### From a source checkout
 
     bun install                      # type definitions only
-    bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]
+    bun src/main.ts check [path]... [--text | --json] [--watch] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
     bun run build                    # dist/nocap-ts, a single executable
 
-Exit status is 0 only when every law is proved. The default output is JSON;
-`--text` prints the same report with Rust-style diagnostics. Give agents
+Exit status is 0 only when every law is proved. In a terminal the output is text
+with Rust-style diagnostics, and JSON anywhere else; `--text` and `--json` choose.
+Give agents
 [`skills/nocap-ts/SKILL.md`](skills/nocap-ts/SKILL.md) and `nocap-ts guide`.
 
 Each law gets one verdict:

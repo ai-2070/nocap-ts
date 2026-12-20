@@ -30,7 +30,7 @@ test("a law that mentions a model lists it; a law over every response does not",
   expect(v.neverNegativeHere!.axioms).toEqual([]);
   const text = renderReport(r).split("\n");
   expect(text[0]).toMatch(/^proved  sevenIsThere {7}laws\.ts  claim [0-9a-f]{16}  assumes kvModel$/);
-  expect(text.at(-1)).toStartWith("ok: 2 proved, 1 of them under assumptions (calculus");
+  expect(text.at(-1)).toStartWith("ok: 2 proved, 1 of them under assumptions; 2 files read (calculus");
 });
 
 test("a model reached through other definitions is still listed", () => {

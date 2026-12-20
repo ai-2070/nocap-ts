@@ -3,7 +3,7 @@
 // the process or standard output; everything it calls is pure.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -23,9 +23,13 @@ const onBun = process.versions["bun"] !== undefined;
 const USAGE = `nocap-ts ${VERSION}: checks proofs of laws about pure TypeScript
 
 usage:
-  nocap-ts check <file.ts>...   check every law in these files and the modules they import,
-                                by relative path or from packages that ship TypeScript source
-      --text                    print Rust-style text instead of JSON
+  nocap-ts check [path]...      check every law in these files and the modules they import,
+                                by relative path or from packages that ship TypeScript source.
+                                A folder means the files in it called laws.ts, proofs.ts,
+                                *.laws.ts or *.proofs.ts; without a path, those of this folder
+      --text, --json            print Rust-style text, or JSON. The default is text in a
+                                terminal and JSON anywhere else
+      --watch                   check again whenever a file that was read changes
       --deny-axioms             make any use of an axiom an error
       --against <report.json>   also compare with a saved report: fail if a law it proved
                                 is not proved now, or if it was made under another calculus
@@ -34,9 +38,10 @@ usage:
 
 exit status: 0 when every law is proved, 1 otherwise, 2 for a usage error`;
 
+/** Something is wrong with the command line, or with a file it names. */
+class UsageError extends Error {}
 const fail = (message: string): never => {
-  console.error(`nocap-ts: ${message}`);
-  process.exit(2);
+  throw new UsageError(message);
 };
 
 /**
@@ -77,16 +82,38 @@ const resolved = (spec: string, importer: string): string | null => {
 /** The text of a file, without a byte order mark. Null when there is no such file. */
 const read = (path: string): string | null => (disk.isFile(path) ? new TextDecoder().decode(readFileSync(path)) : null);
 
+const HOLDS_LAWS = /^(?:.+\.)?(?:laws|proofs)\.ts$/;
+/** Folders that hold other people's code, or copies of this one. */
+const SKIPPED = new Set(["node_modules", "dist", "build", "out", "coverage"]);
+
+/** The files with laws or proofs in a folder, by their names. */
+const findIn = (folder: string): string[] =>
+  readdirSync(folder, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((entry) => {
+      const path = folder === "." ? entry.name : `${folder}/${entry.name}`;
+      if (entry.isDirectory()) return entry.name.startsWith(".") || SKIPPED.has(entry.name) ? [] : findIn(path);
+      return HOLDS_LAWS.test(entry.name) && disk.isFile(path) ? [path] : [];
+    });
+
+/** The files to start from: the given ones, and what is found in the given folders. */
+const entriesOf = (paths: readonly string[]): string[] =>
+  (paths.length ? paths : ["."]).flatMap((path) => {
+    if (!disk.isFolder(path)) return [path];
+    const found = findIn(slashes(path).replace(/(.)\/+$/, "$1"));
+    return found.length ? found : fail(`no files called laws.ts, proofs.ts, *.laws.ts or *.proofs.ts in ${path === "." ? "this folder" : path}`);
+  });
+
 /**
  * Reads the given files and every module they import, by relative path or
  * from a package that ships TypeScript source. Returns the texts, and which
  * file each import led to: also when that is not TypeScript, so that the
  * checker does not take another file for it.
  */
-const load = (entries: readonly string[]): { files: Map<string, string>; resolutions: Map<string, string> } => {
+const load = (paths: readonly string[]): { files: Map<string, string>; resolutions: Map<string, string> } => {
   const files = new Map<string, string>();
   const resolutions = new Map<string, string>();
-  const queue = entries.map((entry) => {
+  const queue = entriesOf(paths).map((entry) => {
     try {
       return keyFor(entry);
     } catch {
@@ -143,6 +170,34 @@ const handToBun = (argv: readonly string[]): number | null => {
   return tooOld ? fail(`needs Node ${MIN_NODE} or later, or Bun ${MIN_BUN} or later; found Node ${process.versions.node}`) : null;
 };
 
+/**
+ * Runs now, and after every change in a folder that holds a file of the last
+ * run or that was named. Ends only with the process.
+ */
+const again = async (run: () => Promise<{ readonly read: readonly string[] }>, paths: readonly string[]): Promise<never> => {
+  const named = (paths.length ? paths : ["."]).map((path) => (disk.isFolder(path) ? path : dirname(path)));
+  const watched = new Map<string, ReturnType<typeof watch>>();
+  let wake = (): void => {};
+  for (;;) {
+    const changed = new Promise<void>((done) => (wake = done));
+    if (process.stdout.isTTY) process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+    let read: readonly string[] = [];
+    try {
+      read = (await run()).read;
+    } catch (e) {
+      // A file may be gone for a moment while an editor saves it.
+      if (!(e instanceof UsageError)) throw e;
+      console.error(`nocap-ts: ${e.message}`);
+    }
+    for (const folder of [...named, ...read.map((file) => dirname(file))])
+      if (!watched.has(folder)) watched.set(folder, watch(folder, (_, name) => (name === null || String(name).endsWith(".ts")) && wake()));
+    console.error("\nwatching for changes; press Ctrl-C to stop");
+    await changed;
+    // Saving one file can be several changes.
+    await new Promise((done) => setTimeout(done, 50));
+  }
+};
+
 const main = async (argv: readonly string[]): Promise<number> => {
   if (onBun) {
     if (!Bun.semver.satisfies(Bun.version, `>=${MIN_BUN}`)) fail(`needs Bun ${MIN_BUN} or later, found ${Bun.version}`);
@@ -153,24 +208,27 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const [command, ...rest] = argv;
   switch (command) {
     case "check": {
-      const text = rest.includes("--text");
       const at = rest.indexOf("--against");
       const baseline = at >= 0 ? rest[at + 1] : undefined;
       if (at >= 0 && (baseline === undefined || baseline.startsWith("-"))) fail(`--against needs a file\n\n${USAGE}`);
       const args = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-      const unknown = args.find((a) => a.startsWith("-") && a !== "--text" && a !== "--deny-axioms");
+      const unknown = args.find((a) => a.startsWith("-") && !["--text", "--json", "--deny-axioms", "--watch"].includes(a));
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
-      const entries = args.filter((a) => !a.startsWith("-"));
-      if (entries.length === 0) fail(`check needs at least one file\n\n${USAGE}`);
-      const job: Job = {
-        ...load(entries),
-        denyAxioms: args.includes("--deny-axioms"),
-        saved: baseline === undefined ? null : (read(baseline) ?? fail(`cannot read ${baseline}`)),
-        text,
+      if (args.includes("--text") && args.includes("--json")) fail("--text and --json exclude each other");
+      const paths = args.filter((a) => !a.startsWith("-"));
+      const run = async (): Promise<{ ok: boolean; read: readonly string[] }> => {
+        const job: Job = {
+          ...load(paths),
+          denyAxioms: args.includes("--deny-axioms"),
+          saved: baseline === undefined ? null : (read(baseline) ?? fail(`cannot read ${baseline}`)),
+          text: args.includes("--text") || (!args.includes("--json") && process.stdout.isTTY === true),
+        };
+        const { ok, out } = onBun ? perform(job) : await performInWorker(job);
+        console.log(out);
+        return { ok, read: [...job.files.keys()] };
       };
-      const { ok, out } = onBun ? perform(job) : await performInWorker(job);
-      console.log(out);
-      return ok ? 0 : 1;
+      if (args.includes("--watch")) return await again(run, paths);
+      return (await run()).ok ? 0 : 1;
     }
     case "guide":
       console.log(guide.trimEnd());
@@ -189,7 +247,17 @@ const main = async (argv: readonly string[]): Promise<number> => {
   }
 };
 
-if (onBun) process.exit(await main(process.argv.slice(2)));
+const start = async (): Promise<number> => {
+  try {
+    return await main(process.argv.slice(2));
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    console.error(`nocap-ts: ${e.message}`);
+    return 2;
+  }
+};
+
+if (onBun) process.exit(await start());
 // Output to a pipe may still be on its way, so Node is left to end by itself.
-else if (isMainThread) process.exitCode = await main(process.argv.slice(2));
+else if (isMainThread) process.exitCode = await start();
 else parentPort!.postMessage(perform(workerData as Job));
