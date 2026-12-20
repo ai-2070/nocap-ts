@@ -226,10 +226,22 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     for (const d of m.decls) {
       if (d.k === "const") own.set(d.name, d);
       else if (d.k === "type") ownTypes.set(d.name, d);
-      else if (d.k === "bad" && d.name !== undefined) {
-        if (!own.has(d.name)) own.set(d.name, d);
-        rejected.set(keyOf(m.file, d.name), d.diag);
-        rejectedTypes.set(keyOf(m.file, d.name), d.diag);
+      else if (d.k === "bad") {
+        for (const name of new Set([...(d.name !== undefined ? [d.name] : []), ...d.binds])) {
+          if (!own.has(name)) own.set(name, d);
+          rejected.set(keyOf(m.file, name), d.diag);
+          rejectedTypes.set(keyOf(m.file, name), d.diag);
+        }
+      }
+    }
+    // Code outside the subset can give a function, or `Math`, another meaning than the one read here.
+    for (const d of m.decls) {
+      if (d.k !== "bad") continue;
+      for (const name of d.changes) {
+        const changed = own.get(name);
+        if (name === "Math" ? changed !== undefined : changed?.k !== "const" || !changed.hoisted) continue;
+        if (!changed) own.set(name, d);
+        rejected.set(keyOf(m.file, name), { code: "S0135", title: `\`${name}\` may be changed by code outside the verifiable subset`, at: d.at, label: "this code assigns to it, or passes it on", notes: [], help: [name === "Math" ? "use only `Math.name(...)` in this module" : `declare it as \`const ${name} = (...) => ...\`, which cannot be assigned to`] });
       }
     }
     scopes.set(m.file, { file: m.file, values: new Map(), types: new Map(), own, ownTypes });
@@ -245,13 +257,13 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (d.k !== "import") continue;
       const target = resolveImport(files, m.file, d.from, resolutions);
       if (target.k === "api") {
-        for (const n of d.names) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
+        for (const n of d.names) if (!n.typeOnly) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
         continue;
       }
       if (target.k !== "file") {
         const from = target.k === "unloaded" ? target.file : d.from;
         for (const n of d.names) {
-          values.set(n.as, { k: "foreign", from });
+          if (!n.typeOnly) values.set(n.as, { k: "foreign", from });
           types.set(n.as, { k: "foreign", from });
         }
         if (d.star) values.set(d.star, { k: "foreign", from });
@@ -263,10 +275,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const value = other.own.get(n.name);
         const type = other.ownTypes.get(n.name);
         const exported = (x: Decl | undefined): boolean => x !== undefined && (x.k === "bad" || ((x.k === "const" || x.k === "type") && x.exported));
-        if (exported(value)) values.set(n.as, { k: "def", key: keyOf(target.file, n.name) });
+        if (exported(value) && !n.typeOnly) values.set(n.as, { k: "def", key: keyOf(target.file, n.name) });
         if (exported(type)) types.set(n.as, { k: "alias", file: target.file, name: n.name });
         if (!exported(value) && !exported(type)) {
-          values.set(n.as, { k: "missing", from: d.from, name: n.name });
+          if (!n.typeOnly) values.set(n.as, { k: "missing", from: d.from, name: n.name });
           types.set(n.as, { k: "missing", from: d.from, name: n.name });
         }
       }
@@ -316,6 +328,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (tvars.has(te.name)) return { k: "tvar", name: te.name };
         const binding = scope.types.get(te.name);
         if (!binding) {
+          const hidden = te.name === "Array" || te.name === "ReadonlyArray" ? rejectedTypes.get(keyOf(file, te.name)) : undefined;
+          if (hidden) throw new Reject(hidden);
           switch (te.name) {
             case "bigint":
               return tInt;
@@ -356,6 +370,27 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const body = resolveType(binding.file, alias.type, new Set(alias.tparams), depth + 1);
         return substType(body, new Map(alias.tparams.map((n, i) => [n, args[i]!] as const)));
       }
+    }
+  };
+
+  /** Can a value of this type be changed in place by code that TypeScript accepts? */
+  const isMutable = (file: string, t: TypeExpr, seen: ReadonlySet<string> = new Set()): boolean => {
+    switch (t.k) {
+      case "array":
+        return !t.readonly || isMutable(file, t.elem, seen);
+      case "object":
+        return t.fields.some((f) => !f.readonly || isMutable(file, f.type, seen));
+      case "union":
+        return t.members.some((m) => isMutable(file, m, seen));
+      case "name": {
+        if (t.args.some((a) => isMutable(file, a, seen))) return true;
+        const target = aliasFor(file, t.name);
+        if (!target) return t.name === "Array";
+        const key = keyOf(target.file, target.decl.name);
+        return !seen.has(key) && isMutable(target.file, target.decl.type, new Set([...seen, key]));
+      }
+      default:
+        return false;
     }
   };
 
@@ -495,6 +530,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             ]);
           const decl = type.k === "data" && type.name !== LIST ? declOf(type) : undefined;
           if (!decl || type.k !== "data") return reject("S0116", subject.obj.at, `\`${path}\` is not a tagged union`, "only tagged unions have a `tag`");
+          if (decl.ctors.some((c) => c.tag === "")) return reject("S0116", subject.at, `\`${path}\` has no field \`tag\``);
           if (!decl.ctors.some((c) => c.tag === literal.v))
             return reject("S0116", literal.at, `"${literal.v}" is not a tag of this union`, `the tags are ${decl.ctors.map((c) => `"${c.tag}"`).join(", ")}`);
           return { path, type, tag: literal.v, negate: e.op === "!==", at: e.at };
@@ -625,7 +661,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const fieldAccess = (e: Expr & { k: "member" }, sc: Scope): Term => {
       const base = place(e.obj, sc);
       if (base === null) {
-        if (e.obj.k === "id" && EFFECTS.has(e.obj.name) && !sc.has(e.obj.name)) return expr(e.obj, sc);
+        if (e.obj.k === "id" && EFFECTS.has(e.obj.name) && !sc.has(e.obj.name) && !scope.values.has(e.obj.name)) return expr(e.obj, sc);
         return reject("S0116", e.obj.at, "fields can only be read from a named value", "the value must be a parameter, a `const`, or a field of one", [
           "bind it first: `const value: T = ...;` then read `value.field`",
         ]);
@@ -820,14 +856,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               return reject("S0116", e.at, "`slice` is read before the array is known to be non-empty", "only `xs.slice(1)` is supported, in the branch where `xs.length === 0` is false", [
                 "write `xs.length === 0 ? ... : ... xs.slice(1) ...`",
               ]);
-            if (e.fn.obj.k === "id" && !sc.has(e.fn.obj.name) && !scope.values.has(e.fn.obj.name)) return expr(e.fn.obj, sc);
-            return reject("S0110", e.at, `the method \`${m}\` is outside the verifiable subset`, "methods are not defined in the calculus", [METHOD_HELP[m] ?? "call a function declared in a verified module instead"]);
+            // An unknown name or a global: the error is about that. `NaN` and `Infinity` are values, with methods like any other.
+            if (e.fn.obj.k === "id" && !sc.has(e.fn.obj.name) && !scope.values.has(e.fn.obj.name)) expr(e.fn.obj, sc);
+            return reject("S0110", e.at, `the method \`${m}\` is outside the verifiable subset`, "methods are not defined in the calculus", [(Object.hasOwn(METHOD_HELP, m) ? METHOD_HELP[m] : undefined) ?? "call a function declared in a verified module instead"]);
           }
           return { k: "app", fn: expr(e.fn, sc), args: e.args.map((a) => expr(a, sc)), at: e.at };
         }
         case "object": {
           const tagProp = e.props.find((p) => p.name === "tag");
           if (tagProp && tagProp.value.k !== "str") return reject("S0118", tagProp.at, "the `tag` of a value must be a string literal", "the case must be known where the value is built");
+          if (tagProp?.value.k === "str" && !isTag(tagProp.value.v)) return reject("S0118", tagProp.at, `the tag "${tagProp.value.v}" is not a name`);
           const seen = new Set<string>();
           for (const p of e.props) {
             if (seen.has(p.name)) reject("S0118", p.at, `the field \`${p.name}\` is given twice`);
@@ -894,6 +932,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const params = e.params.map((p) => {
         if (p.pattern) return reject("S0121", p.at, "destructuring parameters are outside the verifiable subset", "name the value and read its fields");
         if (!p.type) return reject("S0115", p.at, `the parameter \`${p.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`${p.name}: T\``]);
+        if (e.params.some((other) => other !== p && other.name === p.name)) return reject("S0133", p.at, `two parameters are called \`${p.name}\``, "JavaScript does not allow it", ["choose another name"]);
         const type = resolveType(file, p.type, tvars);
         inner = bind(inner, p.name, { type });
         return { name: p.name, type };
@@ -1027,6 +1066,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           continue;
         }
         if (!d.type) reject("S0115", d.nameAt, `the constant \`${d.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`const ${d.name}: T = ...\``]);
+        if (isMutable(m.file, d.type!))
+          reject("S0136", d.nameAt, `the constant \`${d.name}\` has a type that can be changed`, "other code could change the value in place", ["write `readonly` before every field and array in its type: `readonly T[]`, `{ readonly field: T }`"]);
         defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: E.expr(d.init, new Map()), at: d.nameAt });
       } catch (e) {
         if (!(e instanceof Reject)) throw e;

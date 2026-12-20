@@ -135,6 +135,90 @@ export const s: string = "a\\\u2028b";
 export const target = law((y: bigint): boolean => s === "a\\u2028b");
 export const p = prove(target, (y) => refl);`,
 
+  "a constant has the name of a global with effects": `
+export type P = { readonly a: bigint; readonly b: bigint };
+export const document: P = { a: 1n, b: 2n };
+export const target = law((x: bigint): boolean => eq(document.a, document.b));
+export const p = prove(target, (x) => refl);`,
+  "a method of `Infinity` is dropped": `
+export const z: number = Infinity.constructor();
+export const target = law((x: bigint): boolean => z === Infinity);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared next to another name": `
+const unused = 0, Math = { floor: (x: number): number => x + 1 };
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared by a pattern": `
+const { Math } = { Math: { floor: (x: number): number => x + 1 } };
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared by a `var` in a block": `
+{ var Math: any = { floor: (x: number): number => x + 1 }; }
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Infinity` is declared by a pattern": `
+export const f = (x: bigint): number => Infinity;
+const { Infinity } = { Infinity: 7 };
+export const target = law((x: bigint): boolean => f(x) === 1 / 0);
+export const p = prove(target, (x) => refl);`,
+  "`Math.floor` is replaced": `
+Math.floor = (x: number): number => x + 1;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is changed under another type": `
+(Math as any).floor = (x: number): number => x + 1;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "a function is assigned to": `
+export function f(x: bigint): bigint { return x; }
+f = (x: bigint): bigint => x + 1n;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a constant array grows": `
+export const isEmpty = (ys: readonly bigint[]): boolean => ys.length === 0;
+export const xs: bigint[] = [];
+xs.push(2n);
+export const target = law((x: bigint): boolean => isEmpty(xs));
+export const p = prove(target, (x) => refl);`,
+  "a field of a constant is assigned to": `
+export type Cell = { x: bigint };
+export const r: Cell = { x: 1n };
+r.x = 2n;
+export const get = (c: Cell): bigint => c.x;
+export const target = law((x: bigint): boolean => get(r) === 1n);
+export const p = prove(target, (x) => refl);`,
+  "a name is declared twice": `
+export const f = (x: bigint): bigint => x + 1n;
+export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a law is declared twice": `
+export const target = law((x: bigint): boolean => x === x + 1n);
+export const target = law((x: bigint): boolean => x === x);
+export const p = prove(target, (x) => refl);`,
+  "two parameters of an inner function share a name": `
+export const target = law((x: bigint): boolean => ((m: bigint, m: bigint): bigint => m)(x, x + 1n) === x + 1n);
+export const p = prove(target, (x) => refl);`,
+  "`this` is counted as a parameter": `
+export function f(this: bigint, x: bigint): bigint { return x; }
+export const target = law((x: bigint): boolean => f(1n, 2n) === 2n);
+export const p = prove(target, (x) => refl);`,
+  "a record without a tag has the empty tag": `
+export type P = { readonly x: bigint };
+export const f = (p: P): boolean => p.tag === "";
+export const target = law((p: P): boolean => f(p));
+export const p = prove(target, (p) => refl);`,
+  "an empty tag is no tag": `
+export type P = { readonly x: bigint };
+export const same = (a: P, b: P): boolean => eq(a, b);
+export const target = law((x: bigint): boolean => same({ tag: "", x }, { x }));
+export const p = prove(target, (x) => refl);`,
+  "two comparisons are a call with type arguments": `
+export const both = (a: boolean, b: boolean): boolean => a && b;
+export const f = (a: bigint, b: bigint, c: bigint, d: bigint): boolean => both(a < b, c > (d));
+export const target = law((x: bigint): boolean => f(1n, 2n, 4n, 3n));
+export const p = prove(target, (x) => refl);`,
+
   "a type parameter is read as the alias of the same name": `
 export type T = { readonly tag: "a" } | { readonly tag: "b" };
 export type Opt<T> = T | { readonly tag: "none" };
@@ -215,6 +299,14 @@ for (const [name, source] of Object.entries(refused))
     expect(r.diagnostics.map((d) => d.code)).toContain("S0002");
     expect(r.ok).toBe(false);
   });
+
+test("a type-only import names no value", () => {
+  const src = `${HEAD}import type { Infinity } from "./o.ts";
+export const target = law((x: bigint): boolean => Infinity === 1);
+export const p = prove(target, (x) => refl);`;
+  const r = check(new Map([["m.ts", src], ["o.ts", "export const Infinity: number = 1;"], ["nocap-ts.ts", api]]));
+  expect(r.verdicts.map((x) => x.status)).toEqual(["refuted"]);
+});
 
 test("a line for the shell does not open a comment", () => {
   const r = check(new Map([["m.ts", `#! /*\n${HEAD}${hidden("", "//").replace("*/ ;", `*/ ; ${HEAD.slice(0, HEAD.indexOf("\n"))}`)}`], ["nocap-ts.ts", api]]));

@@ -5,9 +5,9 @@ import type { Span } from "../kernel/term.ts";
 
 export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
-  | { readonly k: "array"; readonly elem: TypeExpr; readonly at: Span }
+  | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
-  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "union"; readonly members: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "strlit"; readonly value: string; readonly at: Span };
 
@@ -49,11 +49,16 @@ export type Stmt =
     };
 
 export type Decl =
-  | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string }[]; readonly star?: string; readonly at: Span }
+  /** A `typeOnly` name is gone at run time, so it names no value. */
+  | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string; readonly typeOnly: boolean }[]; readonly star?: string; readonly at: Span }
   | { readonly k: "type"; readonly name: string; readonly tparams: readonly string[]; readonly type: TypeExpr; readonly exported: boolean; readonly at: Span }
-  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; readonly at: Span; readonly nameAt: Span }
-  /** A declaration outside the subset. It can be skipped unless a law mentions it. */
-  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly diag: Diagnostic; readonly at: Span };
+  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; /** Declared with `function`: it exists before the module runs, and can be assigned to. */ readonly hoisted: boolean; readonly at: Span; readonly nameAt: Span }
+  /**
+   * A declaration outside the subset. It can be skipped unless a law mentions
+   * it. `binds` are all the names it may declare, and `changes` the names
+   * declared elsewhere that it may give another meaning.
+   */
+  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
 
 export type Module = {
   readonly file: string;
