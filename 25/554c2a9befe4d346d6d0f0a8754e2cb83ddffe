@@ -1,0 +1,52 @@
+src/syntax/sets.ts
+  s_76e9218a6ba5d3::t_c45352f4d7cb95 27-30,40
+tests/invalid/loop-arrow.ts
+  s_76e9218a6ba5d3::t_455ec121a574a1 1-11
+src/diag/problems.ts
+  s_76e9218a6ba5d3::t_99aff785f114e4 106
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_9b943a7096df5e 4
+tests/invalid/loop-growing.ts
+  s_76e9218a6ba5d3::t_455ec121a574a1 1-10
+src/syntax/ast.ts
+  s_76e9218a6ba5d3::t_a3587a6d424163 83-87
+tests/refute/ordinary.test.ts
+  s_76e9218a6ba5d3::t_4c6f6d2db8a0d5 146,162-176,240
+tests/invalid/loop-parameter.ts
+  s_76e9218a6ba5d3::t_455ec121a574a1 1-14
+tests/invalid/loop-recursion.ts
+  s_76e9218a6ba5d3::t_455ec121a574a1 1-9
+tests/valid/loops.ts
+  s_76e9218a6ba5d3::t_505e5107c912d2 1-56
+src/syntax/parser.ts
+  s_76e9218a6ba5d3::t_a3587a6d424163 752-764,766,769-776,794-798
+  s_76e9218a6ba5d3::t_9b943a7096df5e 765
+tests/check/opaque.test.ts
+  s_76e9218a6ba5d3::t_9b943a7096df5e 151
+tests/invalid/loop-alias.ts
+  s_76e9218a6ba5d3::t_455ec121a574a1 1-11
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_98606c025761e9 100-111,158
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_5492eaf82caa74 495-496,1296,3107-3240,3248,3250-3264,3272-3280,3295-3296
+  s_76e9218a6ba5d3::t_b41030880a9595 154,302-427
+  s_76e9218a6ba5d3::t_ac07dce4fc8a38 428
+tests/syntax/frontend.test.ts
+  s_76e9218a6ba5d3::t_9b943a7096df5e 42-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "25554c2a9befe4d346d6d0f0a8754e2cb83ddffe",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
