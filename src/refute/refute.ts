@@ -3,8 +3,8 @@
 // evaluate the statement. The order is fixed and nothing is random, so the
 // same law always yields the same counterexample.
 
-import { OutOfFuel, normalizer } from "../kernel/norm.ts";
-import { CONS, LIST, NIL, dataOf, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
+import { gaveUp, normalizer } from "../kernel/norm.ts";
+import { CONS, LIST, NIL, dataOf, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 
 /** Evaluation steps for one instance, and for the whole search of one law. */
@@ -103,7 +103,8 @@ export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
       const env = new Map<string, Term>();
       try {
         const args = combo.map((value) => n.norm(value));
-        const id = args.map((a) => JSON.stringify(a, (_, x) => (typeof x === "bigint" ? `${x}n` : x))).join("|");
+        // `JSON.stringify` would take `-0` for `0`, and `NaN` for `Infinity`.
+        const id = args.map((a) => termKey(a)).join("|");
         if (seen.has(id)) continue;
         seen.add(id);
         tried++;
@@ -111,7 +112,7 @@ export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
         const result = n.norm(law.body, env);
         if (result.k === "bool" && !result.v) return { values: law.params.map((p, i) => [p.name, args[i]!] as const) };
       } catch (e) {
-        if (!(e instanceof OutOfFuel)) throw e;
+        if (!gaveUp(e)) throw e;
       } finally {
         spent += INSTANCE_FUEL - Math.max(0, budget.fuel);
       }

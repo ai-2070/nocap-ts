@@ -77,6 +77,7 @@ effects it asks for as values; the shell performs them.
 - A hostile command line: whoever chooses the files and flags chooses what is
   checked. Run the final check somewhere the author of the change cannot alter.
 - Hostile code outside the subset, hostile dependencies, or a compromised Bun.
+  Assigning to a function or to `Math` is noticed only within the same module.
 - Laws that were weakened. Compare reports with `--against`, and review
   changes to the laws file.
 
@@ -99,6 +100,12 @@ effects it asks for as values; the shell performs them.
 ## Known limits
 
 - Nothing symbolic is provable about `number` beyond case analysis.
+- A type means exactly the fields it declares. TypeScript also accepts a value
+  with more fields, if it is not written as a literal in place. A law says
+  nothing about such a value: `eq`, for one, compares all the fields there are.
+- A law over a function parameter holds for functions that always give the same
+  answer to the same argument, as verified ones do. It says nothing about a
+  function that reads the clock or counts its calls.
 - Recursion must shrink one parameter on every call; laws may not prove each
   other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.

@@ -2,7 +2,7 @@
 // failures; nothing here reads a clock, a file or a cache.
 
 import { KernelFail, failure, type Failure } from "./fail.ts";
-import { FUEL, OutOfFuel, type Budget } from "./norm.ts";
+import { FUEL, gaveUp, type Budget } from "./norm.ts";
 import { initialCtx, runProof, type Proof, type ProofEnv, type ProofFailure, type ProofResult } from "./proof.ts";
 import { show, shortName } from "./show.ts";
 import { checkTermination, decreasing } from "./terminate.ts";
@@ -15,7 +15,7 @@ const guard = (run: () => void): Failure | null => {
     return null;
   } catch (e) {
     if (e instanceof KernelFail) return e.failure;
-    if (e instanceof OutOfFuel) return failure("P0900", undefined, "evaluation ran out of fuel");
+    if (gaveUp(e)) return failure("P0900", undefined, "evaluation ran out of fuel");
     throw e;
   }
 };

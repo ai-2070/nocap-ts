@@ -81,3 +81,56 @@ test("a declaration outside the subset does not disturb its neighbours", () => {
   expect(names(e.prog.defs)).toEqual(["alsoGood", "good"]);
   expect(names(e.rejected)).toEqual(["Thing", "bump", "counter"]);
 });
+
+test("code outside the subset only takes away the names it may declare or change", () => {
+  const e = fromText({
+    "m.ts": [
+      "const a = Math.random(), { b, c: [d] } = load(), e = 1;",
+      "let total = 0, limit = Infinity;",
+      "function tick() { total += Math.floor(total); other = 1; }",
+      "toString();",
+      "export function f(x: number): number { return Math.floor(x); }",
+      "export const g = (x: number): number => Math.min(x, Infinity);",
+      "export const h = (a: bigint, b: bigint): boolean => a < b ? b > (a) : b > a;",
+    ].join("\n"),
+  });
+  expect(names(e.prog.defs)).toEqual(["f", "g", "h"]);
+  expect(names(e.rejected)).toEqual(["a", "b", "c", "d", "e", "limit", "tick", "total"]);
+});
+
+test("a constant may read what has run before it", () => {
+  const e = fromText({
+    "a.ts": 'import { b, g } from "./b.ts";\nexport const c: bigint = f(b) + g(1n);\nexport function f(x: bigint): bigint { return x; }\nexport const later = (): bigint => last;\nexport const last: bigint = 1n;',
+    "b.ts": 'import type { T } from "./a.ts";\nexport const b: bigint = 1n;\nexport const g = (x: bigint): bigint => x;',
+    // Functions may call across a circle of imports, as long as no constant needs them while the modules load.
+    "x.ts": 'import { y } from "./y.ts";\nexport const x = (n: bigint): bigint => y(n);',
+    "y.ts": 'import { one } from "./z.ts";\nimport { x } from "./x.ts";\nexport const two: bigint = one + one;\nexport const y = (n: bigint): bigint => n + two;',
+    "z.ts": "export const one: bigint = 1n;",
+  });
+  expect([...e.rejected]).toEqual([]);
+});
+
+test("a definition that is rejected is not in the program", () => {
+  const e = fromText({
+    "m.ts": `export function f(x: bigint): bigint { return x; }
+f = (x: bigint): bigint => x + 1n;
+export const c: bigint = d;
+export const d: bigint = 1n;
+export const pt: readonly bigint[] = [1n];
+(pt as any)[0] = 2n;
+`,
+  });
+  expect(names(e.rejected)).toEqual(["c", "f", "pt"]);
+  expect(names(e.prog.defs)).toEqual(["d"]);
+});
+
+test("the labels of one body may include `default`, and a case may be a block", () => {
+  const sources = [
+    'switch (n.tag) { default: case "zero": return 1n; }',
+    'switch (n.tag) { case "zero": default: return 1n; }',
+    'switch (n.tag) { default: return 1n; case "zero": return 0n; }',
+    'switch (n.tag) { case "zero": { const a: bigint = 1n; return a; } case "succ": { const a: bigint = 2n; return a; } }',
+    'switch (n.tag) { case "zero": return 0n; default: } return 1n;',
+  ];
+  expect(sources.map((body) => gate(`export const f = (n: Nat): bigint => { ${body} };`))).toEqual(sources.map(() => "ok"));
+});

@@ -4,12 +4,14 @@
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import { EFFECTS } from "./elaborate.ts";
-import { lex } from "./lexer.ts";
+import { flatten, lex } from "./lexer.ts";
 
-const IMPURE_MODULE = /^(node:|bun:|bun$)/;
+/** Further globals whose result depends on more than the arguments, or that run text as code. */
+const AMBIENT = new Set([...EFFECTS, "eval", "Function", "Intl", "Temporal"]);
+const AMBIENT_METHODS = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString", "localeCompare"]);
 
 export const effectsIn = (file: string, text: string): readonly Diagnostic[] => {
-  const toks = lex(text);
+  const toks = flatten(lex(file, text));
   const out: Diagnostic[] = [];
   const flag = (i: number, what: string): void => {
     const t = toks[i]!;
@@ -18,14 +20,21 @@ export const effectsIn = (file: string, text: string): readonly Diagnostic[] => 
   toks.forEach((t, i) => {
     const prev = toks[i - 1];
     const next = toks[i + 1];
-    if (t.kind === "id") {
-      const property = prev?.kind === "punct" && (prev.text === "." || prev.text === "?.");
-      const key = next?.kind === "punct" && next.text === ":" && prev?.kind === "punct" && (prev.text === "{" || prev.text === ",");
-      if (EFFECTS.has(t.text) && !property && !key) flag(i, `\`${t.text}\``);
-      if (t.text === "Math" && next?.text === "." && toks[i + 2]?.text === "random") flag(i, "`Math.random`");
-      if (t.text === "import" && next?.kind === "punct" && next.text === "(") flag(i, "a dynamic `import`");
-      if (t.text === "from" && next?.kind === "str" && IMPURE_MODULE.test(next.value)) flag(i + 1, `the module \`${next.value}\``);
+    const is = (x: typeof t | undefined, ...texts: string[]): boolean => x?.kind === "punct" && texts.includes(x.text);
+    if (t.kind !== "id") return;
+    const property = is(prev, ".", "?.");
+    const key = is(next, ":") && is(prev, "{", ",");
+    if (AMBIENT.has(t.text) && !property && !key) flag(i, `\`${t.text}\``);
+    if (AMBIENT_METHODS.has(t.text) && property) flag(i, `\`${t.text}\``);
+    if (t.text === "Math" && !property && !key) {
+      if (is(next, ".") && toks[i + 2]?.text === "random") flag(i, "`Math.random`");
+      // `Math["random"]`, or `random` taken out of it: any use but `Math.name`.
+      else if (!is(next, ".")) flag(i, "`Math` as a value");
     }
+    if (t.text === "import" && is(next, "(")) flag(i, "a dynamic `import`");
+    if (t.text === "import" && is(next, ".")) flag(i, "`import.meta`");
+    // A pure module imports only its neighbours. A package, or a module of the runtime, may do anything.
+    if ((t.text === "from" || t.text === "import") && next?.kind === "str" && !property && !/^\.\.?\//.test(next.value)) flag(i + 1, `the module \`${next.value}\``);
   });
   return out;
 };

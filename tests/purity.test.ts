@@ -33,4 +33,10 @@ test("the scan does find effects where they are", () => {
     "`Date` has effects",
     "`Math.random` has effects",
   ]);
+  for (const source of [
+    "const s = `${Date.now()}`;", 'const r = Math["random"]();', "const { random } = Math;", 'import fs from "fs";', 'import "node:fs";', 'export * from "node:fs";',
+    'eval("1");', 'new Function("return 1");', "const u = import.meta.url;", "new Intl.NumberFormat();", "(1).toLocaleString();", 'const m = import("./x.ts");',
+  ])
+    expect([source, effectsIn("x.ts", source).length]).toEqual([source, 1]);
+  expect(effectsIn("x.ts", 'import { a } from "./a.ts";\nconst b = Math.floor(a.random);\nconst from = "fs";')).toEqual([]);
 });

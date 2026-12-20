@@ -7,7 +7,7 @@
 // Evaluation is bounded by fuel, never by time, so the result depends on the
 // input alone.
 
-import { FALSE, LIST_DECL, TRUE, contains, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
+import { FALSE, LIST_DECL, TRUE, childrenOf, contains, isValue, sortFields, termKey, v, type PrimOp, type Program, type Term } from "./term.ts";
 
 /** Steps allowed for checking one law. Part of the calculus. */
 export const FUEL = 2_000_000;
@@ -16,6 +16,46 @@ export class Stuck {
   constructor(readonly blocker: Term) {}
 }
 export class OutOfFuel {}
+
+/**
+ * Did evaluation give up, rather than fail? Either it ran out of steps, or the
+ * term is nested deeper than the host's stack, which is a `RangeError`.
+ */
+export const gaveUp = (e: unknown): boolean => e instanceof OutOfFuel || e instanceof RangeError;
+
+/**
+ * The largest bigint (by absolute value) and the longest string evaluation
+ * builds. Steps alone do not bound the work: squaring doubles the length of a
+ * number each time.
+ */
+const MAX_INT = 1n << 65_536n;
+const MAX_TEXT = 65_536;
+
+/**
+ * The largest term that a name may stand for, counted as it would be printed.
+ * A name used twice shares its value, so `{ l: a, r: a }` again and again is
+ * cheap to build, but comparing it takes as long as printing it.
+ */
+const MAX_SIZE = 100_000;
+
+const sizes = new WeakMap<Term, number>();
+const sizeOf = (t: Term): number => {
+  const known = sizes.get(t);
+  if (known !== undefined) return known;
+  let size = 1;
+  for (const child of childrenOf(t)) size += sizeOf(child);
+  sizes.set(t, size);
+  return size;
+};
+const bounded = (t: Term): Term => {
+  if (sizeOf(t) > MAX_SIZE) throw new OutOfFuel();
+  return t;
+};
+
+const int = (value: bigint): Term => {
+  if (value > MAX_INT || value < -MAX_INT) throw new OutOfFuel();
+  return { k: "int", v: value };
+};
 
 export type Rules = ReadonlyMap<string, Term>;
 export type Budget = { fuel: number };
@@ -192,13 +232,13 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
     const ints = a?.k === "int" && (b === undefined || b.k === "int");
     switch (op) {
       case "add":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v + (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v + (b as { v: bigint }).v);
         break;
       case "sub":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v - (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v - (b as { v: bigint }).v);
         break;
       case "mul":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v * (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v * (b as { v: bigint }).v);
         break;
       case "neg":
         if (ints) return { k: "int", v: -(a as { v: bigint }).v };
@@ -210,7 +250,10 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
         if (ints) return (a as { v: bigint }).v <= (b as { v: bigint }).v ? TRUE : FALSE;
         break;
       case "concat":
-        if (a?.k === "str" && b?.k === "str") return { k: "str", v: a.v + b.v };
+        if (a?.k === "str" && b?.k === "str") {
+          if (a.v.length + b.v.length > MAX_TEXT) throw new OutOfFuel();
+          return { k: "str", v: a.v + b.v };
+        }
         break;
       case "not":
         return not(a!);
@@ -230,14 +273,14 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
   const apply = (fn: Term, args: readonly Term[], unfolding: boolean): Term => {
     if (fn.k === "lam" && fn.params.length === args.length) {
       const env = new Map<string, Term>();
-      fn.params.forEach((p, i) => env.set(p.name, args[i]!));
+      fn.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
       return norm(fn.body, env, unfolding);
     }
     if (fn.k === "ref") {
       const def = prog.defs.get(fn.name);
       if (def && def.params !== null && def.params.length === args.length) {
         const env = new Map<string, Term>();
-        def.params.forEach((p, i) => env.set(p.name, args[i]!));
+        def.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
         try {
           return norm(def.body, env, true);
         } catch (e) {
@@ -278,7 +321,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
       }
       case "let": {
         const inner = new Map(env);
-        inner.set(t.name, norm(t.value, env, unfolding));
+        inner.set(t.name, bounded(norm(t.value, env, unfolding)));
         return norm(t.body, inner, unfolding);
       }
       case "if": {

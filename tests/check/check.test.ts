@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { CALCULUS_ID } from "../../src/calculus-id.ts";
+import { apiIdOf } from "../../src/syntax/api.ts";
+import { API_ID, CALCULUS_ID } from "../../src/calculus-id.ts";
 import { check, renderReport } from "../../src/check.ts";
 import { sha256Hex } from "../../src/claim/sha256.ts";
 import { calculusFiles, calculusIdOf } from "../../scripts/calculus-files.ts";
@@ -129,8 +130,42 @@ test("claims: formatting and names do not move them, meaning and rules do", () =
   expect(check(project(), { calculusId: "another-calculus" }).verdicts[0]!.claim).not.toBe(base);
 });
 
+test("no law goes unnoticed, however it is written", () => {
+  const FALSE = "((x: bigint): boolean => x === x + 1n)";
+  const sources: Record<string, string> = {
+    "after a type on a line without a semicolon": `type Ys = Array<bigint>\nexport const bad = law${FALSE}`,
+    "after an annotated name": `declare const ys: Array<bigint>\nexport const bad = law${FALSE}`,
+    let: `export let bad = law${FALSE};`,
+    default: `export default law${FALSE};`,
+    "in an object": `export const all = { bad: law${FALSE} };`,
+    "with type arguments": `export const bad = law<[bigint]>${FALSE};`,
+    "through the namespace": `export const bad = api.law${FALSE};`,
+    "from a function": `const make = () => law${FALSE};\nexport const bad = make();`,
+    "as a statement": `law${FALSE};`,
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    const r = check(project({ "laws.ts": `import * as api from "./nocap-ts.ts";\n${LAWS}${source}\n` }));
+    expect([name, r.ok, r.verdicts.map((x) => x.status)]).toEqual([name, false, ["proved", name === "through the namespace" || name.startsWith("after") ? "refuted" : "unsupported"]]);
+  }
+});
+
+test("laws and proofs can be written through the namespace", () => {
+  const src = `import * as n from "./nocap-ts.ts";
+export const l = n.law((b: boolean): boolean => n.implies(b, b));
+export const p = n.prove(l, (b) => n.cases(b, { true: () => n.refl, false: () => n.refl }));
+`;
+  expect(only(project({ "laws.ts": src, "proofs.ts": "" })).status).toBe("proved");
+});
+
+test("a proof that is not read is reported", () => {
+  const r = check(project({ "laws.ts": LAWS, "more.ts": 'import { prove } from "./nocap-ts.ts";\nexport let p = prove(1, 2);\n' }));
+  expect(r.ok).toBe(false);
+  expect(r.diagnostics.map((d) => d.code)).toEqual(["L0114"]);
+});
+
 test("the calculus id is the content hash of the calculus", async () => {
   expect(calculusIdOf(await calculusFiles())).toBe(CALCULUS_ID);
+  expect(apiIdOf(await Bun.file("lib/nocap-ts.ts").text())).toBe(API_ID);
 });
 
 test("sha256 matches Bun's", () => {

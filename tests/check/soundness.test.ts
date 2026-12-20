@@ -11,6 +11,14 @@ const HEAD = `import { absurd, eq, have, implies, law, prove, refl, rewrite, cas
 export type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
 `;
 
+/** Bun runs the first `f`. A lexer that lets `opener` open a comment sees only the second. */
+const hidden = (opener: string, end: string): string => `
+${opener}
+export const f = (x: bigint): bigint => x + 1n;
+${end} */ ; export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`;
+
 // Guarding with a large literal hides the counterexample from the search, so the kernel is on its own.
 const attacks: Record<string, string> = {
   "a renamed binder captures a generated name": `
@@ -104,6 +112,166 @@ export const p = prove(target, (x) => refl);`,
 export const f = (xs: readonly bigint[]): bigint => xs.length === 0 ? 0n : xs.head;
 export const target = law((x: bigint): boolean => f([x]) === x);
 export const p = prove(target, (x) => refl);`,
+
+  "a template literal hides a comment": hidden('export const note = `${"}`/*"}`;', "//"),
+  "a regular expression after `if (...)` opens a comment": hidden('if (false) /a\\/*b/.test("");', "//"),
+  "a division is read as a regular expression": `
+export const f = (x: bigint): bigint => x + 1n;
+const of: number = 4;
+const y = of / 1 /*
+;export const f = (x: bigint): bigint => x;
+*/ ;/x/;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a string goes on after a backslash and CRLF": `
+export const f = (x: bigint): bigint => x + 1n;
+export const s: string = "a\\\r\nb"; /*
+;export const f = (x: bigint): bigint => x;
+// */
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a string goes on after a backslash and U+2028": `
+export const s: string = "a\\\u2028b";
+export const target = law((y: bigint): boolean => s === "a\\u2028b");
+export const p = prove(target, (y) => refl);`,
+
+  "a constant has the name of a global with effects": `
+export type P = { readonly a: bigint; readonly b: bigint };
+export const document: P = { a: 1n, b: 2n };
+export const target = law((x: bigint): boolean => eq(document.a, document.b));
+export const p = prove(target, (x) => refl);`,
+  "a method of `Infinity` is dropped": `
+export const z: number = Infinity.constructor();
+export const target = law((x: bigint): boolean => z === Infinity);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared next to another name": `
+const unused = 0, Math = { floor: (x: number): number => x + 1 };
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared by a pattern": `
+const { Math } = { Math: { floor: (x: number): number => x + 1 } };
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is declared by a `var` in a block": `
+{ var Math: any = { floor: (x: number): number => x + 1 }; }
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Infinity` is declared by a pattern": `
+export const f = (x: bigint): number => Infinity;
+const { Infinity } = { Infinity: 7 };
+export const target = law((x: bigint): boolean => f(x) === 1 / 0);
+export const p = prove(target, (x) => refl);`,
+  "`Math.floor` is replaced": `
+Math.floor = (x: number): number => x + 1;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math.floor` is replaced inside a template literal": `
+const note = \`\${(Math.floor = (x: number): number => x + 1)}\`;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "`Math` is changed under another type": `
+(Math as any).floor = (x: number): number => x + 1;
+export const target = law((x: bigint): boolean => Math.floor(1.5) === 1);
+export const p = prove(target, (x) => refl);`,
+  "a constant is changed under another type": `
+export type P = { readonly x: bigint };
+export const pt: P = { x: 1n };
+export const getx = (p: P): bigint => p.x;
+(pt as any).x = 2n;
+export const target = law((x: bigint): boolean => getx(pt) === 1n);
+export const p = prove(target, (x) => refl);`,
+  "a function is assigned to under another type": `
+export function f(x: bigint): bigint { return x; }
+(f as any) = (x: bigint): bigint => x + 1n;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a function is assigned to": `
+export function f(x: bigint): bigint { return x; }
+f = (x: bigint): bigint => x + 1n;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a constant array grows": `
+export const isEmpty = (ys: readonly bigint[]): boolean => ys.length === 0;
+export const xs: bigint[] = [];
+xs.push(2n);
+export const target = law((x: bigint): boolean => isEmpty(xs));
+export const p = prove(target, (x) => refl);`,
+  "a field of a constant is assigned to": `
+export type Cell = { x: bigint };
+export const r: Cell = { x: 1n };
+r.x = 2n;
+export const get = (c: Cell): bigint => c.x;
+export const target = law((x: bigint): boolean => get(r) === 1n);
+export const p = prove(target, (x) => refl);`,
+  "a name is declared twice": `
+export const f = (x: bigint): bigint => x + 1n;
+export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "a law is declared twice": `
+export const target = law((x: bigint): boolean => x === x + 1n);
+export const target = law((x: bigint): boolean => x === x);
+export const p = prove(target, (x) => refl);`,
+  "two parameters of an inner function share a name": `
+export const target = law((x: bigint): boolean => ((m: bigint, m: bigint): bigint => m)(x, x + 1n) === x + 1n);
+export const p = prove(target, (x) => refl);`,
+  "`this` is counted as a parameter": `
+export function f(this: bigint, x: bigint): bigint { return x; }
+export const target = law((x: bigint): boolean => f(1n, 2n) === 2n);
+export const p = prove(target, (x) => refl);`,
+  "a record without a tag has the empty tag": `
+export type P = { readonly x: bigint };
+export const f = (p: P): boolean => p.tag === "";
+export const target = law((p: P): boolean => f(p));
+export const p = prove(target, (p) => refl);`,
+  "an empty tag is no tag": `
+export type P = { readonly x: bigint };
+export const same = (a: P, b: P): boolean => eq(a, b);
+export const target = law((x: bigint): boolean => same({ tag: "", x }, { x }));
+export const p = prove(target, (x) => refl);`,
+  "two comparisons are a call with type arguments": `
+export const both = (a: boolean, b: boolean): boolean => a && b;
+export const f = (a: bigint, b: bigint, c: bigint, d: bigint): boolean => both(a < b, c > (d));
+export const target = law((x: bigint): boolean => f(1n, 2n, 4n, 3n));
+export const p = prove(target, (x) => refl);`,
+
+  "a type parameter is read as the alias of the same name": `
+export type T = { readonly tag: "a" } | { readonly tag: "b" };
+export type Opt<T> = T | { readonly tag: "none" };
+export type X = { readonly tag: "x"; readonly n: bigint };
+export const tagOf = (o: Opt<X>): string => o.tag;
+export const target = law((o: Opt<X>): boolean => tagOf(o) !== "x");
+export const p = prove(target, (o) => cases(o, { a: () => refl, b: () => refl, none: () => refl }));`,
+
+  "`implies` guards a recursive call": `
+export const f = (n: bigint): boolean => implies(0n < n, f(n - 1n));
+export const target = law((n: bigint): boolean => f(n));
+export const p = prove(target, (n) => cases(0n < n, { true: (h) => rewrite(target(n - 1n), refl), false: (h) => refl }));`,
+  "`implies` inside `implies` guards a recursive call": `
+export const f = (n: bigint): boolean => implies(0n < n, implies(n < 100n, f(n - 1n)));
+export const target = law((n: bigint): boolean => f(n));
+export const p = prove(target, (n) => cases(0n < n, { true: (h) => cases(n < 100n, { true: (h2) => rewrite(target(n - 1n), refl), false: (h2) => refl }), false: (h) => refl }));`,
+
+  "an empty `default` falls into the case after it": `
+export const f = (x: Nat): bigint => { switch (x.tag) { default: case "zero": return 1n; } return 2n; };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "succ", f(x) === 2n));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a `default` that ends early falls into the case after it": `
+export const f = (x: Nat, b: boolean): bigint => { switch (x.tag) { default: if (b) { return 0n; } case "zero": return 1n; } return 2n; };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "succ", f(x, false) === 2n));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a const is read after the block of its case": `
+export const f = (x: Nat): number => { switch (x.tag) { case "zero": { const Infinity: number = 1; } return Infinity; case "succ": return 0; } };
+export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "zero", f(x) === 1));
+export const p = prove(target, (x, k) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
+  "a const hides a global above it": `
+export const f = (x: bigint): number => { const a: number = Infinity; const Infinity: number = 1; return a; };
+export const target = law((x: bigint): boolean => f(x) === 1 / 0);
+export const p = prove(target, (x) => refl);`,
+  "two cases declare the same const": `
+export const f = (x: Nat): bigint => { switch (x.tag) { case "zero": const a: bigint = 1n; return a; case "succ": const a: bigint = 2n; return a; } };
+export const target = law((x: Nat): boolean => 0n < f(x));
+export const p = prove(target, (x) => cases(x, { zero: () => refl, succ: ({ pred }) => refl }));`,
 };
 
 const api = readFileSync("lib/nocap-ts.ts", "utf8");
@@ -118,6 +286,67 @@ for (const [name, source] of Object.entries(attacks))
     // Rejected by the kernel or the front end, not rescued by the counterexample search.
     expect(r.diagnostics.some((d) => d.code === "K0900")).toBe(false);
   });
+
+// Runtimes read these differently, or refuse them, so the whole file is refused.
+const refused: Record<string, string> = {
+  "an HTML-style comment": `
+export const f = (x: bigint): bigint => x + 1n;
+--> ; export const f = (x: bigint): bigint => x;
+export const target = law((x: bigint): boolean => f(x) === x);
+export const p = prove(target, (x) => refl);`,
+  "an octal literal": `
+export const n: number = 010;
+export const target = law((y: bigint): boolean => n === 10);
+export const p = prove(target, (y) => refl);`,
+  "an octal escape": `
+export const s: string = "\\101";
+export const target = law((y: bigint): boolean => s === "101");
+export const p = prove(target, (y) => refl);`,
+  "an escape that is not closed": `
+export const s: string = "\\u{41";
+export const target = law((y: bigint): boolean => true);
+export const p = prove(target, (y) => refl);`,
+};
+
+for (const [name, source] of Object.entries(refused))
+  test(`a file with ${name} is not read`, () => {
+    const r = check(new Map([["m.ts", HEAD + source], ["nocap-ts.ts", api]]));
+    expect(r.verdicts).toEqual([]);
+    expect(r.diagnostics.map((d) => d.code)).toContain("S0002");
+    expect(r.ok).toBe(false);
+  });
+
+// Each of these modules throws when it is loaded.
+const early: Record<string, Record<string, string>> = {
+  "declared further down": { "c.ts": "export const c: bigint = d + 1n;\nexport const d: bigint = 1n;" },
+  "declared further down and read by a function": { "c.ts": "export const f = (): bigint => d;\nexport const c: bigint = f() + 1n;\nexport const d: bigint = 1n;" },
+  "an arrow function further down": { "c.ts": "export const c: bigint = f(1n);\nexport const f = (x: bigint): bigint => x + 1n;" },
+  "in a module that imports this one": {
+    "c.ts": 'import { d } from "./d.ts";\nexport const e: bigint = 1n;\nexport const c: bigint = d + 1n;',
+    "d.ts": 'import { e } from "./c.ts";\nexport const d: bigint = e;',
+  },
+};
+for (const [name, files] of Object.entries(early))
+  test(`a constant reads one ${name}`, () => {
+    const src = `${HEAD}import { c } from "./c.ts";\nexport const target = law((x: bigint): boolean => c === 2n);\nexport const p = prove(target, (x) => refl);`;
+    const r = check(new Map([["m.ts", src], ["nocap-ts.ts", api], ...Object.entries(files)]));
+    expect(r.verdicts.map((x) => x.status)).toEqual(["unsupported"]);
+    expect(r.verdicts[0]!.diagnostics.map((d) => d.code)).toContain("S0137");
+  });
+
+test("a type-only import names no value", () => {
+  const src = `${HEAD}import type { Infinity } from "./o.ts";
+export const target = law((x: bigint): boolean => Infinity === 1);
+export const p = prove(target, (x) => refl);`;
+  const r = check(new Map([["m.ts", src], ["o.ts", "export const Infinity: number = 1;"], ["nocap-ts.ts", api]]));
+  expect(r.verdicts.map((x) => x.status)).toEqual(["refuted"]);
+});
+
+test("a line for the shell does not open a comment", () => {
+  const r = check(new Map([["m.ts", `#! /*\n${HEAD}${hidden("", "//").replace("*/ ;", `*/ ; ${HEAD.slice(0, HEAD.indexOf("\n"))}`)}`], ["nocap-ts.ts", api]]));
+  expect(r.verdicts.map((x) => x.status)).not.toContain("proved");
+  expect(r.ok).toBe(false);
+});
 
 const v = (name: string): Term => ({ k: "var", name });
 

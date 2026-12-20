@@ -11,7 +11,7 @@ type Current = Saved;
 const isSaved = (x: unknown): x is Saved => {
   if (typeof x !== "object" || x === null) return false;
   const r = x as { calculus?: { id?: unknown }; verdicts?: unknown };
-  return typeof r.calculus?.id === "string" && Array.isArray(r.verdicts) && r.verdicts.every((v) => typeof v?.law === "string" && typeof v?.status === "string");
+  return typeof r.calculus?.id === "string" && Array.isArray(r.verdicts) && r.verdicts.every((v) => typeof v?.law === "string" && typeof v?.status === "string" && (v.claim === undefined || typeof v.claim === "string"));
 };
 
 /** What a saved report claimed that the current one does not. */

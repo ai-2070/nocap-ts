@@ -17,7 +17,7 @@ the verifier checks; it is never run. This guide is the whole language.
 Import the surface from `nocap-ts` (in this repository: `lib/nocap-ts.ts`).
 Other modules are imported by relative path, or from a package that ships its
 TypeScript source, such as `nocap-ts/prelude/list.ts`. Every file reached this
-way is loaded. Import a name from the module that declares it: re-exports are
+way is loaded, and it is the file that Bun would run. Import a name from the module that declares it: re-exports are
 not followed.
 
 ## The verifiable subset
@@ -39,6 +39,9 @@ start with its name. Two members with the same tag cannot be joined.
 
 Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
 with every parameter and the return type annotated, and `const c: T = ...`.
+The type of a constant is `readonly` throughout, so that no other code can
+change it in place. It may only use what is declared above it, or in a module
+that does not import this one back. A name is declared once.
 Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
 
 Expressions: literals (`1n`, `1.5`, `"s"`, `true`), `+ - *` and `< <= > >=` on
@@ -63,7 +66,9 @@ Taking data apart:
 
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
-type that does), `implies(a, b)`, `concat(a, b)` joins strings.
+type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
+ordinary function: `b` is evaluated even when `a` is false, so `a` does not
+guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
 methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
@@ -116,7 +121,7 @@ its path is decided: `add(succ(p), y)` becomes `succ(add(p, y))`, but
 whatever a stuck call is waiting on.
 
 Goals are printed compactly: `succ(p)` is `{ tag: "succ", pred: p }`, `[h, ...t]`
-is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
+is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, and `implies(a, b)` is as written.
 
 ## Proof forms
 

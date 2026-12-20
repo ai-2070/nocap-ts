@@ -81,7 +81,9 @@ are not notarized; if macOS blocks one you downloaded in a browser, run
 `xattr -d com.apple.quarantine nocap-ts`.
 
 Law and proof files import from `"nocap-ts"`. The verifier understands that import
-by itself; add the package too if you want your editor to type-check them.
+by itself; add the package too if you want your editor to type-check them. The
+package is TypeScript source, so your `tsconfig.json` then needs
+`"allowImportingTsExtensions": true`.
 
 The list functions in the [prelude](prelude/list.ts) are ordinary code to be
 verified. Import them from the package:
@@ -183,7 +185,7 @@ time is outside what a law says. `tests/invalid` and
     bun test          # kernel, front end, pipeline, corpus, differential and purity tests
     bun check         # type-check everything, including the example proofs
     bun lint          # CI fails on errors, not warnings
-    bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts or prelude
+    bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts, prelude or lib/nocap-ts.ts
 
 After changing the kernel, change the model in `formal/TsProof` to match, then:
 

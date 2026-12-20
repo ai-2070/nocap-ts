@@ -5,9 +5,9 @@ import type { Span } from "../kernel/term.ts";
 
 export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
-  | { readonly k: "array"; readonly elem: TypeExpr; readonly at: Span }
+  | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
-  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "union"; readonly members: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "strlit"; readonly value: string; readonly at: Span };
 
@@ -43,18 +43,49 @@ export type Stmt =
       readonly k: "switch";
       readonly subject: Expr;
       readonly cases: readonly { readonly tests: readonly Expr[]; readonly body: readonly Stmt[]; readonly at: Span }[];
-      readonly fallback?: readonly Stmt[];
+      /** The body of `default`. When it is not `last`, running off its end runs into the next case. */
+      readonly fallback?: { readonly body: readonly Stmt[]; readonly last: boolean };
       readonly at: Span;
     };
 
 export type Decl =
-  | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string }[]; readonly star?: string; readonly at: Span }
+  /** A `typeOnly` name is gone at run time, so it names no value. */
+  | { readonly k: "import"; readonly from: string; readonly names: readonly { readonly name: string; readonly as: string; readonly typeOnly: boolean }[]; readonly star?: string; readonly at: Span }
   | { readonly k: "type"; readonly name: string; readonly tparams: readonly string[]; readonly type: TypeExpr; readonly exported: boolean; readonly at: Span }
-  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; readonly at: Span; readonly nameAt: Span }
-  /** A declaration outside the subset. It can be skipped unless a law mentions it. */
-  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly diag: Diagnostic; readonly at: Span };
+  | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly exported: boolean; /** Declared with `function`: it exists before the module runs, and can be assigned to. */ readonly hoisted: boolean; readonly at: Span; readonly nameAt: Span }
+  /**
+   * A declaration outside the subset. It can be skipped unless a law mentions
+   * it. `binds` are all the names it may declare, and `changes` the names
+   * declared elsewhere that it may give another meaning. `casts` are the names
+   * it uses under another type, which takes `readonly` and `const` off them.
+   */
+  | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly casts: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
 
-export type Module = { readonly file: string; readonly decls: readonly Decl[] };
+/** Declarations nested deeper than this are refused, so that every later pass has stack to spare. */
+export const MAX_NESTING = 2_000;
+
+export const tooDeep = (at: Span): Diagnostic => ({
+  code: "S0003",
+  title: "this declaration is nested too deeply",
+  at,
+  label: `the verifier reads at most ${MAX_NESTING} levels`,
+  notes: [],
+  help: ["split it into smaller declarations; each element of an array literal and each operand of a long sum is a level"],
+});
+
+export type Module = {
+  readonly file: string;
+  readonly decls: readonly Decl[];
+  /**
+   * What each declaration calls, in the same order: `f` for `f(...)` and
+   * `ns.f` for `ns.f(...)`, also inside code that was not understood.
+   */
+  readonly calls: readonly ReadonlySet<string>[];
+  /** This is the surface of nocap-ts itself. Its functions have a meaning of their own. */
+  readonly api: boolean;
+  /** Why no declaration of the file could be read: its tokens are in doubt. */
+  readonly unreadable?: Diagnostic;
+};
 
 /** Thrown by the parser and elaborator; caught per declaration. */
 export class Reject {

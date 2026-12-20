@@ -41,8 +41,8 @@ type GroupCall = { readonly from: string; readonly to: string; readonly at?: Spa
 
 /** The definitions that call each other in a circle with `name`, itself included. Empty when it is not recursive. */
 export const groupOf = (prog: Program, name: string): readonly string[] => {
-  const members = [...prog.defs.keys()].filter((other) => other !== name && reaches(prog, name, other) && reaches(prog, other, name));
-  return members.length || reaches(prog, name, name) ? [name, ...members].sort() : [];
+  if (!reaches(prog, name, name)) return [];
+  return [...prog.defs.keys()].filter((other) => other === name || (reaches(prog, name, other) && reaches(prog, other, name))).sort();
 };
 
 const MAX_ASSIGNMENTS = 100_000;

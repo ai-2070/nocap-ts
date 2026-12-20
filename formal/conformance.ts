@@ -100,7 +100,7 @@ const load = (entry: string): Files => {
     const text = readFileSync(path, "utf8");
     files.set(path, text);
     for (const spec of importsOf(path, text)) {
-      if (spec.endsWith("lib/nocap-ts.ts") || spec === "nocap-ts") continue;
+      if (spec === "nocap-ts") continue;
       if (spec.startsWith(".")) visit(join(dirname(path), spec));
       else {
         const found = join(root, spec.replace(/^nocap-ts\//, ""));
@@ -139,14 +139,18 @@ const read = (from: string, { files, resolutions }: Files): Case => {
 
 const attacks = (): Case[] => {
   const text = readFileSync(join(root, "tests/check/soundness.test.ts"), "utf8");
+  const api = readFileSync(join(root, "lib/nocap-ts.ts"), "utf8");
   const head = /const HEAD = `([\s\S]*?)`;/.exec(text)![1]!;
-  return [...text.matchAll(/^  "(.*)": `\n([\s\S]*?)`,$/gm)].map(([, name, source]) => read(`attack: ${name}`, { files: new Map([["m.ts", head + source]]), resolutions: new Map() }));
+  return [...text.matchAll(/^  "(.*)": `\n([\s\S]*?)`,$/gm)].map(([, name, source]) => read(`attack: ${name}`, { files: new Map([["m.ts", head + source!], ["nocap-ts.ts", api]]), resolutions: new Map() }));
 };
 
 const cases: Case[] = [
   ...["examples/nat/proofs.ts", "examples/sort/proofs.ts", "examples/number/proofs.ts", "examples/retry/proofs.ts", ...["tests/valid", "tests/invalid"].flatMap((d) => [...new Glob(`${d}/*.ts`).scanSync(root)].sort())].map((f) => read(f, load(join(root, f)))),
   ...attacks(),
 ];
+
+// Without laws and proofs there is nothing to compare, and nothing would differ.
+if (cases.filter((c) => c.entries.length > 0).length < cases.length / 2) throw new Error("most inputs have no proof that could be read");
 
 // ---- random changes -------------------------------------------------------
 

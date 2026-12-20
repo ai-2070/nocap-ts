@@ -17,14 +17,16 @@ export type ExplainInput = {
   readonly law: LawDecl;
   readonly names: readonly string[];
   readonly proof: Proof;
-  /** How the proof file refers to a law, such as `laws.addZero`. */
-  readonly lawName: (key: string) => string;
+  /** How the proof file refers to a law, such as `laws.addZero`. Null when it cannot use it: it has no name for it, or the law relies on this one. */
+  readonly lawName: (key: string) => string | null;
 };
 
 /** Evaluation steps one trial may use, and how many trials one failure gets. */
 const TRIAL_FUEL = 200_000;
 const MAX_TRIALS = 400;
 const MAX_INSTANCES = 48;
+/** How many other failing steps a suggestion is checked around. */
+const MAX_OTHERS = 20;
 
 const isIdent = (name: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
 const sameSpan = (a: Span | undefined, b: Span | undefined): boolean => !!a && !!b && a.file === b.file && a.start === b.start && a.end === b.end;
@@ -67,6 +69,19 @@ const replaceNode = (p: Proof, match: (p: Proof) => boolean, make: (p: Proof) =>
   }
 };
 
+const childrenOf = (p: Proof): readonly Proof[] => (p.k === "rewrite" ? [p.then] : p.k === "have" ? [p.by, p.then] : p.k === "cases" ? p.arms.map((arm) => arm.body) : []);
+
+/** The innermost step whose source holds `at`. */
+const stepAt = (p: Proof, at: Span): Proof | null => {
+  for (const child of childrenOf(p)) {
+    const found = stepAt(child, at);
+    if (found) return found;
+  }
+  return p.at && p.at.file === at.file && p.at.start <= at.start && at.end <= p.at.end ? p : null;
+};
+
+const uses = (p: Proof, law: string): boolean => (p.k === "rewrite" && p.fact.k === "law" && p.fact.name === law) || childrenOf(p).some((child) => uses(child, law));
+
 type Step = { readonly fact: FactRef; readonly back: boolean; readonly text: string };
 type Closer = { readonly proof: Proof; readonly text: string };
 
@@ -105,21 +120,35 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     }
   };
 
-  /** Does the whole proof check at this step once it is replaced? */
+  /**
+   * Does the whole proof check once this step is replaced? Steps that fail for
+   * reasons of their own are taken for holes. The check stops at the first
+   * error, and only a proof without errors is checked for one parameter that
+   * every inductive use shrinks, so such a step cannot just be skipped.
+   */
   const confirmed = (kind: Proof["k"], replacement: Proof): boolean => {
     const at = f.at;
-    const whole = replaceNode(
+    let whole = replaceNode(
       input.proof,
       (p) => (p.k === kind && sameSpan(p.at, at)) || (kind === "rewrite" && p.k === "rewrite" && sameSpan(p.fact.at ?? p.at, at)),
       () => replacement,
     );
-    let result: ProofResult;
-    try {
-      result = checkLawProof(prog, laws, law, input.names, whole, undefined);
-    } catch {
-      return false;
+    for (let others = 0; others <= MAX_OTHERS; others++) {
+      let result: ProofResult;
+      try {
+        result = checkLawProof(prog, laws, law, input.names, whole, undefined);
+      } catch {
+        return false;
+      }
+      const error = result.errors[0];
+      if (!error) return true;
+      if (error.code === "P0401" || !error.at || sameSpan(error.at, at)) return false;
+      const failing = stepAt(whole, error.at);
+      // An inductive use further in would no longer be seen.
+      if (!failing || failing.k === "hole" || childrenOf(failing).some((child) => uses(child, law.name))) return false;
+      whole = replaceNode(whole, (p) => p === failing, () => ({ k: "hole", ...(failing.at ? { at: failing.at } : {}) }));
     }
-    return result.errors.every((e) => !sameSpan(e.at, at) && e.code !== "P0401");
+    return false;
   };
 
   const help = (lines: readonly string[]): ProofFailure => (lines.length ? { ...f, help: [...f.help, ...lines] } : f);
@@ -157,6 +186,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
   for (const h of ctx.hyps) if (isIdent(h.name) && !h.name.startsWith("_")) facts.push({ fact: { k: "hyp", name: h.name }, text: h.name });
   const ordered = [law, ...[...laws.values()].filter((l) => l.name !== law.name)];
   for (const other of ordered) {
+    const name = input.lawName(other.name);
+    if (name === null) continue;
     const self = other.name === law.name;
     const choices = other.params.map((p, i) => (self && ctx.smaller[i]?.size ? varsOf(p.type).filter((t) => t.k === "var" && ctx.smaller[i]!.has(t.name)) : varsOf(p.type)));
     const lists = self
@@ -165,7 +196,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
       : [choices];
     for (const list of lists)
       for (const args of product(list, MAX_INSTANCES))
-        facts.push({ fact: { k: "law", name: other.name, args }, text: `${input.lawName(other.name)}(${args.map((a) => show(a, true)).join(", ")})` });
+        facts.push({ fact: { k: "law", name: other.name, args }, text: `${name}(${args.map((a) => show(a, true)).join(", ")})` });
   }
 
   const steps: Step[] = facts.flatMap(({ fact, text }) => [

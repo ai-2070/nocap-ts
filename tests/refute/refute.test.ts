@@ -44,3 +44,15 @@ test("true laws are not refuted, proved or not", () => {
   expect(r.verdicts.map((x) => x.status)).toEqual(["open", "open", "open", "open", "open", "open"]);
   expect(r.diagnostics).toEqual([]);
 });
+
+test("the search tries NaN, -0 and Infinity as values of their own", () => {
+  const laws = `import { axiom, eq, implies, law } from "./nocap-ts.ts";
+export const notInfinite = law((x: number): boolean => x !== Infinity);
+export const oneZero = law((x: number): boolean => implies(x === 0, eq(x, 0)));
+export const reflexive = law((x: number): boolean => x === x);
+export const finite = axiom((x: number): boolean => x !== Infinity);
+`;
+  const r = check(project({ "laws.ts": laws, "proofs.ts": "" }));
+  expect(r.verdicts.map((x) => x.counterexample)).toEqual([{ x: "Infinity" }, { x: "-0" }, { x: "NaN" }]);
+  expect(r.diagnostics.map((d) => d.code)).toEqual(["A0002"]);
+});

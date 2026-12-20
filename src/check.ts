@@ -6,11 +6,12 @@ import { claimHash, hasher } from "./claim/claim.ts";
 import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
 import { fromFailure, render, toJson, type Diagnostic, type JsonDiagnostic } from "./diag/diagnostic.ts";
-import { explainResult } from "./diag/explain.ts";
+import { explainResult, type ExplainInput } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
+import type { ProofResult } from "./kernel/proof.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
 import { dataOf, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
-import { Reject } from "./syntax/ast.ts";
+import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
@@ -120,7 +121,7 @@ const datasOf = (prog: Program, law: LawDecl): ReadonlySet<string> => {
   return seen;
 };
 
-const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body)}`;
+const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
 
 export const check = (files: ReadonlyMap<string, string>, options: CheckOptions = {}): Report => {
   const calculusId = options.calculusId ?? CALCULUS_ID;
@@ -134,7 +135,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   const laws = new Map(E.laws.map((l) => [l.decl.name, l.decl] as const));
   const badLaws = new Set(E.badLaws.map((l) => l.name));
   const hashes = hasher(E.prog);
-  const top: Diagnostic[] = E.badProofs.map((p) => p.diag);
+  const top: Diagnostic[] = [...E.unreadable, ...E.badProofs.map((p) => p.diag)];
 
   const proofsOf = new Map<string, ProofSource[]>();
   for (const p of E.proofs) {
@@ -154,7 +155,12 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   }
 
   const prelims: Prelim[] = [];
+  /** Proofs that did not go through, to be explained once it is known which laws rely on which. */
+  const unexplained: { readonly prelim: Prelim; readonly input: ExplainInput; readonly result: ProofResult }[] = [];
   const position = (file: string, start: number): number => (order.get(file) ?? 0) * 1e9 + start;
+
+  /** Does this file hold proofs too? Then a law in it is a lemma, proved next to where it is declared. */
+  const nearby = (file: string): boolean => [...E.world.scopes.get(file)!.values.values()].some((b) => b.k === "api" && b.name === "prove");
 
   /** Why a statement cannot be checked at all, if it cannot. */
   const unsupported = (src: LawSource): Diagnostic[] | null => {
@@ -257,7 +263,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
             ...(law.at ? { at: law.at } : {}),
             label: "every law needs one `prove`",
             notes: [{ label: "statement", text: statement }],
-            help: [`start with: \`export const ${src.short}Proof = prove(laws.${src.short}, (${law.params.map((p) => p.name).join(", ")}) => hole());\``],
+            help: [`start with: \`export const ${src.short}Proof = prove(${nearby(src.file) ? "" : "laws."}${src.short}, (${law.params.map((p) => p.name).join(", ")}) => hole());\``],
           },
         ],
       });
@@ -282,24 +288,50 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     try {
       const { names, proof: term } = elaborateProof(E.world, source, law);
       const scope = E.world.scopes.get(source.file);
-      const lawName = (key: string): string => {
+      const lawName = (key: string): string | null => {
+        if (key !== law.name && reliesOn(key, law.name)) return null;
         const short = shortName(key);
         for (const [local, binding] of scope?.values ?? []) {
           if (binding.k === "ns" && key === `${binding.file}:${short}`) return `${local}.${short}`;
           if (binding.k === "def" && binding.key === key) return local;
         }
-        return short;
+        return null;
       };
-      const result = explainResult({ prog, laws, law, names, proof: term, lawName }, checkLawProof(prog, laws, law, names, term, source.at));
+      const result = checkLawProof(prog, laws, law, names, term, source.at);
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
-      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
+      const prelim: Prelim = { ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [] };
+      prelims.push(prelim);
+      if (status !== "proved") unexplained.push({ prelim, input: { prog, laws, law, names, proof: term, lawName }, result });
     } catch (e) {
-      if (!(e instanceof Reject)) throw e;
-      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
+      if (!(e instanceof Reject || e instanceof RangeError)) throw e;
+      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status: "invalid-proof", deps: [], diags: [e instanceof Reject ? e.diag : tooDeep(source.at)] });
     }
   }
 
   const byKey = new Map(prelims.map((p) => [p.key, p] as const));
+  /** Does the proof of one law use another, directly or through other laws? */
+  function reliesOn(key: string, other: string): boolean {
+    const seen = new Set<string>();
+    const stack = [...(byKey.get(key)?.deps ?? [])];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (next === other) return true;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      stack.push(...(byKey.get(next)?.deps ?? []));
+    }
+    return false;
+  }
+  for (const { prelim, input, result } of unexplained) {
+    const { errors, holes } = explainResult(input, result);
+    const bound = [...(E.world.scopes.get(input.proof.at?.file ?? prelim.file)?.values.values() ?? [])];
+    const usable = (name: string): boolean => bound.some((b) => b.k === "api-ns" || (b.k === "api" && b.name === name));
+    prelim.diags = [...errors, ...holes].map(fromFailure).map((d) => {
+      const step = d.help.filter((line) => line.startsWith("verified")).join("\n");
+      const missing = [...new Set(step.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
+      return missing.length ? { ...d, help: [...d.help, `this needs ${missing.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
+    });
+  }
 
   // The axioms a proof rests on: its own, and those of every law it uses.
   const usedMemo = new Map<string, ReadonlySet<string>>();
