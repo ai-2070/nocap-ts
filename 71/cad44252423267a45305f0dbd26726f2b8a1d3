@@ -1,0 +1,21 @@
+README.md
+  s_efa46d69d44194::t_66c3e000285e5d 54-55,117
+docs/plans/0002-effects-as-values.md
+  s_efa46d69d44194::t_6e7d3da14d06b9 56-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "71cad44252423267a45305f0dbd26726f2b8a1d3",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
