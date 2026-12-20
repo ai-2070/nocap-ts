@@ -400,7 +400,9 @@ ones, the literals that it and the files it imports name, and made-up ones, the 
 on every run. Each law is `tested` when it returned `true` every time, `failed` with
 the smallest values found and what happened (`returned false`, `threw`, or `did not
 return within 5 s`), or `untested` with the reason, such as a type that values cannot
-be made for. Axioms are run too.
+be made for. Axioms are run too. When the parameters can only take a few values,
+booleans, strings of a union, `T | null` and objects of those, with no more than 2,000
+combinations, each combination is run once, and the report says `every input there is`.
 
     nocap-ts test               # the laws in this folder, as text in a terminal
     nocap-ts test src --json

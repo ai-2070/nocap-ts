@@ -49,6 +49,8 @@ export type TestResult = {
   readonly runs: number;
   /** Runs in which the code ran out of stack. Like a proof, a law says nothing about those: they are left out of `runs`. */
   readonly deep?: number;
+  /** Set when there are so few inputs that every one of them was run. Still no proof: the code ran, and that is all. */
+  readonly every?: true;
   /** Only when it failed: the arguments, and what came of them. */
   readonly counterexample?: Readonly<Record<string, string>>;
   readonly outcome?: string;
@@ -297,6 +299,44 @@ export const stuck = (l: Runnable, runs: number, args: Readonly<Record<string, s
  * Runs one law. `holds` is its statement, as the project's own code has it.
  * `trying` hears of each run before it starts: a run may never end.
  */
+/**
+ * Every value of a type, when there are no more than `limit`: booleans, strings
+ * of a union, `T | null` and objects of such. Null for any other type.
+ */
+export const everyValue = (prog: Program, type: Type, limit: number): readonly Term[] | null => {
+  const go = (t: Type, depth: number): readonly Term[] | null => {
+    if (depth > 8) return null;
+    if (t.k === "bool") return [{ k: "bool", v: false }, { k: "bool", v: true }];
+    if (t.k !== "data" || t.name === LIST || t.name === SET || t.name === MAP) return null;
+    const decl = dataOf(prog, t.name);
+    if (!decl) return null;
+    const out: Term[] = [];
+    for (const ctor of decl.ctors) {
+      let rows: (readonly (readonly [string, Term])[])[] = [[]];
+      for (const f of ctorFields(decl, ctor, t.args)) {
+        const values = go(f.type, depth + 1);
+        if (values === null || rows.length * values.length > limit) return null;
+        rows = rows.flatMap((row) => values.map((v) => [...row, [f.name, v] as const]));
+      }
+      for (const fields of rows) out.push({ k: "ctor", tag: ctor.tag, fields });
+      if (out.length > limit) return null;
+    }
+    return out;
+  };
+  return go(type, 0);
+};
+
+/** Every combination of every value of each parameter, when there are no more than `limit` in all. */
+const everyInput = (prog: Program, params: readonly Param[], limit: number): readonly (readonly Term[])[] | null => {
+  let rows: (readonly Term[])[] = [[]];
+  for (const p of params) {
+    const values = everyValue(prog, p.type, limit);
+    if (values === null || rows.length * values.length > limit) return null;
+    rows = rows.flatMap((row) => values.map((v) => [...row, v]));
+  }
+  return rows;
+};
+
 export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) => unknown, trying: (runs: number, args: Readonly<Record<string, string>>) => void = () => {}): TestResult => {
   const about = { law: l.law, file: l.file, axiom: l.axiom };
   const { params } = l;
@@ -352,6 +392,16 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
     }
     return { ...about, status: "failed", runs, ...(deep ? { deep } : {}), counterexample: Object.fromEntries(params.map((p, i) => [p.name, show(args[i]!)])), outcome };
   };
+  // Few enough inputs: all of them, and nothing else.
+  const all = everyInput(prog, params, RUNS);
+  if (all) {
+    for (const args of all) {
+      const why = failing(args);
+      if (why) return failed(args, why);
+    }
+    if (runs === 0) return { ...about, status: "untested", runs, deep, reason: "the code ran out of stack for every value" };
+    return { ...about, status: "tested", runs, ...(deep ? { deep } : { every: true }) };
+  }
   const passes: readonly (readonly [number, Literals | undefined])[] = [[SMALL, undefined], [SMALL + NAMED, l.literals]];
   for (const [until, literals] of passes)
     for (let depth = 0; depth <= MAX_DEPTH && runs < until; depth++) {
@@ -384,7 +434,7 @@ export const testReport = (results: readonly TestResult[]): TestReport => {
 export const renderTests = (report: TestReport): string => {
   if (report.results.length === 0) return "not ok: no laws found";
   const [wide, wider] = [Math.max(...report.results.map((r) => r.status.length)), Math.max(...report.results.map((r) => r.law.length))];
-  const out = report.results.map((r) => `${r.status.padEnd(wide)}  ${r.law.padEnd(wider)}  ${r.file}  ${r.status === "untested" ? r.reason : `${r.runs} run${r.runs === 1 ? "" : "s"}`}${r.deep ? `, ${r.deep} more out of stack` : ""}${r.axiom ? " (an axiom)" : ""}`);
+  const out = report.results.map((r) => `${r.status.padEnd(wide)}  ${r.law.padEnd(wider)}  ${r.file}  ${r.status === "untested" ? r.reason : `${r.runs} run${r.runs === 1 ? "" : "s"}${r.every ? `, every input there is` : ""}`}${r.deep ? `, ${r.deep} more out of stack` : ""}${r.axiom ? " (an axiom)" : ""}`);
   for (const r of report.results)
     if (r.status === "failed") out.push("", `\`${r.law}\` ${r.outcome} for`, ...Object.entries(r.counterexample ?? {}).map(([name, value]) => `  ${name} = ${value}`));
   const { tested, failed, untested } = report.summary;

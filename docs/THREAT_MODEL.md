@@ -81,7 +81,9 @@ effects it asks for as values; the shell performs them.
 a proof. Its `tool` is `nocap-ts test`, so `--against` does not take it for a report of
 `check`, and nothing in `check` reads it. It is not trusted: `src/tested.ts` can make
 neither verdict. It is only as deterministic as the code that it runs; a run that does
-not return within 5 s is stopped by the clock.
+not return within 5 s is stopped by the clock. `every input there is` says that each value
+the parameters' types have was tried once. It is still a test: it rests on the code giving
+the same answer every time, on the engine, and on the types saying all a value can be.
 
 ## Reports and saved reports
 
