@@ -10,11 +10,13 @@ for every input. Proofs are data in a `.ts` file; the verifier never runs them.
 
 ## Setup
 
-If the project does not have nocap-ts yet, add it. It needs Bun 1.5 or later.
+If the project does not have nocap-ts yet, add it, with what the project runs on:
 
-    bun add -d nocap-ts
+    bun add -d nocap-ts          # Bun 1.5 or later; run it as `bunx nocap-ts`
+    npm install -D nocap-ts      # Node 24 or later; run it as `npx nocap-ts`
 
-Then run it as `bunx nocap-ts`. The commands below are written as `nocap-ts`.
+The commands below are written as `nocap-ts`. On Node, import files by their whole
+name, `"./code.ts"`, and set `"allowImportingTsExtensions": true` in `tsconfig.json`.
 Law and proof files import from `"nocap-ts"`.
 
 ## Guide

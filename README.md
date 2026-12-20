@@ -29,7 +29,7 @@ add proof, nocap
 ```
 
 That's it. The skill tells your agent how to set up and run nocap-ts. You need
-[Bun](https://bun.sh) 1.5 or later.
+[Bun](https://bun.sh) 1.5 or later, or [Node](https://nodejs.org) 24 or later.
 
 ## What it does
 
@@ -69,12 +69,22 @@ There are no runtime dependencies.
 
 ### Without the skill
 
-With Bun 1.5 or later, from npm:
+From npm, with Bun 1.5 or later:
 
     bun add -d nocap-ts
     bunx nocap-ts check laws.ts proofs.ts --text
 
-Or download a standalone binary, which needs no Bun, from
+or with Node 24 or later:
+
+    npm install -D nocap-ts
+    npx nocap-ts check laws.ts proofs.ts --text
+
+Check with what runs your code. Bun and Node load different files for some
+imports, and the verifier reads the one that would run: on Node, write the whole
+file name, as in `"./max.ts"`. A bundler has rules of its own, which nocap-ts does
+not know.
+
+Or download a standalone binary, which needs neither and follows Bun's rules, from
 [GitHub Releases](https://github.com/ai-2070/nocap-ts/releases) for Linux, macOS
 or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
 are not notarized; if macOS blocks one you downloaded in a browser, run
@@ -168,7 +178,9 @@ A `proved` verdict is as good as these parts:
   interpreter and Bun and compares results, but the match with JavaScript is
   tested, not proved.
 - The law statements. Read them: a law can say less than it seems to.
-- Bun and JavaScriptCore.
+- Bun with JavaScriptCore, or Node with V8, whichever runs the verifier and the
+  program. On Node, programs run the prelude as JavaScript that is built from the
+  verified TypeScript by taking the types off.
 
 The explainer, the counterexample search and the renderer are not trusted: they
 cannot turn a law into `proved`. The full account is in
@@ -185,7 +197,11 @@ time is outside what a law says. `tests/invalid` and
     bun test          # kernel, front end, pipeline, corpus, differential and purity tests
     bun check         # type-check everything, including the example proofs
     bun lint          # CI fails on errors, not warnings
+    bun run build:js      # build/, what the npm package runs on Node
     bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts, prelude or lib/nocap-ts.ts
+
+`tests/node` runs the package on `node` if that is version 24 or later, or on the
+one that `NOCAP_NODE` names.
 
 After changing the kernel, change the model in `formal/TsProof` to match, then:
 
