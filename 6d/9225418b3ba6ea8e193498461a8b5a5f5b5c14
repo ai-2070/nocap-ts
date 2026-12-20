@@ -1,0 +1,29 @@
+src/refute/refute.ts
+  s_ce77cafc86cdfb::t_3e86c0657057c6 15-16,167,174
+  s_ce77cafc86cdfb::t_2bf0dd5dcee859 26
+  s_ce77cafc86cdfb::t_3f70a6bbda613f 2-6,9,23-25,43-98,101,109,112,119,127,144-145,158-166,171,173
+docs/THREAT_MODEL.md
+  s_ce77cafc86cdfb::t_3e86c0657057c6 93-94,118-119
+tests/refute/refute.test.ts
+  s_ce77cafc86cdfb::t_3e86c0657057c6 59-91
+tests/check/soundness.test.ts
+  s_ce77cafc86cdfb::t_3e86c0657057c6 22
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_3e86c0657057c6 253-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6d9225418b3ba6ea8e193498461a8b5a5f5b5c14",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
