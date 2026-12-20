@@ -46,7 +46,9 @@ When the request is as short as "add proof, nocap":
 - A law is done only when its status is `proved` and the run exits 0. `open`,
   `invalid-proof`, `unsupported` and `refuted` are all failures.
 - Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
-- Do not use `any`, `as`, `!`, mutation or globals in code that laws mention;
+- Do not rewrite code to fit the verifier before trying it: interfaces, `kind`
+  fields, `?.`, defaults, spread and array methods are read as they are.
+- Do not use `any`, mutation or globals in code that laws mention;
   the diagnostic for each says what to write instead.
 - Do not add an `axiom(...)` to get a law through. An axiom is a statement
   nobody checked; every law that rests on it says so in the report. Use one

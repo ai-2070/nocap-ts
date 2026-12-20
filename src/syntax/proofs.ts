@@ -2,7 +2,7 @@
 // a kernel proof term. Nothing here is executed.
 
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
-import { CONS, LIST, LIST_DECL, NIL, literalTag, type LawDecl, type Span, type Type } from "../kernel/term.ts";
+import { CONS, LIST, LIST_DECL, NIL, isLiteralTag, literalTag, plainTag, type LawDecl, type Span, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 import { MAX_PROOF_NESTING, Reject, reject, tooDeep, type Expr } from "./ast.ts";
 import { API_NAMES, bind, isLiteralType, isMaybe, type ProofSource, type Scope, type World } from "./elaborate.ts";
@@ -31,7 +31,11 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
   let unnamed = 0;
 
   /** The tag of the case that an arm is named after. Strings, `null` and `undefined` are written as they are. */
-  const tagOf = (type: Type | undefined, label: string): string =>
+  const tagOf = (type: Type | undefined, label: string): string => caseNamed(type, label) ?? valueTag(type, label);
+  /** The tag of the case of a union of objects whose own field, `kind` for one, holds what the arm is called. */
+  const caseNamed = (type: Type | undefined, label: string): string | undefined =>
+    type?.k === "data" && type.name !== LIST && !isLiteralType(type) && !isMaybe(type) ? world.datas.get(type.name)?.ctors.find((c) => c.tag !== "" && !isLiteralTag(c.tag) && plainTag(c.tag) === label)?.tag : undefined;
+  const valueTag = (type: Type | undefined, label: string): string =>
     isLiteralType(type) ? literalTag(label) : isMaybe(type) && label === "some" ? `${type.name}.some` : isMaybe(type) && `?${label}` === type.name ? type.name : label;
 
   /** The types of the fields of one case of a value of this type. */

@@ -1,7 +1,7 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, MISSING, NIL, isLiteralTag, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MISSING, NIL, caseOf, isLiteralTag, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
 export const shortName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
 
@@ -33,6 +33,8 @@ export const showType = (t: Type): string => {
         const inner = t.args[0] ? showType(t.args[0]) : "never";
         return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
       }
+      // An object type without a name is called what it looks like.
+      if (t.name.startsWith("{")) return t.name;
       const args = t.args.length ? `<${t.args.map(showType).join(", ")}>` : "";
       return shortName(t.name) + args;
     }
@@ -99,8 +101,9 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
         if (isSome(t.tag) && t.fields.length === 1) return go(t.fields[0]![1], min);
         const fields = t.fields.map(([n, f]) => [n, go(f, P.Cond)] as const);
-        if (ts || t.tag === "") {
-          const parts = [...(t.tag === "" ? [] : [`tag: ${JSON.stringify(t.tag)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
+        const own = caseOf(t.tag);
+        if (ts || t.tag === "" || own.field !== "tag" || own.value !== t.tag) {
+          const parts = [...(t.tag === "" ? [] : [`${own.field}: ${JSON.stringify(own.value)}`]), ...fields.map(([n, f]) => `${n}: ${f}`)];
           return `{ ${parts.join(", ")} }`;
         }
         if (fields.length === 0) return t.tag;
@@ -176,7 +179,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       }
       case "match": {
         const arms = t.arms.map((arm) => {
-          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : arm.tag.startsWith("?") ? plainTag(arm.tag) : arm.tag;
+          const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : isLiteralTag(arm.tag) ? arm.tag : plainTag(arm.tag);
           const binders = arm.binders.length ? `(${arm.binders.map(([, n]) => n).join(", ")})` : "";
           return `${tag}${binders} => ${go(arm.body, P.Cond)}`;
         });

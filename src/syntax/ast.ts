@@ -7,15 +7,35 @@ export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
-  | { readonly k: "object"; readonly fields: readonly { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly at: Span }[]; readonly at: Span }
+  /** `parents` are what an interface extends: its own fields replace theirs. */
+  | { readonly k: "object"; readonly fields: readonly FieldExpr[]; readonly parents?: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "union"; readonly members: readonly TypeExpr[]; readonly at: Span }
-  | { readonly k: "strlit"; readonly value: string; readonly at: Span };
+  /** `A & B` */
+  | { readonly k: "both"; readonly members: readonly TypeExpr[]; readonly at: Span }
+  | { readonly k: "strlit"; readonly value: string; readonly at: Span }
+  /** `true` or `false` as a type */
+  | { readonly k: "boollit"; readonly value: boolean; readonly at: Span }
+  /** `typeof name` */
+  | { readonly k: "typeof"; readonly name: string; readonly at: Span }
+  | { readonly k: "keyof"; readonly of: TypeExpr; readonly at: Span }
+  /** `T[number]` when `index` is null, or `T["field"]` */
+  | { readonly k: "indexed"; readonly of: TypeExpr; readonly index: string | null; readonly at: Span };
+
+/** A field of an object type. `from` is the file whose names its type uses, when that is another one. */
+export type FieldExpr = { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly from?: string; readonly at: Span };
+
+/** One name of `{ field, other: name, third = value }`. */
+export type PatternField = { readonly field: string; readonly name: string; readonly init?: Expr; readonly at: Span };
 
 /** A parameter. `pattern` is set for `({ field, other: name }) => ...`. */
 export type ParamExpr = {
   readonly name: string;
-  readonly pattern?: readonly { readonly field: string; readonly name: string; readonly at: Span }[];
+  readonly pattern?: readonly PatternField[];
   readonly type?: TypeExpr;
+  /** `name?: T` */
+  readonly optional?: boolean;
+  /** `name: T = init` */
+  readonly init?: Expr;
   readonly at: Span;
 };
 
@@ -29,14 +49,24 @@ export type Expr =
   | { readonly k: "binary"; readonly op: string; readonly l: Expr; readonly r: Expr; readonly at: Span; readonly opAt: Span }
   | { readonly k: "cond"; readonly c: Expr; readonly t: Expr; readonly e: Expr; readonly at: Span }
   | { readonly k: "call"; readonly fn: Expr; readonly args: readonly Expr[]; readonly at: Span }
-  | { readonly k: "member"; readonly obj: Expr; readonly name: string; readonly at: Span }
+  /** `optional` is set for `obj?.name`; the `chain` around it says how far a missing `obj` reaches. */
+  | { readonly k: "member"; readonly obj: Expr; readonly name: string; readonly optional?: boolean; readonly at: Span }
+  | { readonly k: "chain"; readonly e: Expr; readonly at: Span }
+  /** The text around the values, one more than there are values. */
+  | { readonly k: "template"; readonly texts: readonly string[]; readonly values: readonly Expr[]; readonly at: Span }
+  /** `e as const`, `e satisfies T`, and `e as readonly T[]`. At run time each is `e`. */
+  | { readonly k: "as"; readonly how: "const" | "satisfies" | "type"; readonly e: Expr; readonly type?: TypeExpr; readonly at: Span }
+  /** `e!` */
+  | { readonly k: "nonnull"; readonly e: Expr; readonly at: Span }
   | { readonly k: "index"; readonly obj: Expr; readonly index: Expr; readonly at: Span }
-  | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; readonly at: Span }[]; readonly at: Span }
+  | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; /** `...value`, without a name */ readonly spread?: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "array"; readonly items: readonly { readonly spread: boolean; readonly e: Expr }[]; readonly at: Span }
   | { readonly k: "arrow"; readonly tparams: readonly string[]; readonly params: readonly ParamExpr[]; readonly ret?: TypeExpr; readonly body: Expr | readonly Stmt[]; readonly at: Span };
 
 export type Stmt =
   | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
+  /** `const { a, b: c } = init;` */
+  | { readonly k: "open"; readonly pattern: readonly PatternField[]; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
   | { readonly k: "return"; readonly value: Expr; readonly at: Span }
   | { readonly k: "if"; readonly cond: Expr; readonly then: readonly Stmt[]; readonly else?: readonly Stmt[]; readonly at: Span }
   | {

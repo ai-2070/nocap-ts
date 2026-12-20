@@ -33,58 +33,84 @@ the module that declares it: re-exports are not followed.
 
 ## The verifiable subset
 
-Types: `bigint`, `number`, `boolean`, `string`, `readonly T[]`, function types,
-unions of string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and
-named types declared as
+Code is read as it is usually written, as long as it is pure, always returns and
+has types that can be told.
+
+Types: `bigint`, `number`, `boolean`, `string`, arrays, function types, unions of
+string literals (`"admin" | "member"`), `T | null`, `T | undefined`, and object types,
+declared with `type` or `interface`, or written in place:
 
     type Nat = { readonly tag: "zero" } | { readonly tag: "succ"; readonly pred: Nat };
-    type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
-    type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+    interface User extends Base { id: string; note?: string }
+    type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-Fields can be optional: `readonly note?: string` is a field that may be
-`undefined`, and leaving it out is the same thing, also for `eq`. In `T | null` the
-`T` cannot be a type parameter, and an object type needs a name first:
-`type Found = User | null`.
+- The cases of a union of objects are told apart by a field that holds another
+  string, or `true` and `false`, in each: `tag`, `kind`, `type`, `ok`. All members of a
+  union use the same one, and an alias that is part of two unions is told apart
+  by one field in both. A string in such a field is a name, which may be
+  namespaced, as in `"http/get"`.
+- A union can be built out of other such unions: `type Effect = Http | Log`. A value of
+  a member can be used where the union is expected.
+- Optional fields: `note?: string` is a field that may be `undefined`, and leaving it
+  out is the same thing, also for `eq`.
+- `Readonly`, `Partial`, `Required`, `Pick`, `Omit`, `A & B` of object types, `keyof T`,
+  `T["field"]`, and `Record<K, V>` where `K` is made of string literals.
+- `(typeof NAMES)[number]` for `const NAMES = ["a", "b"] as const`, also
+  `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`.
+- `x is T` as a result is `boolean`. What a type parameter `extends` is not used.
+- In `T | null` the `T` cannot be a type parameter. Object types with the same
+  fields are one type. One with more fields does not pass for one with fewer.
 
-A union can also be built out of other tagged unions. It has all their cases,
-and a value of a member can be used where the union is expected:
+Declarations: `const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`. Every
+parameter has a type, or a default value that shows it. The result needs one when the
+function is recursive or when it cannot be told from the body, as for `null`.
+Parameters can be optional (`x?: T`), have a default (`x = 1`) or be taken apart
+(`({ a, b = 1 }: T)`). Not in a law, whose parameters are plain names with types.
 
-    type Effect = Http | Log | { readonly tag: "app/stop" };
+A constant `const c: T = ...` has a type that is `readonly` throughout, so that no other
+code can change it in place, or `as const` after its value. Numbers and strings need
+neither. It may only use what is declared above it, or in a module that does not
+import this one back. A name is declared once. Generic functions are written
+`<T,>(xs: readonly T[]): R => ...`.
 
-Tags may be namespaced, as in `"http/get"`; by convention a library's tags
-start with its name. Two members with the same tag cannot be joined.
+Expressions: literals, `+ - *` and `< <= > >=` on bigint and on number, `/ %` on number,
+`===` and `!==` on bigint, number, boolean and string, `x == null`, `&& || ! ??`, `?.` before a
+field, `c ? a : b`, calls, arrow functions, object literals with `...spread`, array literals
+with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisfies`,
+`as const` and `as readonly T[]`. Strings are joined with `+`, a template literal or
+`concat(a, b)`; strings, booleans and what may be missing can stand in `${ }`, numbers
+cannot yet.
 
-Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
-with every parameter and the return type annotated, and `const c: T = ...`.
-The type of a constant is `readonly` throughout, so that no other code can
-change it in place. It may only use what is declared above it, or in a module
-that does not import this one back. A name is declared once.
-Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
+- A condition can be a value of any type, and counts as false as in JavaScript: `""`, `0`,
+  `NaN`, `null`, `undefined`. `a || b` gives `a` or `b`. For the value of `a && b`, `a` must be a
+  boolean: in JavaScript the result is `a` itself when that counts as false.
+- `{ ...a, x: 1 }` needs the type of `a`. A field that is optional in `a` cannot replace one
+  that is given before the spread, since it may not be there.
+- `x!` is read only where `x` cannot be missing.
 
-Expressions: literals (`1n`, `1.5`, `"s"`, `true`), `+ - *` and `< <= > >=` on
-bigint and on number, `/ %` on number, `=== !==` on bigint, number, boolean and
-string, `&& || !`, `c ? a : b`, calls, arrow functions with annotated
-parameters, `{ tag: "succ", pred: n }`, `[]`, `[x, ...rest]`.
-
-Statements in a block body: `const x: T = e;`, `if (c) ... else ...`,
-`switch (x.tag) { case "a": return ...; }`, `return e;`. Every path returns.
+Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `if (c) ... else ...`,
+`switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
 A `const` cannot reuse a name that is already in scope.
 
 Taking data apart:
 
-- Tagged union: test `x.tag === "succ"` (or `switch (x.tag)`), then read
-  `x.pred` in that branch. `x` must be a parameter, a `const` with a type
-  annotation, or a field of one.
-  Once a value of a union is known to be a member's case, it can be passed as
-  the member.
+- Union of objects: test `x.kind === "a"` (or `switch (x.kind)`, or `if (x.ok)`), then read the
+  other fields of that case. `x` must be a parameter, a `const`, or a field of one. A field
+  that every case has with the same type can be read without a test.
 - String union: compare with `===`, or `switch (role) { case "admin": ... }`. It can
   be passed where a `string` or a larger union is expected.
-- `T | null`, `T | undefined`: test `x === null`; in the other branch `x` is a `T`.
-  `x ?? d` works too. `===` between two values that may be missing is not for
-  numbers or objects; use `eq`.
-- Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
-  other branch. Nothing else about arrays is supported; use the prelude
-  (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
+- `T | null`, `T | undefined`: test `x === null`, `x == null` or `if (x)`; in the other branch `x`
+  is a `T`. `x ?? d` and `x?.field` work too. `===` between two values that may be missing is
+  not for numbers or objects; use `eq`.
+- Array: after `xs.length === 0` is ruled out, `xs[0]` and `xs.slice(1)` are its head and
+  tail, and recursion goes over `xs.slice(1)`. `xs[i]` is a `T | undefined`.
+
+Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `includes` (strings, bigints and
+booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `length`, which is a
+`number`. They are given a function of the element alone, without the index. Each is an
+ordinary recursive function to the verifier, so a law about one is proved by
+induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
+functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
 
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
@@ -93,9 +119,10 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`,
-`?.`, optional parameters, and every global (`console`, `Date`, ...) except the part of
-`Math` listed below. The error says what to write instead.
+methods of strings and other objects, methods that change an array (`push`, `sort`),
+`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, regular expressions, and every
+global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
+write instead.
 
 Recursion must get smaller. Every recursive call passes, in one fixed
 parameter, either
@@ -161,6 +188,7 @@ is an array, `a === b` is `eq(a, b)` except on numbers, where the two differ, an
 
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
+    cases(r, { true: ({ value }) => p1, false: ({ error }) => p2 })  // told apart by `ok`: true or false
     cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
     cases(role, { admin: () => p1, member: () => p2 })               // one case per string
     cases(x, { null: () => p1, some: ({ value }) => p2 })            // `undefined` likewise

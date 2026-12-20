@@ -20,6 +20,14 @@ export type Law<A extends readonly unknown[]> = {
 
 export type Proved = { readonly proved: true };
 
+type IsUnion<T, U = T> = [T] extends [never] ? false : T extends unknown ? ([U] extends [T] ? false : true) : never;
+/** One string, or one of `true` and `false`. */
+type IsCase<V> = [V] extends [string | boolean] ? (string extends V ? false : true extends IsUnion<V> ? false : true) : false;
+type TellsApart<T, K> = T extends unknown ? (K extends keyof T ? IsCase<T[K]> : false) : never;
+/** The field that tells the cases of a union apart: `tag`, or another that holds one literal in each. */
+type Told<T> = "tag" extends keyof T ? "tag" : { readonly [K in keyof T]-?: false extends TellsApart<T, K> ? never : K }[keyof T];
+type Case<T, K extends keyof T, V> = T extends unknown ? (`${T[K] & (string | boolean)}` extends V ? T : never) : never;
+
 type ArmsOf<T> = null extends T
   ? { readonly null: (fields: {}, h: Fact) => Proof; readonly some: (fields: { readonly value: Exclude<T, null> }, h: Fact) => Proof }
   : undefined extends T
@@ -28,6 +36,8 @@ type ArmsOf<T> = null extends T
   ? { readonly [K in T]: (fields: {}, h: Fact) => Proof }
   : [T] extends [boolean]
   ? { readonly true: (h: Fact) => Proof; readonly false: (h: Fact) => Proof }
+  : [T, true] extends [object, IsUnion<T>]
+  ? { readonly [V in `${T[Told<T>] & (string | boolean)}`]: (fields: Omit<Case<T, Told<T>, V>, Told<T>>, h: Fact) => Proof }
   : T extends readonly (infer E)[]
     ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
     : T extends { readonly tag: string }

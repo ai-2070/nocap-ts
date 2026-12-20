@@ -23,7 +23,9 @@ counterexample is a concrete input on which the statement evaluates to `false`.
 - **The front end** (`src/syntax/`): proofs are about the core terms it
   produces. If it misreads TypeScript, a law is proved about the wrong
   program. It reads string unions, `null` and optional fields as data, which is a
-  larger step than the rest: random programs over them are run in both. A test compares the core interpreter with Bun on the examples and
+  larger step than the rest, and so is what it makes of `?.`, `||`, spread, defaults,
+  conditions that are not booleans and array methods: random programs over all of
+  them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to
@@ -119,6 +121,7 @@ effects it asks for as values; the shell performs them.
 - A type means exactly the fields it declares. TypeScript also accepts a value
   with more fields, if it is not written as a literal in place. A law says
   nothing about such a value: `eq`, for one, compares all the fields there are.
+  Verified code cannot pass one on as the smaller type itself.
 - A law over a function parameter holds for functions that always give the same
   answer to the same argument, as verified ones do. It says nothing about a
   function that reads the clock or counts its calls.

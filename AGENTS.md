@@ -61,6 +61,9 @@ Code that is not trusted must not be able to turn a law into `proved`.
   to write instead.
 - **The same report everywhere.** Bun and Node must print the same bytes. What
   bounds the work is counted, never left to the stack, the clock or memory.
+- **A new way to write something needs a place in `tests/refute/ordinary.test.ts`**,
+  which runs random programs in the verifier and in Bun. Look at more of them with
+  `ORDINARY_SEEDS=1,2,3 bun test tests/refute/ordinary.test.ts`.
 - **Diagnostics have stable codes** (`S0125`, `T0140`, `P0301`). Search `src` for
   a code before using it for something new.
 - **Do not edit `src/calculus-id.ts` by hand.**

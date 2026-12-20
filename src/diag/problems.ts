@@ -21,16 +21,7 @@ const METHODS: Readonly<Record<string, string>> = {
   splice: "build a new array with a recursive function",
   sort: "write the sort as a recursive function, so that laws can talk about it",
   reverse: "call `reverse(xs)` from the prelude",
-  map: "call `map(f, xs)` from the prelude",
-  filter: "call `filter(f, xs)` from the prelude",
-  reduce: "call `foldr(f, init, xs)` from the prelude",
   forEach: "return a new value instead of acting on each element",
-  concat: "call `append(xs, ys)` from the prelude, or `concat(a, b)` on strings",
-  includes: "write membership as a recursive function over the array",
-  find: "write the search as a recursive function that returns a tagged union",
-  some: "write it as a recursive function over the array",
-  every: "call `all(f, xs)` from the prelude",
-  join: "write it as a recursive function with `concat(a, b)`",
   split: "strings cannot be taken apart here",
   trim: "strings cannot be taken apart here",
   toLowerCase: "strings cannot be taken apart here",
@@ -60,17 +51,13 @@ const WORDS: Readonly<Record<string, Found>> = {
   void: ["S0119", `\`void\` ${OUTSIDE}`, "types are known statically here"],
   delete: ["S0119", `\`delete\` ${OUTSIDE}`, NO_STATE],
   as: ["S0108", `\`as\` ${OUTSIDE}`, "a cast can claim a type the value does not have", "give the value the right type instead"],
-  satisfies: ["S0108", `\`satisfies\` ${OUTSIDE}`, "a cast can claim a type the value does not have", "give the value the right type instead"],
   any: ["S0108", `\`any\` ${OUTSIDE}`, "every value has a precise type here"],
   unknown: ["S0108", `\`unknown\` ${OUTSIDE}`, "every value has a precise type here"],
 };
 
 const PUNCTUATION: Readonly<Record<string, Found>> = {
-  "?.": ["S0119", "optional chaining is outside the verifiable subset", "it gives `undefined` also for `null`", "write the test out: `x === null ? ... : x.name`"],
   "++": ["S0102", `\`++\` ${OUTSIDE}`, NO_STATE, "write `x + 1n` and bind the result with `const`"],
   "--": ["S0102", `\`--\` ${OUTSIDE}`, NO_STATE, "write `x - 1n` and bind the result with `const`"],
-  "==": ["S0114", `\`==\` ${OUTSIDE}`, "loose equality converts its operands", "use `===` on bigint, boolean and string, or `eq(a, b)` for data"],
-  "!=": ["S0114", `\`!=\` ${OUTSIDE}`, "loose equality converts its operands", "use `!==` on bigint, boolean and string, or `!eq(a, b)` for data"],
   "**": ["S0112", "the operator `**` is outside the verifiable subset", undefined, "write the power as a recursive function"],
 };
 const ASSIGNS = new Set(["+=", "-=", "*=", "/=", "%=", "**=", "<<=", "&=", "|=", "^=", "&&=", "||=", "??="]);
@@ -111,36 +98,29 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
   toks.forEach((t, i) => {
     const field = is(i - 1, ".", "?.");
     const key = is(i + 1, ":") && (is(i - 1, "{", ",", ";", "readonly") || (t.nl && is(inside[i]!, "{")));
-    if (t.kind === "template") add(i, tok(i - 1)?.kind === "id" && !t.nl && !is(i - 1, "return") ? ["S0113", "tagged templates are outside the verifiable subset"] : ["S0113", "template literals are outside the verifiable subset", "strings are built explicitly here", "join strings with `concat(a, b)` from nocap-ts"]);
+    if (t.kind === "template" && tok(i - 1)?.kind === "id" && !t.nl && !is(i - 1, "return", "case", "typeof", "in", "of")) add(i, ["S0113", "tagged templates are outside the verifiable subset"]);
     if (t.kind === "regex") add(i, ["S0113", "regular expressions are outside the verifiable subset", "write the check as a recursive function"]);
     if (t.kind === "id" && field && is(i + 1, "(") && Object.hasOwn(METHODS, t.text)) add(i, ["S0110", `the method \`${t.text}\` is outside the verifiable subset`, "methods are not defined in the calculus", METHODS[t.text]]);
     if (t.kind === "id" && !field && !key) {
-      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")")) add(i, WORDS[t.text]!);
+      // `as const` and `as readonly T[]` are read.
+      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "as" && is(i + 1, "const", "readonly")) && !(t.text === "typeof" && is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";"))) add(i, WORDS[t.text]!);
+      if (["==", "!="].some((op) => is(i + 1, op)) && !is(i + 2, "null", "undefined")) add(i + 1, ["S0114", `\`${tok(i + 1)!.text}\` ${OUTSIDE}`, "loose equality converts its operands", `use \`${tok(i + 1)!.text}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
       if ((t.text === "any" || t.text === "unknown") && is(i - 1, ":", "<", "|", "=>", "readonly")) add(i, WORDS[t.text]!);
       if (EFFECTS.has(t.text)) add(i, ["S0111", `\`${t.text}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", "do input and output outside the functions that laws mention, and pass the data in as arguments"]);
       if (t.text === "Math" && is(i + 1, ".") && is(i + 2, "random")) add(i, ["S0111", "`Math.random` has effects, which are outside the verifiable subset", "verified functions depend only on their arguments", "pass the random value in as an argument"]);
       if (t.text === "class") add(i, ["S0105", "classes are outside the verifiable subset", undefined, "model the data as a tagged union and the methods as functions over it"]);
       if (t.text === "function" && inside[i]! >= 0) add(i, ["S0127", "nested functions written with `function` are outside the verifiable subset", undefined, "use an arrow function: `(x: T): R => ...`"]);
     }
-    // Annotations: nothing is inferred.
-    if (t.kind === "id" && !field && ((is(i + 1, ",", ")") && is(i - 1, "(", ",") && inside[i]! >= 0 && holdsParams(inside[i]!)) || (is(i + 1, "=>") && !is(i - 1, ":", ".", "|", ">"))))
-      add(i, ["S0115", `the parameter \`${t.text}\` needs a type annotation`, "nothing is inferred in the verifiable subset", `write \`${t.text}: T\``]);
-    if (is(i, "(") && inside[i] === -1 && holdsParams(i) && is(close.get(i)! + 1, "=>", "{")) {
-      const name = toks.slice(0, i).find((x, j) => x.kind === "id" && is(j - 1, "const", "let", "var", "function"));
-      if (name) add(toks.indexOf(name), ["S0115", `\`${name.text}\` needs a return type annotation`, "nothing is inferred in the verifiable subset", "write `(...): R => ...`"]);
-    }
+    // The parameters of the declaration itself. Those of a function inside it can often be told.
+    if (t.kind === "id" && !field && is(i + 1, ",", ")") && is(i - 1, "(", ",") && inside[i]! >= 0 && inside[inside[i]!] === -1 && holdsParams(inside[i]!))
+      add(i, ["S0115", `the parameter \`${t.text}\` needs a type annotation`, "its type cannot be told from here", `write \`${t.text}: T\``]);
     if (t.kind !== "punct") return;
     const params = inside[i]! >= 0 && holdsParams(inside[i]!);
     if (Object.hasOwn(PUNCTUATION, t.text)) add(i, PUNCTUATION[t.text]!);
     else if (ASSIGNS.has(t.text)) add(i, ["S0102", "assignment is outside the verifiable subset", NO_STATE, "bind a new name with `const`, or return a new value"]);
-    else if (t.text === "?" && is(i + 1, ":", ",", ")", "=") && params) add(i, ["S0128", "optional parameters are outside the verifiable subset", "every parameter is always passed"]);
     else if (t.text === "..." && params) add(i, ["S0128", "rest parameters are outside the verifiable subset", "every parameter is named and typed"]);
-    else if (t.text === "..." && is(inside[i]!, "{")) add(i, ["S0118", "object spread is outside the verifiable subset", "write every field out", 'list the fields explicitly: `{ tag: "name", field: value }`']);
-    else if (t.text === "!" && !t.nl && i > 0 && (tok(i - 1)!.kind === "id" || is(i - 1, ")", "]")) && !is(i - 1, "return", "case", "else", "typeof", "in", "of", "do"))
-      add(i, ["S0108", "the non-null assertion `!` is outside the verifiable subset", "an assertion can claim something that is not true", 'take arrays apart with `xs.length === 0` and tagged unions with `x.tag === "name"`']);
     else if (t.text === "=") {
-      if (params) add(i, ["S0128", "default values are outside the verifiable subset", "every parameter is always passed"]);
-      else if (inside[i]! >= 0) {
+      if (!params && inside[i]! >= 0) {
         // Back to where the statement starts: one that declares something is no assignment.
         let j = i;
         while (j - 1 > inside[i]! && !(inside[j - 1] === inside[i] && is(j - 1, ";", "}")) && !(tok(j)!.nl && inside[j] === inside[i])) j--;
