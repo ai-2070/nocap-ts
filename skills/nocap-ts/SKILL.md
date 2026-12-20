@@ -47,7 +47,8 @@ When the request is as short as "add proof, nocap":
   `invalid-proof`, `unsupported` and `refuted` are all failures.
 - Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
 - Do not rewrite code to fit the verifier before trying it: interfaces, `kind`
-  fields, `?.`, defaults, spread and array methods are read as they are.
+  fields, `?.`, defaults, spread, array methods and `ReadonlySet`/`ReadonlyMap` of
+  strings or numbers are read as they are.
 - Where a function that a law reaches cannot be read and its result does not matter to
   the law, `export const assumed = opaque(thatFunction);` next to the laws keeps it out of the
   way. Say that you did: the law then rests on it being pure and never throwing.

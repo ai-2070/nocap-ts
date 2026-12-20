@@ -71,6 +71,8 @@ export type Expr =
   | { readonly k: "index"; readonly obj: Expr; readonly index: Expr; readonly at: Span }
   | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; /** `...value`, without a name */ readonly spread?: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "array"; readonly items: readonly { readonly spread: boolean; readonly e: Expr }[]; readonly at: Span }
+  /** `new Set(...)` and `new Map(...)`, the only `new` that is read: what they hold is a value. */
+  | { readonly k: "new"; readonly name: "Set" | "Map"; readonly targs: readonly TypeExpr[]; readonly args: readonly Expr[]; readonly at: Span }
   | { readonly k: "arrow"; readonly tparams: readonly string[]; readonly params: readonly ParamExpr[]; readonly ret?: TypeExpr; readonly body: Expr | readonly Stmt[]; readonly at: Span };
 
 export type Stmt =

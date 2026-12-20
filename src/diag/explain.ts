@@ -8,7 +8,7 @@ import { checkLawProof } from "../kernel/check.ts";
 import { normalizer, rootBlocker } from "../kernel/norm.ts";
 import { armKey, rulesOf, runProof, splitsOf, typeEnv, type Ctx, type FactRef, type Proof, type ProofArm, type ProofEnv, type ProofFailure, type ProofResult } from "../kernel/proof.ts";
 import { show } from "../kernel/show.ts";
-import { isOpaque, type LawDecl, type Program, type Span, type Term, type Type } from "../kernel/term.ts";
+import { MAP, SET, isOpaque, type LawDecl, type Program, type Span, type Term, type Type } from "../kernel/term.ts";
 import { assignable, synth } from "../kernel/types.ts";
 import { solve } from "../auto.ts";
 
@@ -240,7 +240,8 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
     const blocker = rootBlocker(n, f.residual ?? n.norm(ctx.goal));
     if (blocker && printable(blocker)) {
       const type = synth(typeEnv(E, ctx), blocker);
-      const splits = splitsOf(E, type);
+      // The fields of a set or a map have names no proof can write.
+      const splits = type.k === "data" && (type.name === SET || type.name === MAP) ? null : splitsOf(E, type);
       if (splits) {
         const isVar = blocker.k === "var";
         const taken = new Set([...ctx.vars.keys(), ...ctx.hyps.map((h) => h.name)]);

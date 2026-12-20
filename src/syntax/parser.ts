@@ -434,6 +434,25 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         if (is("=>", 1)) return parseArrow(false)!;
         if (t.text === "function") reject("S0127", at(t), "`function` expressions are outside the verifiable subset", "one way to write a function keeps things uniform", ["use an arrow function: `(x: T): R => ...`"]);
+        if (t.text === "new" && peek(1).kind === "id" && (peek(1).text === "Set" || peek(1).text === "Map")) {
+          const name = peek(1).text as "Set" | "Map";
+          i += 2;
+          const targs: TypeExpr[] = [];
+          if (eat("<")) {
+            do targs.push(parseType());
+            while (eat(","));
+            expect(">");
+          }
+          expect("(");
+          const args: Expr[] = [];
+          while (!is(")")) {
+            if (is("...")) reject("S0118", at(peek()), "spread arguments are outside the verifiable subset", "pass each argument explicitly");
+            args.push(parseExpr());
+            if (!eat(",")) break;
+          }
+          expect(")");
+          return { k: "new", name, targs, args, at: span(t.start, prevEnd()) };
+        }
         if (t.text === "new" || t.text === "this" || t.text === "class" || t.text === "super")
           reject("S0105", at(t), `\`${t.text}\` is outside the verifiable subset`, "objects with identity or state cannot be reasoned about as values", [
             "model the data as a tagged union and the methods as functions over it",

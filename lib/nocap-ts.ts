@@ -108,6 +108,9 @@ export const eq = <T>(a: T, b: T): boolean => {
   // Same value: `NaN` equals itself and `0` differs from `-0`, unlike `===` on numbers.
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  // A set or a map is what it holds, in the order it goes through it: so it is verified.
+  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set && eq([...a], [...b]);
+  if (a instanceof Map || b instanceof Map) return a instanceof Map && b instanceof Map && eq([...a.keys()], [...b.keys()]) && eq([...a.values()], [...b.values()]);
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((x, i) => eq(x, b[i]));

@@ -12,6 +12,7 @@ import { sha256Hex } from "../claim/sha256.ts";
 import { CONS, LIST, NIL, childrenOf, dataOf, freeVars, isOpaque, numText, subst, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 import { nativeCall } from "./native.ts";
+import { canonical } from "./canonical.ts";
 
 /** Evaluation steps for one instance, and for the whole search of one law. */
 const INSTANCE_FUEL = 50_000;
@@ -255,7 +256,9 @@ const onDemand = (prog: Program, law: LawDecl, literals: Literals): Counterexamp
     }
     const budget = { fuel: INSTANCE_FUEL };
     const n = normalizer(prog, new Map(), budget);
-    const args = state.args.map((a) => n.norm(subst(a, map)));
+    const real = state.args.map((a) => canonical(n.norm(subst(a, map))));
+    if (real.some((a) => a === null)) return null;
+    const args = real as Term[];
     const result = evaluated(prog, budget, law.body, new Map(params.map((p, i) => [p.name, args[i]!] as const))).value;
     return result.k === "bool" && !result.v ? { values: params.map((p, i) => [p.name, args[i]!] as const) } : null;
   };
@@ -308,7 +311,9 @@ const search = (prog: Program, law: LawDecl, seen: Set<string>, literals?: Liter
       const n = normalizer(prog, new Map(), budget);
       const env = new Map<string, Term>();
       try {
-        const args = combo.map((value) => n.norm(value));
+        const real = combo.map((value) => canonical(n.norm(value)));
+        if (real.some((a) => a === null)) continue;
+        const args = real as Term[];
         // `JSON.stringify` would take `-0` for `0`, and `NaN` for `Infinity`.
         const id = args.map((a) => termKey(a)).join("|");
         if (seen.has(id)) continue;

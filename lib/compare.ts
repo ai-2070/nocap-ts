@@ -36,7 +36,7 @@ const isPlain = (x: object): boolean => {
 };
 
 /**
- * The same value? Arrays and plain objects by what is in them, where a field
+ * The same value? Arrays, sets, maps and plain objects by what is in them, where a field
  * that is `undefined` is the same as none, and anything else by `Object.is`.
  * Two `Date`s or class instances are never taken to be the same, since what
  * they hold cannot be seen.
@@ -45,14 +45,19 @@ const same = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]));
+  // As `eq` has it: what they hold, in order.
+  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set && same([...a], [...b]);
+  if (a instanceof Map || b instanceof Map) return a instanceof Map && b instanceof Map && same([...a.keys()], [...b.keys()]) && same([...a.values()], [...b.values()]);
   if (!isPlain(a) || !isPlain(b)) return false;
   const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
   return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => same(x[k], y[k]));
 };
 
-/** A copy of arrays and plain objects, so that one call cannot change the input of the next. */
+/** A copy of arrays, sets, maps and plain objects, so that one call cannot change the input of the next. */
 const copy = <T>(x: T): T => {
   if (Array.isArray(x)) return x.map(copy) as T;
+  if (x instanceof Set) return new Set([...x].map(copy)) as T;
+  if (x instanceof Map) return new Map([...x].map(([k, v]) => [k, copy(v)])) as T;
   if (typeof x !== "object" || x === null || !isPlain(x)) return x;
   return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, copy(v)])) as T;
 };
@@ -64,6 +69,8 @@ const show = (x: unknown, depth = 0): string => {
   if (typeof x === "function") return "a function";
   if (typeof x !== "object" || x === null) return String(x);
   if (x instanceof Error) return `${x.name}: ${x.message}`;
+  if (x instanceof Set) return `new Set(${show([...x], depth + 1)})`;
+  if (x instanceof Map) return `new Map(${show([...x], depth + 1)})`;
   if (depth > 6) return "...";
   if (Array.isArray(x)) return `[${x.map((y) => show(y, depth + 1)).join(", ")}]`;
   const fields = Object.entries(x).map(([k, v]) => `${k}: ${show(v, depth + 1)}`);

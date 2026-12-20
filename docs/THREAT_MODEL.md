@@ -144,6 +144,11 @@ not return within 5 s is stopped by the clock.
 - A law over a function parameter holds for functions that always give the same
   answer to the same argument, as verified ones do. It says nothing about a
   function that reads the clock or counts its calls.
+- A set or a map is a list of what it holds, in the order it was added. A law about
+  one is proved for every such list, also one that holds an element twice, which no
+  set does. That is more than there are, so it is sound; a counterexample is only
+  given for one JavaScript could have. `eq` in `nocap-ts` compares sets and maps by
+  what they hold, in that order, as the model does.
 - Recursion must shrink one parameter on every call; laws may not prove each
   other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.

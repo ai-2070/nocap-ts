@@ -113,6 +113,19 @@ ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
 
+Sets and maps: `ReadonlySet<T>` and `ReadonlyMap<K, V>`, where `T` and `K` are strings,
+numbers, bigints, booleans or string literals. Read are `new Set(xs)`, `new Set<T>()`,
+`new Map([[k, v], ...])`, `new Map(xs.map((x) => [k, v]))`, `has`, `get`, `size`, and
+`[...s]`, `[...m.keys()]` and `[...m.values()]`. A set holds its elements in the order they
+were first added, as JavaScript goes through them, and compares them as JavaScript does:
+`NaN` is found again and `-0` is `0`. A key that comes again keeps its place and takes the
+later value. `eq` on two sets compares what they hold in that order, so
+`eq(new Set(["a", "b"]), new Set(["b", "a"]))` is false: spread, they differ. A constant
+needs the type `ReadonlySet<T>` or `ReadonlyMap<K, V>`; with `Set<T>` other code could add to
+it. `add`, `delete`, `set` and `clear` change the value, and are not read:
+`new Set([...s, x])` is a set with `x` in it. A set of objects is not read either: it tells
+them apart by identity.
+
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
 type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
@@ -120,7 +133,8 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods that change an array (`push`, `sort`), other methods of objects,
+methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
+other than `new Set` and `new Map`,
 `/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, and every
 global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
 write instead.
@@ -245,7 +259,9 @@ Facts from `cases` and `have` are used by evaluation automatically.
 
 `auto` is the proof for a goal that only needs its cases looked at. It splits,
 again and again, on what evaluation is waiting for, and closes each case with
-`refl`, `arith` or `absurd`. It uses the facts in scope, but no laws and no
+`refl`, `arith` or `absurd`. Where that is a test that a function makes, such as
+`KNOWN.has(key)`, it first tries the test as a whole: two cases, and not one for
+each element of a set of seventy. It uses the facts in scope, but no laws and no
 induction, so it often stands at the end of a step:
 `rewrite(laws.f(tail), auto)`. The search for the cases is not trusted: the kernel
 checks every one. When a case does not close, `P0801` shows it.

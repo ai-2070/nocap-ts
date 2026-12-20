@@ -11,7 +11,8 @@
 
 import { show } from "./kernel/show.ts";
 import { ctorFields } from "./kernel/types.ts";
-import { CONS, LIST, NIL, caseOf, dataOf, isLiteralTag, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
+import { CONS, LIST, MAP, NIL, SET, caseOf, dataOf, isLiteralTag, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
+import { canonical } from "./refute/canonical.ts";
 import { fairProduct, literalsOf, valuesOf, type Literals } from "./refute/refute.ts";
 import { elaborate, resolveImport, type Resolutions } from "./syntax/elaborate.ts";
 import { flatten, lex, type Tok } from "./syntax/lexer.ts";
@@ -172,6 +173,11 @@ export const toJs = (t: Term): unknown => {
       if (t.tag === "?null") return null;
       if (t.tag === "?undefined") return undefined;
       if (isSome(t.tag)) return toJs(t.fields[0]![1]);
+      if (t.tag === SET) return new Set(itemsOf(t.fields[0]![1]).map(toJs));
+      if (t.tag === MAP) {
+        const values = itemsOf(t.fields[1]![1]);
+        return new Map(itemsOf(t.fields[0]![1]).map((k, i) => [toJs(k), toJs(values[i]!)]));
+      }
       if (t.tag === NIL || t.tag === CONS) {
         const out: unknown[] = [];
         for (let rest: Term = t; rest.k === "ctor" && rest.tag === CONS; rest = field(rest, "tail")) out.push(toJs(field(rest, "head")));
@@ -298,6 +304,11 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
   const empty = params.find((p) => smallest(prog, p.type).length === 0);
   if (empty) return { ...about, status: "untested", runs: 0, reason: `no value can be made for \`${empty.name}\`` };
   let deep = 0;
+  /** The values as JavaScript has them, or null for one it could not have. */
+  const real = (args: readonly Term[]): readonly Term[] | null => {
+    const out = args.map(canonical);
+    return out.some((a) => a === null) ? null : (out as Term[]);
+  };
   /** Null when it returned `true`, "deep" when it ran out of stack. */
   const problem = (args: readonly Term[]): string | null => {
     trying(runs, Object.fromEntries(params.map((p, i) => [p.name, show(args[i]!)])));
@@ -331,8 +342,8 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
       search: for (const [i, p] of params.entries())
         for (const v of smaller(prog, p.type, args[i]!)) {
           if (left-- <= 0) break search;
-          const next = args.map((a, j) => (i === j ? v : a));
-          if (problem(next) !== outcome) continue;
+          const next = real(args.map((a, j) => (i === j ? v : a)));
+          if (!next || problem(next) !== outcome) continue;
           args = next;
           found = true;
           break search;
@@ -345,8 +356,10 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
   for (const [until, literals] of passes)
     for (let depth = 0; depth <= MAX_DEPTH && runs < until; depth++) {
       const choices = params.map((p) => valuesOf(prog, p.type, depth, 100, literals));
-      for (const args of fairProduct(choices, until)) {
+      for (const made of fairProduct(choices, until)) {
         if (runs >= until) break;
+        const args = real(made);
+        if (!args) continue;
         const why = failing(args);
         if (why) return failed(args, why);
       }
@@ -354,7 +367,8 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
   const make = maker(prog, l.literals);
   // Few values may be all there are, so the tries are counted too.
   for (let tries = 0; tries < RUNS && runs < RUNS; tries++) {
-    const args = params.map((p) => make(p.type, MAX_DEPTH));
+    const args = real(params.map((p) => make(p.type, MAX_DEPTH)));
+    if (!args) continue;
     const why = failing(args);
     if (why) return failed(args, why);
   }

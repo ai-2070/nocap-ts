@@ -145,9 +145,9 @@ Each law gets one verdict:
 ## How it works
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
-  `bigint`, `number`, `boolean`, `string`, string unions, `T | null`, arrays, object types
-  and unions of them, written as usual: interfaces, `?.`, defaults, spread, template
-  literals, `map` and `filter`. Anything else
+  `bigint`, `number`, `boolean`, `string`, string unions, `T | null`, arrays, sets, maps,
+  object types and unions of them, written as usual: interfaces, `?.`, defaults, spread,
+  template literals, `map` and `filter`. Anything else
   in a file is skipped unless a law mentions it. Modules are loaded by relative
   path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
