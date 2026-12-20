@@ -18,7 +18,7 @@
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ai-2070/ts-proof.git"
+    "url": "git+https://github.com/ai-2070/nocap-ts.git"
   },
   "type": "module",
   "engines": {
