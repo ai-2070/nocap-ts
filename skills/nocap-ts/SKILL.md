@@ -1,16 +1,16 @@
 ---
-name: tsproof
-description: Prove laws about pure TypeScript functions with tsproof, and keep them proved. Use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `tsproof check` reports a law as open, invalid-proof, refuted or unsupported.
+name: nocap-ts
+description: Prove laws about pure TypeScript functions with nocap-ts, and keep them proved. Use when a project has a laws.ts and proofs.ts, when asked to prove, verify or state a law about TypeScript code, or when `nocap-ts check` reports a law as open, invalid-proof, refuted or unsupported.
 ---
 
-# tsproof
+# nocap-ts
 
-tsproof checks proofs that a boolean TypeScript function (a law) returns `true`
+nocap-ts checks proofs that a boolean TypeScript function (a law) returns `true`
 for every input. Proofs are data in a `.ts` file; the verifier never runs them.
 
 Read the full language first. It is short and it is the only reference:
 
-    tsproof guide
+    nocap-ts guide
 
 ## Rules
 
@@ -31,7 +31,7 @@ Read the full language first. It is short and it is the only reference:
 
 ## Loop
 
-1. Run `tsproof check laws.ts proofs.ts --text`.
+1. Run `nocap-ts check laws.ts proofs.ts --text`.
 2. For a law with no proof, start with the line the `L0101` diagnostic gives:
    `export const nameProof = prove(laws.name, (x) => hole());`
 3. Read each diagnostic: `goal` is what remains to show, `in scope` lists the
@@ -67,5 +67,5 @@ Rerun the check after every edit to code that laws mention. A proof written for
 the old code usually becomes `invalid-proof`; repair it with the same loop. To
 detect a law that silently stopped being proved, save a report and compare:
 
-    tsproof check laws.ts proofs.ts > report.json
-    tsproof check laws.ts proofs.ts --against report.json
+    nocap-ts check laws.ts proofs.ts > report.json
+    nocap-ts check laws.ts proofs.ts --against report.json

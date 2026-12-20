@@ -1,6 +1,6 @@
 ![nocap-ts: verify the logic, not the slop.](docs/banner.jpg)
 
-# tsproof
+# nocap-ts
 
 A formal verifier for pure TypeScript, built for AI agents to use. You state a
 law as a boolean function; an agent writes a proof; the verifier accepts the
@@ -34,27 +34,26 @@ There are no runtime dependencies.
 
 With Bun 1.5 or later, from npm:
 
-    bun add -d tsproof
-    bunx tsproof check laws.ts proofs.ts --text
+    bun add -d nocap-ts
+    bunx nocap-ts check laws.ts proofs.ts --text
 
 Or download a standalone binary, which needs no Bun, from
 [GitHub Releases](https://github.com/ai-2070/ts-proof/releases) for Linux, macOS
 or Windows, on x64 or ARM64. `SHA256SUMS` lists the checksums. The macOS binaries
 are not notarized; if macOS blocks one you downloaded in a browser, run
-`xattr -d com.apple.quarantine tsproof`.
+`xattr -d com.apple.quarantine nocap-ts`.
 
-Law and proof files import from `"tsproof"`. The verifier understands that import
+Law and proof files import from `"nocap-ts"`. The verifier understands that import
 by itself; add the package too if you want your editor to type-check them.
 
 The list functions in the [prelude](prelude/list.ts) are ordinary code to be
-verified, so import them by relative path. From a file at the project root:
+verified. Import them from the package:
 
 ```ts
-import { append, length } from "./node_modules/tsproof/prelude/list.ts";
+import { append, length } from "nocap-ts/prelude/list.ts";
 ```
 
-`"tsproof/prelude/list.ts"` does not work: the verifier only loads relative
-imports. The binaries do not include the prelude.
+The binaries do not include the prelude, so add the package to use it.
 
 ## Use
 
@@ -63,11 +62,11 @@ From a source checkout:
     bun install                      # type definitions only
     bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
-    bun run build                    # dist/tsproof, a single executable
+    bun run build                    # dist/nocap-ts, a single executable
 
 Exit status is 0 only when every law is proved. The default output is JSON;
 `--text` prints the same report with Rust-style diagnostics. Give agents
-[`skills/tsproof/SKILL.md`](skills/tsproof/SKILL.md) and `tsproof guide`.
+[`skills/nocap-ts/SKILL.md`](skills/nocap-ts/SKILL.md) and `nocap-ts guide`.
 
 Each law gets one verdict:
 

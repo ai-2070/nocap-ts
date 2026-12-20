@@ -1,4 +1,4 @@
-import { arith, cases, eq, law, prove, refl } from "../../lib/tsproof.ts";
+import { arith, cases, eq, law, prove, refl } from "../../lib/nocap-ts.ts";
 
 // The usual order facts fail for floats: not(x < 0) does not give 0 <= x when x is NaN.
 export const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);

@@ -1,4 +1,4 @@
-import { arith, cases, have, implies, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, implies, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 import * as laws from "./laws.ts";
 import { insert, isSorted, sort } from "./sort.ts";
 

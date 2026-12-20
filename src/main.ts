@@ -13,22 +13,22 @@ import { importsOf } from "./syntax/parser.ts";
 const VERSION = pkg.version;
 const MIN_BUN = "1.5.0";
 
-const USAGE = `tsproof ${VERSION}: checks proofs of laws about pure TypeScript
+const USAGE = `nocap-ts ${VERSION}: checks proofs of laws about pure TypeScript
 
 usage:
-  tsproof check <file.ts>...   check every law in these files and the modules they import,
-                               by relative path or from packages that ship TypeScript source
-      --text                   print Rust-style text instead of JSON
-      --deny-axioms            make any use of an axiom an error
-      --against <report.json>  also compare with a saved report: fail if a law it proved
-                               is not proved now, or if it was made under another calculus
-  tsproof guide                print the guide to the subset, the proof forms and the error codes
-  tsproof version              print the version and the calculus id
+  nocap-ts check <file.ts>...   check every law in these files and the modules they import,
+                                by relative path or from packages that ship TypeScript source
+      --text                    print Rust-style text instead of JSON
+      --deny-axioms             make any use of an axiom an error
+      --against <report.json>   also compare with a saved report: fail if a law it proved
+                                is not proved now, or if it was made under another calculus
+  nocap-ts guide                print the guide to the subset, the proof forms and the error codes
+  nocap-ts version              print the version and the calculus id
 
 exit status: 0 when every law is proved, 1 otherwise, 2 for a usage error`;
 
 const fail = (message: string): never => {
-  console.error(`tsproof: ${message}`);
+  console.error(`nocap-ts: ${message}`);
   process.exit(2);
 };
 
@@ -119,7 +119,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       return 0;
     case "version":
     case "--version":
-      console.log(`tsproof ${VERSION}\ncalculus ${CALCULUS} ${CALCULUS_ID}`);
+      console.log(`nocap-ts ${VERSION}\ncalculus ${CALCULUS} ${CALCULUS_ID}`);
       return 0;
     case undefined:
     case "help":

@@ -1,6 +1,6 @@
 name: Release
 
-# A pushed `v<version>` tag tests the source, builds a standalone `tsproof`
+# A pushed `v<version>` tag tests the source, builds a standalone `nocap-ts`
 # for each platform and the npm package, runs every binary on its own platform,
 # then publishes a GitHub Release and the package to npm (secret NPM_TOKEN).
 # The tag must match the version in package.json.
@@ -61,9 +61,9 @@ jobs:
         run: |
           mkdir -p release
           for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64 windows-arm64; do
-            name="tsproof-v$VERSION-$target"
-            exe=tsproof
-            [[ "$target" == windows-* ]] && exe=tsproof.exe
+            name="nocap-ts-v$VERSION-$target"
+            exe=nocap-ts
+            [[ "$target" == windows-* ]] && exe=nocap-ts.exe
             mkdir -p "dist/$name"
             bun build --compile --trim --target="bun-$target" src/main.ts --outfile "dist/$name/$exe"
             cp LICENSE-MIT LICENSE-APACHE README.md "dist/$name/"
@@ -73,7 +73,7 @@ jobs:
               tar -czf "release/$name.tar.gz" -C dist "$name"
             fi
           done
-          (cd release && sha256sum tsproof-* > SHA256SUMS)
+          (cd release && sha256sum nocap-ts-* > SHA256SUMS)
 
       # Installed into an empty project, so a file missing from "files" in
       # package.json fails here and not after publishing.
@@ -83,11 +83,11 @@ jobs:
           npm pack --pack-destination npm-dist
           project=$(mktemp -d)
           cp examples/nat/*.ts "$project"
-          perl -pi -e 's#"\.\./\.\./lib/tsproof\.ts"#"tsproof"#' "$project"/*.ts
-          tarball="$PWD/npm-dist/tsproof-$VERSION.tgz"
+          perl -pi -e 's#"\.\./\.\./lib/nocap-ts\.ts"#"nocap-ts"#' "$project"/*.ts
+          tarball="$PWD/npm-dist/nocap-ts-$VERSION.tgz"
           cd "$project"
           bun add "$tarball"
-          ./node_modules/.bin/tsproof check laws.ts proofs.ts --text
+          ./node_modules/.bin/nocap-ts check laws.ts proofs.ts --text
 
       - uses: actions/upload-artifact@v7
         with:
@@ -135,7 +135,7 @@ jobs:
           else
             tar -xzf release/*-${{ matrix.target }}.tar.gz -C unpacked
           fi
-          bin=$(echo unpacked/*/tsproof*)
+          bin=$(echo unpacked/*/nocap-ts*)
           "$bin" version
           "$bin" check examples/nat/laws.ts examples/nat/proofs.ts --text
           "$bin" check examples/sort/laws.ts examples/sort/proofs.ts --text

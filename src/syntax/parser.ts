@@ -296,7 +296,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
         i++;
         return { k: "str", v: t.value, at: at(t) };
       case "template":
-        return reject("S0113", at(t), "template literals are outside the verifiable subset", "strings are built explicitly here", ["join strings with `concat(a, b)` from tsproof"]);
+        return reject("S0113", at(t), "template literals are outside the verifiable subset", "strings are built explicitly here", ["join strings with `concat(a, b)` from nocap-ts"]);
       case "regex":
         return reject("S0113", at(t), "regular expressions are outside the verifiable subset", "write the check as a recursive function");
       case "id": {

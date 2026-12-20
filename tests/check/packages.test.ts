@@ -1,4 +1,4 @@
-// An effect library that comes from a package, and tsproof itself used as a
+// An effect library that comes from a package, and nocap-ts itself used as a
 // package. The project is written to a scratch folder and checked from there.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, rm, symlink } from "node:fs/promises";
@@ -20,16 +20,16 @@ export const sleep = (ms: bigint): Sleep => ({ tag: "clock/sleep", ms });
   "node_modules/compiled-only/index.js": "export const opaque = (n) => n;\n",
   "app.ts": `import { sleep } from "fx-clock";
 import type { Sleep } from "fx-clock/types.ts";
-import { effectsOf, run, type Step } from "tsproof/prelude/effects.ts";
-import { all } from "tsproof/prelude/list.ts";
+import { effectsOf, run, type Step } from "nocap-ts/prelude/effects.ts";
+import { all } from "nocap-ts/prelude/list.ts";
 export type Tick = { readonly tag: "tick" };
 export const step = (n: bigint, e: Tick): Step<bigint, Sleep> => ({ state: n + 1n, effects: [sleep(10n)] });
 export const short = (s: Sleep): boolean => s.ms <= 10n;
 export const everySleepIsShort = (events: readonly Tick[]): boolean => all(short, effectsOf(run(step, 0n, events)));
 `,
-  "laws.ts": `import { cases, law, prove, refl, rewrite } from "tsproof";
-import { all, append } from "tsproof/prelude/list.ts";
-import { effectsOf, run, stateOf } from "tsproof/prelude/effects.ts";
+  "laws.ts": `import { cases, law, prove, refl, rewrite } from "nocap-ts";
+import { all, append } from "nocap-ts/prelude/list.ts";
+import { effectsOf, run, stateOf } from "nocap-ts/prelude/effects.ts";
 import type { Sleep } from "fx-clock/types.ts";
 import { short, step, type Tick } from "./app.ts";
 export const allAppend = law((xs: readonly Sleep[], ys: readonly Sleep[]): boolean => all(short, append(xs, ys)) === (all(short, xs) && all(short, ys)));
@@ -42,7 +42,7 @@ export const shortSleepsProof = prove(shortSleeps, (n, events) =>
     cons: ({ head, tail }) => rewrite(shortSleeps(stateOf(step(n, head)), tail), refl),
   }));
 `,
-  "uses-compiled.ts": `import { law, prove, refl } from "tsproof";
+  "uses-compiled.ts": `import { law, prove, refl } from "nocap-ts";
 import { opaque } from "compiled-only";
 export const target = law((n: bigint): boolean => opaque(n) === n);
 export const p = prove(target, (n) => refl);
@@ -54,8 +54,8 @@ beforeAll(async () => {
     await mkdir(resolve(root, path, ".."), { recursive: true });
     await Bun.write(resolve(root, path), text);
   }
-  // tsproof as an installed package: a link to this repository.
-  await symlink(repo, resolve(root, "node_modules/tsproof"), "dir");
+  // nocap-ts as an installed package: a link to this repository.
+  await symlink(repo, resolve(root, "node_modules/nocap-ts"), "dir");
 });
 
 afterAll(async () => {
@@ -68,7 +68,7 @@ const run = async (...args: string[]) => {
   return { out, err, code };
 };
 
-test("a law over an effect library from a package, with the prelude from the tsproof package, is proved", async () => {
+test("a law over an effect library from a package, with the prelude from the nocap-ts package, is proved", async () => {
   const r = await run("check", "laws.ts");
   expect(r.err).toBe("");
   const report = JSON.parse(r.out);
@@ -86,7 +86,7 @@ test("a package that ships no TypeScript source is not loaded, and the law says 
 
 test("the checker itself looks nothing up: it uses only the resolutions it is given", () => {
   const files = new Map([
-    ["laws.ts", 'import { law, prove, refl } from "tsproof";\nimport { one } from "pkg";\nexport const target = law((): boolean => one === 1n);\nexport const p = prove(target, () => refl);\n'],
+    ["laws.ts", 'import { law, prove, refl } from "nocap-ts";\nimport { one } from "pkg";\nexport const target = law((): boolean => one === 1n);\nexport const p = prove(target, () => refl);\n'],
     ["vendor/pkg.ts", "export const one: bigint = 1n;\n"],
   ]);
   expect(check(files).verdicts[0]!.status).toBe("unsupported");

@@ -1,4 +1,4 @@
-import { cases, eq, law, prove, refl } from "../../lib/tsproof.ts";
+import { cases, eq, law, prove, refl } from "../../lib/nocap-ts.ts";
 
 // Two "libraries" of requests, with namespaced tags.
 export type Http = { readonly tag: "http/get"; readonly url: string } | { readonly tag: "http/post"; readonly url: string; readonly body: string };

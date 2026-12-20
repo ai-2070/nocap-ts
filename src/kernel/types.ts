@@ -351,7 +351,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
           if (t.op === "eqPrim" && both.k !== "int" && both.k !== "bool" && both.k !== "str" && both.k !== "never")
             bail("T0141", t.at, "`===` compares object identity in JavaScript", {
               label: `both sides have type \`${showType(both)}\``,
-              help: ["use `eq(a, b)` from tsproof for structural equality"],
+              help: ["use `eq(a, b)` from nocap-ts for structural equality"],
             });
           if (!equatable(env.prog, both)) bail("T0140", t.at, "functions cannot be compared for equality", { label: `type \`${showType(both)}\`` });
           return tBool;

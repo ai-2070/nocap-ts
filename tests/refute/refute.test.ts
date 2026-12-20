@@ -33,14 +33,14 @@ test("a bug in the code under a true-looking law is found", () => {
 export const sort = (xs: readonly bigint[]): readonly bigint[] => xs.length === 0 ? [] : sort(xs.slice(1));
 export const size = (xs: readonly bigint[]): bigint => xs.length === 0 ? 0n : 1n + size(xs.slice(1));
 `;
-  const laws = `import { law } from "./tsproof.ts";\nimport { size, sort } from "./sort.ts";\nexport const sortKeepsSize = law((xs: readonly bigint[]): boolean => size(sort(xs)) === size(xs));\n`;
+  const laws = `import { law } from "./nocap-ts.ts";\nimport { size, sort } from "./sort.ts";\nexport const sortKeepsSize = law((xs: readonly bigint[]): boolean => size(sort(xs)) === size(xs));\n`;
   const r = check(project({ "sort.ts": sort, "laws.ts": laws, "proofs.ts": proofs("") }));
   expect(r.verdicts[0]!.status).toBe("refuted");
   expect(r.verdicts[0]!.counterexample).toEqual({ xs: "[0n]" });
 });
 
 test("true laws are not refuted, proved or not", () => {
-  const r = check(disk("examples/nat/laws.ts", "examples/nat/nat.ts", "lib/tsproof.ts"));
+  const r = check(disk("examples/nat/laws.ts", "examples/nat/nat.ts", "lib/nocap-ts.ts"));
   expect(r.verdicts.map((x) => x.status)).toEqual(["open", "open", "open", "open", "open", "open"]);
   expect(r.diagnostics).toEqual([]);
 });

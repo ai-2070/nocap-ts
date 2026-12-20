@@ -6,8 +6,8 @@ import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { check } from "../src/check.ts";
 
-const api = readFileSync("lib/tsproof.ts", "utf8");
-const run = (path: string) => check(new Map([[path, readFileSync(path, "utf8")], ["lib/tsproof.ts", api]]));
+const api = readFileSync("lib/nocap-ts.ts", "utf8");
+const run = (path: string) => check(new Map([[path, readFileSync(path, "utf8")], ["lib/nocap-ts.ts", api]]));
 const files = (dir: string): string[] => [...new Glob(`${dir}/*.ts`).scanSync(".")].sort();
 
 test("valid proofs are accepted", () => {

@@ -1,4 +1,4 @@
-import { implies, law } from "../../lib/tsproof.ts";
+import { implies, law } from "../../lib/nocap-ts.ts";
 import { append, length } from "../../prelude/list.ts";
 import { insert, isSorted, sort } from "./sort.ts";
 

@@ -1,4 +1,4 @@
-import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 
 // The argument moves away from the bound.
 export const up = (n: bigint): bigint => (n <= 0n ? 0n : up(n + 1n));

@@ -1,4 +1,4 @@
-import { law, prove, refl } from "../../lib/tsproof.ts";
+import { law, prove, refl } from "../../lib/nocap-ts.ts";
 
 // A value of the union is not a value of a member until its case is known.
 export type Http = { readonly tag: "http/get"; readonly url: string };

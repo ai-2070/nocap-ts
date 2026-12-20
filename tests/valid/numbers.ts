@@ -1,4 +1,4 @@
-import { cases, eq, law, prove, refl } from "../../lib/tsproof.ts";
+import { cases, eq, law, prove, refl } from "../../lib/nocap-ts.ts";
 
 export const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 export const floorSide = (x: number): number => (x < 0 ? Math.floor(-0.5) : Math.floor(0.5));

@@ -1,4 +1,4 @@
-import { cases, prove, refl } from "../../lib/tsproof.ts";
+import { cases, prove, refl } from "../../lib/nocap-ts.ts";
 import * as laws from "./laws.ts";
 
 export const clampIdempotent = prove(laws.clampIdempotent, (x) =>

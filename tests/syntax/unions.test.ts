@@ -40,13 +40,13 @@ test("the kernel does not take a union's word for what it contains", () => {
 });
 
 test("unions of unions with namespaced tags are proved end to end", () => {
-  const r = check(new Map([["tests/valid/unions.ts", readFileSync("tests/valid/unions.ts", "utf8")], ["lib/tsproof.ts", readFileSync("lib/tsproof.ts", "utf8")]]));
+  const r = check(new Map([["tests/valid/unions.ts", readFileSync("tests/valid/unions.ts", "utf8")], ["lib/nocap-ts.ts", readFileSync("lib/nocap-ts.ts", "utf8")]]));
   expect(r.verdicts.map((x) => `${x.law}: ${x.status}`)).toEqual(["getTarget: proved", "widenKeeps: proved", "requestsHaveTargets: proved"]);
 });
 
 test("a missing case is suggested with a quoted key", () => {
   const src = readFileSync("tests/valid/unions.ts", "utf8").replace('cases(h, { "http/get": () => refl, "http/post": () => refl })', 'cases(h, { "http/get": () => refl })');
-  const r = check(new Map([["u.ts", src.replace("../../lib/tsproof.ts", "./tsproof.ts")], ["tsproof.ts", readFileSync("lib/tsproof.ts", "utf8")]]));
+  const r = check(new Map([["u.ts", src.replace("../../lib/nocap-ts.ts", "./nocap-ts.ts")], ["nocap-ts.ts", readFileSync("lib/nocap-ts.ts", "utf8")]]));
   const d = r.verdicts.find((x) => x.law === "widenKeeps")!.diagnostics[0]!;
   expect(d.code).toBe("P0502");
   expect(d.help[0]).toBe('cover every case: `cases(h, { "http/get": ({ url }) => hole(), "http/post": ({ url, body }) => hole() })`');

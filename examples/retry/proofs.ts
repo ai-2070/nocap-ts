@@ -1,4 +1,4 @@
-import { arith, cases, have, implies, law, prove, refl, rewrite } from "../../lib/tsproof.ts";
+import { arith, cases, have, implies, law, prove, refl, rewrite } from "../../lib/nocap-ts.ts";
 import { effectsOf, run, stateOf } from "../../prelude/effects.ts";
 import { all, append, count } from "../../prelude/list.ts";
 import { allowed, budget, initial, isRequest, step, valid, type Effect, type Event, type State } from "./app.ts";

@@ -4,7 +4,7 @@ import { checkProgram } from "../../src/kernel/check.ts";
 import { normalizer } from "../../src/kernel/norm.ts";
 import { show } from "../../src/kernel/show.ts";
 import { termKey } from "../../src/kernel/term.ts";
-import { eq } from "../../lib/tsproof.ts";
+import { eq } from "../../lib/nocap-ts.ts";
 import { parseExpression } from "../../src/syntax/parser.ts";
 import { readFileSync } from "node:fs";
 import { disk } from "../check/files.ts";
@@ -19,7 +19,7 @@ const gate = (body: string): string => {
 };
 
 test("the number example is proved", () => {
-  const r = check(disk("examples/number/laws.ts", "examples/number/proofs.ts", "examples/number/shapes.ts", "lib/tsproof.ts"));
+  const r = check(disk("examples/number/laws.ts", "examples/number/proofs.ts", "examples/number/shapes.ts", "lib/nocap-ts.ts"));
   expect(r.verdicts.map((x) => `${x.law}: ${x.status}`)).toEqual(["clampIdempotent: proved", "signIsSmall: proved", "floorSideIsNotPositive: proved", "concrete: proved"]);
   expect(r.ok).toBe(true);
 });
@@ -107,7 +107,7 @@ test("eq is the same value; === on numbers is the IEEE comparison", () => {
 
 test("false laws about numbers are refuted with the value that breaks them", () => {
   const run = (law: string) => {
-    const r = check(new Map([["l.ts", `import { eq, law } from "./tsproof.ts";\nexport const target = law(${law});\n`], ["tsproof.ts", readFileSync("lib/tsproof.ts", "utf8")]]));
+    const r = check(new Map([["l.ts", `import { eq, law } from "./nocap-ts.ts";\nexport const target = law(${law});\n`], ["nocap-ts.ts", readFileSync("lib/nocap-ts.ts", "utf8")]]));
     return [r.verdicts[0]!.status, r.verdicts[0]!.counterexample];
   };
   expect(run("(x: number): boolean => x === x")).toEqual(["refuted", { x: "NaN" }]);

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { check } from "../../src/check.ts";
 import { disk } from "./files.ts";
 
-const FILES = ["examples/retry/laws.ts", "examples/retry/proofs.ts", "examples/retry/app.ts", "effects/http.ts", "effects/log.ts", "prelude/effects.ts", "prelude/list.ts", "lib/tsproof.ts"];
+const FILES = ["examples/retry/laws.ts", "examples/retry/proofs.ts", "examples/retry/app.ts", "effects/http.ts", "effects/log.ts", "prelude/effects.ts", "prelude/list.ts", "lib/nocap-ts.ts"];
 const app = readFileSync("examples/retry/app.ts", "utf8");
 const withApp = (text: string) => {
   expect(text).not.toBe(app);

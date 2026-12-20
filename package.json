@@ -1,5 +1,5 @@
 {
-  "name": "tsproof",
+  "name": "nocap-ts",
   "version": "0.1.0",
   "description": "A formal verifier for pure TypeScript, built for AI agents to use",
   "license": "MIT OR Apache-2.0",
@@ -21,10 +21,10 @@
     "LICENSE-MIT"
   ],
   "bin": {
-    "tsproof": "src/main.ts"
+    "nocap-ts": "src/main.ts"
   },
   "exports": {
-    ".": "./lib/tsproof.ts",
+    ".": "./lib/nocap-ts.ts",
     "./shell": "./lib/shell.ts",
     "./prelude/*": "./prelude/*",
     "./effects/*": "./effects/*"
@@ -33,7 +33,7 @@
     "test": "bun test",
     "check": "bun check",
     "calculus-id": "bun scripts/gen-calculus-id.ts",
-    "build": "bun build --compile --trim src/main.ts --outfile dist/tsproof"
+    "build": "bun build --compile --trim src/main.ts --outfile dist/nocap-ts"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0"
