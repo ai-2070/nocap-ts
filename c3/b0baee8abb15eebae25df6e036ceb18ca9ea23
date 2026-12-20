@@ -1,0 +1,49 @@
+src/main.ts
+  s_ce77cafc86cdfb::t_543ab975e2dda6 5-7,9,14,20-21,44-45,50,53-66,70-71,77-79,86,99,111-145,147-152,165-173,192-195
+tests/node/node.test.ts
+  s_ce77cafc86cdfb::t_cc27cbb44e3a43 1-39,41-42,45-169,171-195
+  s_ce77cafc86cdfb::t_3945549262f854 40,43-44,170
+src/node-resolve.ts
+  s_ce77cafc86cdfb::t_543ab975e2dda6 1-26,28-69,71-126
+  s_ce77cafc86cdfb::t_3a614db0f09868 27
+  s_ce77cafc86cdfb::t_b4b39b14f27a21 70
+src/syntax/elaborate.ts
+  s_ce77cafc86cdfb::t_543ab975e2dda6 102,107,220-225,301-302,304,395,969
+AGENTS.md
+  s_ce77cafc86cdfb::t_3a614db0f09868 13,20,35-37,58-59,104-105
+  s_ce77cafc86cdfb::t_e4b2b06cabef14 106-107
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_3a614db0f09868 20-21
+  s_ce77cafc86cdfb::t_a107ff4789f972 22
+docs/THREAT_MODEL.md
+  s_ce77cafc86cdfb::t_3a614db0f09868 30-36,85
+.gitignore
+  s_ce77cafc86cdfb::t_b4b39b14f27a21 2
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_3a614db0f09868 4
+package.json
+  s_ce77cafc86cdfb::t_b4b39b14f27a21 16,26-27,34,41,44-67,73-74
+README.md
+  s_ce77cafc86cdfb::t_3a614db0f09868 32,72,77-87,181-183,200,203-204
+  s_ce77cafc86cdfb::t_754811efbffb4f 205
+skills/nocap-ts/SKILL.md
+  s_ce77cafc86cdfb::t_3a614db0f09868 13,15-16,18-19
+scripts/build-js.ts
+  s_ce77cafc86cdfb::t_b4b39b14f27a21 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c3b0baee8abb15eebae25df6e036ceb18ca9ea23",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
