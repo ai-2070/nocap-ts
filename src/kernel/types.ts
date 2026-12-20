@@ -9,6 +9,8 @@ import {
   LIST,
   NIL,
   dataOf,
+  hasEq,
+  refsOf,
   tBool,
   tInt,
   tNever,
@@ -29,6 +31,8 @@ export type TypeEnv = {
   readonly prog: Program;
   readonly vars: ReadonlyMap<string, Type>;
   readonly tvars: ReadonlySet<string>;
+  /** May values whose type is a type parameter be compared? Set for definitions that `comparesGenerics`. */
+  readonly compares: boolean;
 };
 
 const tagName = (tag: string): string => (tag === NIL ? "[]" : tag === CONS ? "[head, ...tail]" : tag === "" ? "{ ... }" : `"${tag}"`);
@@ -143,22 +147,33 @@ const mismatch = (at: Span | undefined, expected: Type, found: Type, what = "mis
     ],
   });
 
-/** Can values of this type be compared with `eq`? Functions cannot. */
-const equatable = (prog: Program, t: Type, seen: ReadonlySet<string> = new Set()): boolean => {
-  switch (t.k) {
-    case "fn":
-      return false;
-    case "data": {
-      if (!t.args.every((a) => equatable(prog, a, seen))) return false;
-      if (seen.has(t.name)) return true;
-      const decl = dataOf(prog, t.name);
-      if (!decl) return true;
-      const next = new Set([...seen, t.name]);
-      return decl.ctors.every((c) => c.fields.every((f) => f.type.k === "tvar" || equatable(prog, f.type, next)));
-    }
-    default:
-      return true;
+/** Does a value of this type hold a function? Fields never do by themselves (`checkData`), so the arguments decide. */
+const hasTvar = (t: Type): boolean => t.k === "tvar" || (t.k === "data" && t.args.some(hasTvar)) || (t.k === "fn" && (t.params.some(hasTvar) || hasTvar(t.result)));
+
+/** Can values of this type be compared, here? A type parameter can when no instance of it holds a function. */
+const comparable = (env: TypeEnv, t: Type): boolean => !hasFn(t) && (env.compares || !hasTvar(t));
+
+export const hasFn = (t: Type): boolean => t.k === "fn" || (t.k === "data" && t.args.some(hasFn));
+
+/**
+ * Does calling this definition compare values whose type is one of its type
+ * parameters? Read off conservatively: any equality in a generic definition,
+ * or in one it refers to, counts. Functions cannot be compared, so such a
+ * definition cannot be used at a type that holds one.
+ */
+const comparesGenerics = (prog: Program, name: string): boolean => {
+  const seen = new Set<string>();
+  const stack = [name];
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    const def = prog.defs.get(next);
+    if (!def || def.tparams.length === 0) continue;
+    if (hasEq(def.body)) return true;
+    stack.push(...refsOf(def.body));
   }
+  return false;
 };
 
 const findCtors = (prog: Program, tag: string, fieldNames: readonly string[]): { decl: DataDecl; ctor: Ctor }[] => {
@@ -183,6 +198,7 @@ const applyParams = (
   args: readonly Term[],
   what: string,
   at: Span | undefined,
+  callee?: string,
 ): Type => {
   if (params.length !== args.length)
     bail("T0103", at, `${what} takes ${params.length} argument(s), found ${args.length}`, { label: `expected ${params.length} argument(s)` });
@@ -207,6 +223,8 @@ const applyParams = (
     const expected = substType(params[i]!.type, full);
     if (actual && !assignable(env.prog, actual, expected)) mismatch(args[i]!.at ?? at, expected, actual);
   });
+  if (callee !== undefined && comparesGenerics(env.prog, callee) && ![...full.values()].every((t) => comparable(env, t)))
+    bail("T0140", at, `${what} compares values with \`eq\`, and functions cannot be compared for equality`, { label: "used here at a type that holds a function" });
   return substType(result, full);
 };
 
@@ -287,7 +305,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
     case "app": {
       if (t.fn.k === "ref") {
         const def = env.prog.defs.get(t.fn.name);
-        if (def && def.params !== null) return applyParams(env, def.tparams, def.params, def.result, t.args, `\`${def.name.slice(def.name.lastIndexOf(":") + 1)}\``, t.at);
+        if (def && def.params !== null) return applyParams(env, def.tparams, def.params, def.result, t.args, `\`${def.name.slice(def.name.lastIndexOf(":") + 1)}\``, t.at, def.name);
       }
       const ft = synth(env, t.fn);
       if (ft.k !== "fn") return bail("T0104", t.fn.at ?? t.at, "this is not a function", { label: `has type \`${showType(ft)}\`` });
@@ -353,7 +371,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
               label: `both sides have type \`${showType(both)}\``,
               help: ["use `eq(a, b)` from nocap-ts for structural equality"],
             });
-          if (!equatable(env.prog, both)) bail("T0140", t.at, "functions cannot be compared for equality", { label: `type \`${showType(both)}\`` });
+          if (!comparable(env, both)) bail("T0140", t.at, "functions cannot be compared for equality", { label: `type \`${showType(both)}\`` });
           return tBool;
         }
       }
@@ -430,6 +448,7 @@ export const check = (env: TypeEnv, t: Term, expected: Type): void => {
         bail("T0123", t.at, `wrong fields for ${tagName(t.tag)}`, {
           label: [missing.length ? `missing: ${missing.join(", ")}` : "", extra.length ? `unknown: ${extra.join(", ")}` : ""].filter(Boolean).join("; "),
         });
+      distinct(given, t.at, "field");
       t.fields.forEach(([n, f]) => check(env, f, fields.find((x) => x.name === n)!.type));
       return;
     }
@@ -467,15 +486,25 @@ export const check = (env: TypeEnv, t: Term, expected: Type): void => {
 
 // ---- declarations ---------------------------------------------------------
 
-const hasFn = (t: Type): boolean => t.k === "fn" || (t.k === "data" && t.args.some(hasFn));
+const distinct = (names: readonly string[], at: Span | undefined, what: string): void => {
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) bail("T0165", at, `the ${what} \`${name}\` appears twice`);
+    seen.add(name);
+  }
+};
 
 export const checkData = (prog: Program, decl: DataDecl): void => {
   checkIncludes(prog, decl);
-  const env: TypeEnv = { prog, vars: new Map(), tvars: new Set(decl.tparams) };
+  const env: TypeEnv = { prog, vars: new Map(), tvars: new Set(decl.tparams), compares: false };
   const tags = new Set<string>();
+  distinct(decl.tparams, decl.at, "type parameter");
   for (const ctor of decl.ctors) {
+    distinct(ctor.fields.map((f) => f.name), decl.at, "field");
     if (tags.has(ctor.tag)) bail("T0160", decl.at, `the tag ${tagName(ctor.tag)} appears twice in this union`);
     tags.add(ctor.tag);
+    // A case without a tag is shown as `record`, which must not be confused with a tag of that name.
+    if (ctor.tag === "" && decl.ctors.length > 1) bail("T0164", decl.at, "every case of a union needs a tag");
     for (const f of ctor.fields) {
       wfType(env, f.type, decl.at);
       if (hasFn(f.type))
@@ -507,14 +536,18 @@ const checkIncludes = (prog: Program, decl: DataDecl): void => {
 };
 
 export const checkDef = (prog: Program, def: Def): void => {
-  const env: TypeEnv = { prog, vars: new Map((def.params ?? []).map((p) => [p.name, p.type] as const)), tvars: new Set(def.tparams) };
+  const env: TypeEnv = { prog, vars: new Map((def.params ?? []).map((p) => [p.name, p.type] as const)), tvars: new Set(def.tparams), compares: comparesGenerics(prog, def.name) };
+  distinct(def.tparams, def.at, "type parameter");
+  if (def.params === null && def.tparams.length) bail("T0163", def.at, "a constant cannot have type parameters");
+  distinct((def.params ?? []).map((p) => p.name), def.at, "parameter");
   (def.params ?? []).forEach((p) => wfType(env, p.type, def.at));
   wfType(env, def.result, def.at);
   check(env, def.body, def.result);
 };
 
 export const checkLawStatement = (prog: Program, law: LawDecl): void => {
-  const env: TypeEnv = { prog, vars: new Map(law.params.map((p) => [p.name, p.type] as const)), tvars: new Set() };
+  const env: TypeEnv = { prog, vars: new Map(law.params.map((p) => [p.name, p.type] as const)), tvars: new Set(), compares: false };
+  distinct(law.params.map((p) => p.name), law.at, "parameter");
   law.params.forEach((p) => wfType(env, p.type, law.at));
   check(env, law.body, tBool);
 };

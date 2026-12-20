@@ -191,7 +191,7 @@ export const explain = (input: ExplainInput, f: ProofFailure): ProofFailure => {
 
   try {
     const E = env();
-    const n = normalizer(prog, rulesOf(E, ctx).rules, E.budget);
+    const n = normalizer(prog, rulesOf(E, ctx).rules, E.budget, ctx.vars);
     const blocker = rootBlocker(n, f.residual ?? n.norm(ctx.goal));
     if (blocker && printable(blocker)) {
       const type = synth(typeEnv(E, ctx), blocker);

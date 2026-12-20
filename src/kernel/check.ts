@@ -34,6 +34,23 @@ export const checkProgram = (prog: Program): ReadonlyMap<string, Failure> => {
   return out;
 };
 
+/**
+ * The part of a program that proofs may rely on. Declarations that fail are
+ * taken out, and what is left is checked again, until nothing fails: a
+ * declaration that mentions a rejected one is rejected with it. Statements and
+ * proofs are checked against `prog`, in which every declaration is sound.
+ */
+export const admit = (prog: Program): { readonly prog: Program; readonly broken: ReadonlyMap<string, Failure> } => {
+  const broken = new Map<string, Failure>();
+  for (let p = prog; ; ) {
+    const failed = checkProgram(p);
+    if (failed.size === 0) return { prog: p, broken };
+    for (const [name, f] of failed) broken.set(name, f);
+    const kept = <T>(decls: ReadonlyMap<string, T>): ReadonlyMap<string, T> => new Map([...decls].filter(([name]) => !failed.has(name)));
+    p = { datas: kept(p.datas), defs: kept(p.defs) };
+  }
+};
+
 /** Every definition a term depends on, directly or through other definitions. */
 export const closureOf = (prog: Program, roots: Iterable<string>): ReadonlySet<string> => {
   const seen = new Set<string>();
@@ -48,9 +65,9 @@ export const closureOf = (prog: Program, roots: Iterable<string>): ReadonlySet<s
   return seen;
 };
 
-/** Is the statement a well-typed boolean over sound definitions? */
+/** Is the statement a well-typed boolean over sound definitions? `prog` and `broken` come from `admit`. */
 export const checkStatement = (prog: Program, broken: ReadonlyMap<string, Failure>, law: LawDecl): Failure | null => {
-  for (const name of closureOf(prog, refsOf(law.body))) {
+  for (const name of refsOf(law.body)) {
     const f = broken.get(name);
     if (f)
       return failure("L0201", law.at, `law \`${shortName(law.name)}\` mentions \`${shortName(name)}\`, which is outside the verifiable subset`, {
@@ -62,7 +79,7 @@ export const checkStatement = (prog: Program, broken: ReadonlyMap<string, Failur
 };
 
 /**
- * Checks `proof` against `law`. `names` are the names the proof gives to the
+ * Checks `proof` against `law`, over a program that came from `admit`. `names` are the names the proof gives to the
  * law's parameters. Other laws are taken as true here; the caller decides
  * whether they are.
  */

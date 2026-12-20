@@ -24,8 +24,10 @@ const PUNCT = [
 
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "do", "else", "in", "of", "void", "throw", "new", "delete", "await", "yield"]);
 
-const isIdStart = (c: string): boolean => /[A-Za-z_$]/.test(c) || c > "\x7f";
-const isIdPart = (c: string): boolean => /[A-Za-z0-9_$]/.test(c) || c > "\x7f";
+const isIdStart = (c: string): boolean => /^[\p{ID_Start}_$]$/u.test(c);
+const isIdPart = (c: string): boolean => /^[\p{ID_Continue}$\u200c\u200d]$/u.test(c);
+/** The four characters that end a line, and so a `//` comment, in JavaScript. */
+const isLineEnd = (c: string): boolean => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
 const isDigit = (c: string): boolean => c >= "0" && c <= "9";
 
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", "0": "\0" };
@@ -73,16 +75,16 @@ export const lex = (text: string): Tok[] => {
 
   while (i < text.length) {
     const c = text[i]!;
-    if (c === "\n") {
+    if (isLineEnd(c)) {
       nl = true;
       i++;
-    } else if (c === " " || c === "\t" || c === "\r" || c === "\ufeff") i++;
+    } else if (/\s/.test(c)) i++;
     else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
+      while (i < text.length && !isLineEnd(text[i]!)) i++;
     } else if (c === "/" && text[i + 1] === "*") {
       const close = text.indexOf("*/", i + 2);
       const end = close < 0 ? text.length : close + 2;
-      if (text.slice(i, end).includes("\n")) nl = true;
+      if ([...text.slice(i, end)].some(isLineEnd)) nl = true;
       i = end;
     } else if (isIdStart(c)) {
       const start = i;
