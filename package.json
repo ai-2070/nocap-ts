@@ -1,6 +1,6 @@
 {
   "name": "nocap-ts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mathematical proofs for pure TypeScript: your AI agent writes them, nocap-ts checks them. A test tries a few inputs; a proof covers every one.",
   "keywords": [
     "nocap",
