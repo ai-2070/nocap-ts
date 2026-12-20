@@ -2175,6 +2175,30 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return { terms: [a, b], type: ta };
     };
 
+    /** `a === b` for values of a type with `null` or `undefined` around numbers, as JavaScript has it. */
+    const sameOrMissing = (a: Term, b: Term, type: Type & { k: "data" }, at: Span): Term => {
+      const inner = type.args[0]!;
+      const some = `${type.name}.some`;
+      const [x, y] = [`'l${type.name}`, `'r${type.name}`];
+      const both = isMaybe(inner) ? sameOrMissing({ k: "var", name: x }, { k: "var", name: y }, inner, at) : ({ k: "prim", op: "feq", args: [{ k: "var", name: x }, { k: "var", name: y }], at } as Term);
+      const side = (missing: Term, there: Term): Term => ({ k: "match", scrut: b, arms: [{ tag: type.name, binders: [], body: missing }, { tag: some, binders: [["value", y]], body: there }], at });
+      return { k: "match", scrut: a, arms: [{ tag: type.name, binders: [], body: side(TRUE, FALSE) }, { tag: some, binders: [["value", x]], body: side(FALSE, both) }], at };
+    };
+
+    /**
+     * `x! < y` where `x` may be `undefined`: JavaScript compares `NaN` then, which is never
+     * less, nor more, nor equal. So it is `x !== undefined && x < y`. Not for `null`, which is `0`.
+     */
+    const pastMissing = (e: Expr & { k: "binary" }, sc: Scope): Expr | null => {
+      const side = e.l.k === "nonnull" ? "l" : e.r.k === "nonnull" ? "r" : null;
+      if (side === null) return null;
+      const bare = (e[side] as Expr & { k: "nonnull" }).e;
+      const type = typeOfExpr(bare, sc);
+      if (!isMaybe(type) || type.name !== MISSING.undefined || isMaybe(type.args[0]) || place(bare, sc) === null) return null;
+      const there: Expr = { k: "binary", op: "!==", l: bare, r: { k: "id", name: "undefined", at: e.at }, at: e.at, opAt: e.opAt };
+      return { k: "binary", op: "&&", l: there, r: { ...e, [side]: bare }, at: e.at, opAt: e.opAt };
+    };
+
     /** `===` between two values. It compares objects by identity, so for data only `eq` will do. */
     const equal = (e: Expr & { k: "binary" }, sc: Scope, numeric: boolean): Term => {
       const missing = missingOf(e.l, sc) ?? missingOf(e.r, sc);
@@ -2184,9 +2208,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const inner = isMaybe(type) ? (isMaybe(type.args[0]) ? type.args[0].args[0] : type.args[0]) : undefined;
       if (missing && !inner) return reject("S0116", e.at, `this is never \`${missing}\``, type ? `its type does not include \`${missing}\`` : "its type is not known here");
       if (!inner) return { k: "prim", op: numeric ? "feq" : isLiteralType(type) ? "eq" : "eqPrim", args: terms, at: e.at };
-      // With `null` on one side it does not matter what the value is.
-      if (!missing && inner.k === "num")
-        return reject("S0116", e.at, "compare these once both are known not to be missing", "`===` on numbers and `eq` differ for `NaN` and `-0`", ["test for `null` or `undefined` first, or use `eq(a, b)` if they should be the same value"]);
+      // Numbers that may be missing: missing is only missing of the same kind, and numbers are compared by IEEE `===`.
+      if (!missing && inner.k === "num") return sameOrMissing(terms[0], terms[1], type as Type & { k: "data" }, e.at);
       if (!missing && inner.k === "data" && !isLiteralType(inner)) return reject("T0141", e.at, "`===` compares object identity in JavaScript", undefined, ["use `eq(a, b)` from nocap-ts for structural equality"]);
       return { k: "prim", op: "eq", args: terms, at: e.at };
     };
@@ -2272,6 +2295,27 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             const less = opaque(STRING_LESS, down !== orEqual ? [r, l] : [l, r], e.at);
             return orEqual ? { k: "prim", op: "not", args: [less], at: e.at } : less;
           };
+          const compare = (op: string): Term => {
+            switch (op) {
+              case "<":
+                if (ofStrings()) return order(false);
+                return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
+              case "<=":
+                if (ofStrings()) return order(true);
+                return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
+              case ">": {
+                if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+                if (ofStrings()) return order(false);
+                const [l, r] = two();
+                return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
+              }
+              default: {
+                if (ofStrings()) return order(true);
+                const [l, r] = two();
+                return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
+              }
+            }
+          };
           switch (e.op) {
             case "&&":
               // The value is the left side when that counts as false: `undefined`, for one, and not `false`.
@@ -2318,22 +2362,14 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "*":
               return { k: "prim", op: numeric() ? "fmul" : "mul", args: two(), at: e.at };
             case "<":
-              if (ofStrings()) return order(false);
-              return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
             case "<=":
-              if (ofStrings()) return order(true);
-              return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
-            case ">": {
-              if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
-              if (ofStrings()) return order(false);
-              const [l, r] = two();
-              return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
-            }
+            case ">":
             case ">=": {
-              if (ofStrings()) return order(true);
-              const [l, r] = two();
-              return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
+              const checked = pastMissing(e, sc);
+              if (checked) return expr(checked, sc, want);
+              return compare(e.op);
             }
+
             case "/":
             case "%":
               if (numeric()) return { k: "prim", op: e.op === "/" ? "fdiv" : "fmod", args: two(), at: e.at };

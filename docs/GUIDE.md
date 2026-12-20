@@ -90,7 +90,11 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
   boolean: in JavaScript the result is `a` itself when that counts as false.
 - `{ ...a, x: 1 }` needs the type of `a`. A field that is optional in `a` cannot replace one
   that is given before the spread, since it may not be there.
-- `x!` is read only where `x` cannot be missing.
+- `x!` is read where `x` cannot be missing, and in `x! < y` (or `<=`, `>`, `>=`) where `x` may
+  be `undefined`: JavaScript compares `NaN` then, so that is `x !== undefined && x < y`. Not
+  where `x` may be `null`, which is compared as `0`.
+- `x === y` on numbers that may be missing is read as JavaScript has it: missing is equal only
+  to missing of the same kind, and numbers are compared as numbers, so `0 === -0`.
 
 Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
 `switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
