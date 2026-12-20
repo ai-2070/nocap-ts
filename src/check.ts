@@ -324,7 +324,13 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   }
   for (const { prelim, input, result } of unexplained) {
     const { errors, holes } = explainResult(input, result);
-    prelim.diags = [...errors, ...holes].map(fromFailure);
+    const bound = [...(E.world.scopes.get(input.proof.at?.file ?? prelim.file)?.values.values() ?? [])];
+    const usable = (name: string): boolean => bound.some((b) => b.k === "api-ns" || (b.k === "api" && b.name === name));
+    prelim.diags = [...errors, ...holes].map(fromFailure).map((d) => {
+      const step = d.help.filter((line) => line.startsWith("verified")).join("\n");
+      const missing = [...new Set(step.match(/\b(?:refl|arith|absurd|hole|rewriteBack|rewrite|cases|eq)\b(?!:)/g) ?? [])].filter((name) => !usable(name));
+      return missing.length ? { ...d, help: [...d.help, `this needs ${missing.map((n) => `\`${n}\``).join(", ")} in the import from nocap-ts`] } : d;
+    });
   }
 
   // The axioms a proof rests on: its own, and those of every law it uses.

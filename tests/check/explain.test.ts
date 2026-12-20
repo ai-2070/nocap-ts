@@ -80,6 +80,32 @@ export const h = prove(helper, (x) => cases(x, { zero: () => refl, succ: ({ pred
   expect(hints({ "proofs.ts": `import { helper } from "./helper.ts";\n${proofs("export const z = prove(laws.addZero, (x) => hole());")}`, "helper.ts": helper })).toContain("rewrite(helper(x), refl)");
 });
 
+// Either parameter can shrink, but every inductive use must shrink the same one.
+const twoWays = (step: string, zero: string): string => `import { absurd, cases, eq, hole, law, prove, refl, rewrite } from "./nocap-ts.ts";
+import type { Nat } from "./nat.ts";
+export const left = (a: Nat): boolean => a.tag === "zero" ? true : left(a.pred);
+export const t = law((x: Nat, y: Nat): boolean => left(x) || left(y));
+export const p = prove(t, (x, y) => cases(eq(x, y), {
+  true: (h) => cases(x, { zero: () => refl, succ: ({ pred }) => rewrite(t(pred, y), refl) }),
+  false: (h) => cases(y, { succ: ({ pred }) => ${step}, zero: () => ${zero} }),
+}));
+`;
+
+test("another error in the proof does not hide that a suggestion shrinks the wrong parameter", () => {
+  const help = (source: string): string => check(project({ "laws.ts": source, "proofs.ts": "" })).verdicts[0]!.diagnostics.flatMap((d) => d.help).join("\n");
+  const wrong = "rewrite(t(x, pred), refl)";
+  expect(check(project({ "laws.ts": twoWays(wrong, "refl"), "proofs.ts": "" })).verdicts[0]!.diagnostics.map((d) => d.code)).toEqual(["P0401"]);
+  for (const [step, zero] of [["hole()", "refl"], ["hole()", "absurd"], ["refl", "absurd"]]) expect(help(twoWays(step!, zero!))).not.toContain(wrong);
+  // The same error does not stop a suggestion that is right.
+  const right = twoWays("absurd", "absurd").replace("rewrite(t(pred, y), refl)", "hole()");
+  expect(help(right)).toContain("verified: fill this hole with `rewrite(t(pred, y), refl)`");
+});
+
+test("a suggestion says what it needs imported", () => {
+  const source = 'import { hole, law, prove } from "./nocap-ts.ts";\nexport const t = law((x: bigint): boolean => x < x + 1n);\nexport const p = prove(t, (x) => hole());\n';
+  expect(check(project({ "laws.ts": source, "proofs.ts": "" })).verdicts[0]!.diagnostics[0]!.help).toEqual(["verified: fill this hole with `arith`", "this needs `arith` in the import from nocap-ts"]);
+});
+
 test("a law without a proof is told how to start, with a name that is in scope", () => {
   const lemma = `import { law, prove, refl } from "./nocap-ts.ts";\nexport const lemma = law((b: boolean): boolean => b || !b);\n`;
   const r = check(project({ "proofs.ts": proofs(""), "lemma.ts": lemma }));
