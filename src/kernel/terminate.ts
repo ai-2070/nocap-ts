@@ -1,6 +1,8 @@
-// Termination. A recursive definition must call itself on a value that is
-// structurally smaller in one fixed parameter, and may not take part in mutual
-// recursion. Proofs use the same rule for their inductive uses of a law.
+// Termination. Functions that call each other form a group, and each gets one
+// parameter. Every call inside the group must pass, in the callee's parameter,
+// something smaller than the caller's: a part of it, or an integer that the
+// conditions on the way show to be non-negative and below it. Proofs use the
+// same idea for their inductive uses of a law.
 
 import { bail } from "./fail.ts";
 import { show, shortName } from "./show.ts";
