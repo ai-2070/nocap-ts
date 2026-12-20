@@ -135,6 +135,15 @@ export const s: string = "a\\\u2028b";
 export const target = law((y: bigint): boolean => s === "a\\u2028b");
 export const p = prove(target, (y) => refl);`,
 
+  "`implies` guards a recursive call": `
+export const f = (n: bigint): boolean => implies(0n < n, f(n - 1n));
+export const target = law((n: bigint): boolean => f(n));
+export const p = prove(target, (n) => cases(0n < n, { true: (h) => rewrite(target(n - 1n), refl), false: (h) => refl }));`,
+  "`implies` inside `implies` guards a recursive call": `
+export const f = (n: bigint): boolean => implies(0n < n, implies(n < 100n, f(n - 1n)));
+export const target = law((n: bigint): boolean => f(n));
+export const p = prove(target, (n) => cases(0n < n, { true: (h) => cases(n < 100n, { true: (h2) => rewrite(target(n - 1n), refl), false: (h2) => refl }), false: (h) => refl }));`,
+
   "an empty `default` falls into the case after it": `
 export const f = (x: Nat): bigint => { switch (x.tag) { default: case "zero": return 1n; } return 2n; };
 export const target = law((x: Nat, k: bigint): boolean => implies(k === 1000003n && x.tag === "succ", f(x) === 2n));

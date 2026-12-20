@@ -17,6 +17,7 @@ import {
   tList,
   tNum,
   tStr,
+  refsOf,
   type Arm,
   type Ctor,
   type DataDecl,
@@ -194,6 +195,14 @@ export const bind = (sc: Scope, name: string, info: Local): Scope => {
   out.set(name, info);
   return out;
 };
+
+const IGNORED = "'ignored";
+
+/** Evaluates `value`, drops it and goes on with `then`. What is already evaluated this way inside `value` is not repeated. */
+const ignored = (value: Term, then: Term): Term =>
+  value.k === "if" && value.else.k === "let" && value.else.name === IGNORED
+    ? { k: "let", name: IGNORED, value: value.cond, body: ignored(value.then, then) }
+    : { k: "let", name: IGNORED, value, body: then };
 
 /** Removes local names, with the fields reached through them. */
 const unbind = (sc: Scope, names: readonly string[]): Scope => new Map([...sc].filter(([k]) => !names.some((n) => k === n || k.startsWith(n + "."))));
@@ -422,7 +431,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
   // ---- expressions --------------------------------------------------------
 
-  const elab = (file: string, tvars: ReadonlySet<string> = new Set()) => {
+  /** `body` is true inside a definition, whose evaluation must be shown to end. */
+  const elab = (file: string, tvars: ReadonlySet<string> = new Set(), body = false) => {
     const scope = scopes.get(file)!;
 
     const bindingOf = (e: Expr, sc: Scope): Binding | null => {
@@ -784,7 +794,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
                 return { k: "prim", op: "concat", args, at: e.at };
               case "implies":
                 arity(2);
-                return { k: "if", cond: args[0]!, then: args[1]!, else: TRUE, at: e.at };
+                // JavaScript evaluates the second argument even when the first is false, so a call
+                // in it must also end then. The value is dropped, and evaluation never sees it.
+                return { k: "if", cond: args[0]!, then: args[1]!, else: body && refsOf(args[1]!).size > 0 ? ignored(args[1]!, TRUE) : TRUE, at: e.at };
               default:
                 return reject("S0130", e.at, `\`${b.name}\` is not a value`, "it belongs in a laws or proofs file, at the top level");
             }
@@ -1000,7 +1012,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const fn = d.init.k === "arrow" ? d.init : which === "model" && d.init.k === "call" ? (d.init.args[0] as Expr & { k: "arrow" }) : null;
         if (fn) {
           const tvars = new Set(fn.tparams);
-          const G = elab(m.file, tvars);
+          const G = elab(m.file, tvars, true);
           const { params, inner } = G.paramsOf(fn, new Map());
           if (!fn.ret)
             reject("S0115", d.nameAt, `\`${d.name}\` needs a return type annotation`, "nothing is inferred in the verifiable subset", [

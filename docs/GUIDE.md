@@ -63,7 +63,9 @@ Taking data apart:
 
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
-type that does), `implies(a, b)`, `concat(a, b)` joins strings.
+type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
+ordinary function: `b` is evaluated even when `a` is false, so `a` does not
+guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
 methods, `/ %` on bigint, `**`, template strings, `any`, `as`, `!`, `null`,
