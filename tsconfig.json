@@ -11,5 +11,5 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true
   },
-  "include": ["src", "lib", "prelude", "tests", "examples", "scripts"]
+  "include": ["src", "lib", "prelude", "effects", "tests", "examples", "scripts"]
 }
