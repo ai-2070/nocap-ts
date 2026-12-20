@@ -122,8 +122,11 @@ advice.
 ## Report
 
 Each law gets a verdict: `proved`, `open` (no proof, or a hole), `invalid-proof`,
-or `unsupported` (the statement or something it mentions is outside the
-subset). `ok` is true only when every law is
+`unsupported` (the statement or something it mentions is outside the subset),
+or `refuted`. Every law that is not proved is also evaluated on small values
+of its parameters; if one makes it `false`, the law is `refuted` and the
+report gives that counterexample. No proof exists then: fix the code or the
+law. `ok` is true only when every law is
 proved. `claim` is a hash of the calculus, the statement with every definition
 it mentions, and the axioms used; it does not change when code is reformatted
 or renamed, and it changes when any rule or definition does.
@@ -133,5 +136,6 @@ or renamed, and it changes when any rule or definition does.
 - `S....` outside the subset: syntax, types, effects.
 - `T....` type errors and termination (`T03..`).
 - `L....` laws and proof files: missing proof, not a proof, not a law.
+- `R0001` the law is false: a counterexample is given.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
   facts, `P04..` induction, `P05..` cases, `P06..` absurd.

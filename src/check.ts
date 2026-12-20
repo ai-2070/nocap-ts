@@ -13,6 +13,7 @@ import { Reject } from "./syntax/ast.ts";
 import { elaborate, type ProofSource } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
+import { refute } from "./refute/refute.ts";
 
 export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-proof";
 
@@ -30,6 +31,8 @@ export type Verdict = {
   readonly proof?: string;
   readonly dependsOn: readonly string[];
   readonly axioms: readonly string[];
+  /** Arguments for which the statement is false. Only when refuted. */
+  readonly counterexample?: Readonly<Record<string, string>>;
   readonly diagnostics: readonly JsonDiagnostic[];
 };
 
@@ -55,6 +58,8 @@ type Prelim = {
   readonly statement?: string;
   readonly claim?: string;
   readonly proof?: string;
+  readonly decl?: LawDecl;
+  counterexample?: Readonly<Record<string, string>>;
 };
 
 const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body)}`;
@@ -127,6 +132,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     if (found.length === 0) {
       prelims.push({
         ...base,
+        decl: law,
         statement,
         claim,
         status: "open",
@@ -147,6 +153,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     if (found.length > 1) {
       prelims.push({
         ...base,
+        decl: law,
         statement,
         claim,
         status: "invalid-proof",
@@ -171,11 +178,39 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       };
       const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName, hooks: {} }, checkLawProof(E.prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
-      prelims.push({ ...base, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
+      prelims.push({ ...base, decl: law, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
       if (!(e instanceof Reject)) throw e;
-      prelims.push({ ...base, statement, claim, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
+      prelims.push({ ...base, decl: law, statement, claim, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
     }
+  }
+
+  // A false law has a counterexample. Looking for one never makes a law proved.
+  for (const p of prelims) {
+    if (!p.decl) continue;
+    const found = refute(E.prog, p.decl);
+    if (!found) continue;
+    const values = found.values.map(([name, value]) => [name, show(value)] as const);
+    p.counterexample = Object.fromEntries(values);
+    if (p.status === "proved")
+      top.push({
+        code: "K0900",
+        title: `the kernel accepted a proof of \`${p.law}\`, but the law has a counterexample`,
+        label: "this is a bug in tsproof: do not rely on this run",
+        notes: values.map(([name, value]) => ({ label: name, text: value })),
+        help: ["report it with the law, its definitions and the proof"],
+      });
+    p.status = "refuted";
+    p.diags = [
+      {
+        code: "R0001",
+        title: `law \`${p.law}\` is false`,
+        ...(p.decl.at ? { at: p.decl.at } : {}),
+        label: "the statement evaluates to `false` for the values below",
+        notes: [{ label: "statement", text: p.statement ?? "" }, ...values.map(([name, value]) => ({ label: name, text: value }))],
+        help: ["no proof exists: fix the definitions the law mentions, or correct the law"],
+      },
+    ];
   }
 
   // A law is proved only if every law its proof relies on is proved, and the reliance is not circular.
@@ -234,6 +269,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       ...(p.proof !== undefined ? { proof: p.proof } : {}),
       dependsOn: p.deps.map(shortName),
       axioms: [],
+      ...(p.counterexample !== undefined ? { counterexample: p.counterexample } : {}),
       diagnostics: p.diags.map((d) => toJson(d, files)),
     }));
 
