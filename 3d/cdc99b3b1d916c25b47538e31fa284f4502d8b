@@ -1,0 +1,21 @@
+lib/shell.ts
+  s_ce77cafc86cdfb::t_6aa7c52f6e3251 48-49
+tests/effects/shell.test.ts
+  s_ce77cafc86cdfb::t_3b5c86dc0820cc 92-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3dcdc99b3b1d916c25b47538e31fa284f4502d8b",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
