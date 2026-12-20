@@ -75,7 +75,7 @@ test("an effect with no handler stops the shell instead of being dropped", async
     events: [{ tag: "app/start" }],
     handlers: { ...logHandlers<Event>(() => {}) } as never,
   });
-  expect(run).rejects.toThrow('no handler for the effect "http/get"');
+  await expect(run).rejects.toThrow('no handler for the effect "http/get"');
 });
 
 test("a program that never settles is stopped", async () => {
@@ -87,5 +87,5 @@ test("a program that never settles is stopped", async () => {
     handlers: { ping: (effect, emit) => emit(effect) },
     maxSteps: 50,
   });
-  expect(forever).rejects.toThrow("the shell stopped after 50 steps");
+  await expect(forever).rejects.toThrow("the shell stopped after 50 steps");
 });
