@@ -284,16 +284,18 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   };
 
   /** Does an alias declare data: an object type, or a union of object types and of other such unions? */
-  const isDataShape = (file: string, t: TypeExpr, seen: ReadonlySet<string> = new Set()): boolean => {
+  const isDataShape = (file: string, t: TypeExpr, tparams: readonly string[], seen: ReadonlySet<string> = new Set()): boolean => {
     if (t.k === "object") return true;
     if (t.k !== "union") return false;
     return t.members.every((m) => {
       if (m.k === "object") return true;
       if (m.k !== "name") return false;
+      // A type parameter hides an alias of the same name. `buildData` says why it cannot be a member.
+      if (tparams.includes(m.name)) return true;
       const target = aliasFor(file, m.name);
       if (!target) return false;
       const key = keyOf(target.file, target.decl.name);
-      return !seen.has(key) && isDataShape(target.file, target.decl.type, new Set([...seen, key]));
+      return !seen.has(key) && isDataShape(target.file, target.decl.type, target.decl.tparams, new Set([...seen, key]));
     });
   };
 
@@ -348,7 +350,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (bad) throw new Reject(bad);
         const alias = scopes.get(binding.file)!.ownTypes.get(binding.name)!;
         const args = te.args.map((a) => resolveType(file, a, tvars, depth));
-        if (isDataShape(binding.file, alias.type)) return { k: "data", name: key, args };
+        if (isDataShape(binding.file, alias.type, alias.tparams)) return { k: "data", name: key, args };
         if (depth > 32) return reject("S0125", te.at, `type alias \`${te.name}\` refers to itself`);
         if (alias.tparams.length !== args.length) return reject("S0125", te.at, `type \`${te.name}\` takes ${alias.tparams.length} type argument(s), found ${args.length}`);
         const body = resolveType(binding.file, alias.type, new Set(alias.tparams), depth + 1);
@@ -384,6 +386,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       };
       for (const member of members) {
         if (member.k === "name") {
+          if (tvars.has(member.name)) reject("S0125", member.at, `the type parameter \`${member.name}\` cannot be a member of a union`, "the cases of a union must be known where it is declared", [`put it in a field: \`{ readonly tag: "some"; readonly value: ${member.name} }\``]);
           const target = aliasFor(file, member.name)!;
           const inner = keyOf(target.file, target.decl.name);
           if (member.args.length || target.decl.tparams.length)
@@ -425,7 +428,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     }
   };
 
-  for (const m of modules) for (const d of m.decls) if (d.k === "type" && isDataShape(m.file, d.type)) buildData(m.file, d);
+  for (const m of modules) for (const d of m.decls) if (d.k === "type" && isDataShape(m.file, d.type, d.tparams)) buildData(m.file, d);
 
   const declOf = (type: Type | undefined): DataDecl | undefined => (type?.k === "data" ? (type.name === LIST ? LIST_DECL : datas.get(type.name)) : undefined);
 

@@ -135,6 +135,14 @@ export const s: string = "a\\\u2028b";
 export const target = law((y: bigint): boolean => s === "a\\u2028b");
 export const p = prove(target, (y) => refl);`,
 
+  "a type parameter is read as the alias of the same name": `
+export type T = { readonly tag: "a" } | { readonly tag: "b" };
+export type Opt<T> = T | { readonly tag: "none" };
+export type X = { readonly tag: "x"; readonly n: bigint };
+export const tagOf = (o: Opt<X>): string => o.tag;
+export const target = law((o: Opt<X>): boolean => tagOf(o) !== "x");
+export const p = prove(target, (o) => cases(o, { a: () => refl, b: () => refl, none: () => refl }));`,
+
   "`implies` guards a recursive call": `
 export const f = (n: bigint): boolean => implies(0n < n, f(n - 1n));
 export const target = law((n: bigint): boolean => f(n));
