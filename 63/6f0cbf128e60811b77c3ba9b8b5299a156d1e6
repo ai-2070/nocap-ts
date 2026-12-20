@@ -1,0 +1,37 @@
+src/diag/explain.ts
+  s_76e9218a6ba5d3::t_60704f15270159 244
+tests/invalid/iterable-law.ts
+  s_76e9218a6ba5d3::t_d30a0f6cb25efc 1-5
+src/kernel/term.ts
+  s_76e9218a6ba5d3::t_86d183540ec526 106-107
+src/tested.ts
+  s_76e9218a6ba5d3::t_86d183540ec526 14,179
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_60704f15270159 4
+src/kernel/show.ts
+  s_76e9218a6ba5d3::t_86d183540ec526 4,34,129
+tests/valid/loops.ts
+  s_76e9218a6ba5d3::t_d30a0f6cb25efc 45-58
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_86d183540ec526 13,394-395,502-505,1145-1150,2117,2238-2242,3179,3437-3438
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_afa3a91e903628 111-113
+tests/invalid/iterable-array.ts
+  s_76e9218a6ba5d3::t_d30a0f6cb25efc 1-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "636f0cbf128e60811b77c3ba9b8b5299a156d1e6",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
