@@ -153,7 +153,7 @@ Each law gets one verdict:
   proof forms split cases, rewrite with facts, use induction and call a linear
   arithmetic procedure. There is no solver and no search in the kernel.
 - **One pure function.** `check(files)` in [`src/check.ts`](src/check.ts) maps
-  source texts to a report. It reads no file, clock, environment or cache, and is
+  source texts to a report. It reads no file, clock or environment, and is
   bounded by step counts rather than time, so the same input gives the same
   bytes. Only [`src/main.ts`](src/main.ts) does IO; a test scans the rest for effects.
 - **Verified suggestions.** A `help:` line marked `verified:` is a step the
@@ -209,7 +209,7 @@ cannot turn a law into `proved`. The full account is in
 
 Known limits: nothing symbolic is provable about `number` beyond case analysis,
 recursion must shrink one parameter on every call, laws may not prove each
-other in a circle, and there is no foreign code and no cache. A function that
+other in a circle, and there is no foreign code. A function that
 overflows the stack at run time is outside what a law says. `tests/invalid` and
 `tests/check/soundness.test.ts` hold proofs that must keep being rejected.
 

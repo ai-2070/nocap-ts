@@ -32,6 +32,7 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | `src/syntax/` | TypeScript source to core terms | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
+| `src/searched.ts` | What is remembered between runs: searches that found nothing | no |
 | `src/fix.ts` | Applies suggested steps for `--fix`; the result is checked again | no |
 | `src/doctor.ts` | What is in the subset, and what keeps the rest out | no |
 | `src/main.ts` | The command line, on Bun and on Node | |
@@ -68,7 +69,8 @@ Code that is not trusted must not be able to turn a law into `proved`.
 This is any change to `src/kernel`, `src/syntax`, `src/claim`, `src/check.ts`,
 `prelude` or `lib/nocap-ts.ts`.
 
-1. Run `bun run calculus-id` and commit the result. A test fails otherwise.
+1. Run `bun run calculus-id` and commit the result. A test fails otherwise. Do
+   this after a change to `src/refute` too.
    Reports that users saved under the old id stop matching; that is intended.
 2. If behaviour in `src/kernel`, or how `src/check.ts` settles laws, changed,
    change the model in `formal/TsProof` to match and repair the proof.

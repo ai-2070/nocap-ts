@@ -6,7 +6,8 @@
 // and nothing is random, so the same law always yields the same counterexample.
 
 import { gaveUp, normalizer } from "../kernel/norm.ts";
-import { CONS, LIST, NIL, childrenOf, dataOf, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
+import { sha256Hex } from "../claim/sha256.ts";
+import { CONS, LIST, NIL, childrenOf, dataOf, numText, termKey, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 
 /** Evaluation steps for one instance, and for the whole search of one law. */
@@ -85,6 +86,18 @@ export const literalsOf = (prog: Program, law: LawDecl): Literals => {
   }
   const some = <T>(found: Iterable<T>, known: readonly T[]): T[] => [...found].filter((v) => !known.some((k) => Object.is(k, v))).slice(0, MAX_LITERALS);
   return { ints: some(ints, INTS), strings: some(strings, STRINGS), numbers: some(numbers.values(), NUMBERS) };
+};
+
+/**
+ * What a search depends on: two laws with the same key are searched in the same
+ * way, with the same outcome. `rules` stands for the code that evaluates and
+ * searches, `statement` is the hash of the law with everything it mentions.
+ * That hash does not see the order in which the fields of an object are
+ * written, which is the order in which their literals are tried.
+ */
+export const searchKey = (rules: readonly string[], statement: string, prog: Program, law: LawDecl): string => {
+  const { ints, strings, numbers } = literalsOf(prog, law);
+  return sha256Hex(["nocap-ts-search-v1", ...rules, statement, ints.join(","), JSON.stringify(strings), numbers.map(numText).join(",")].join("\n"));
 };
 
 /** One of each in turn, a literal first: the first pass has tried the small values by themselves. */

@@ -1,7 +1,7 @@
 // The whole verifier as one pure function: source texts in, a report out.
 // It reads no file, clock, environment or cache; `main.ts` does the IO.
 
-import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
+import { CALCULUS, CALCULUS_ID, SEARCH_ID } from "./calculus-id.ts";
 import { claimHash, hasher } from "./claim/claim.ts";
 import { compareReceipt } from "./claim/receipt.ts";
 import { sha256Hex } from "./claim/sha256.ts";
@@ -16,7 +16,7 @@ import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
-import { refute } from "./refute/refute.ts";
+import { refute, searchKey } from "./refute/refute.ts";
 
 export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-proof";
 
@@ -79,6 +79,9 @@ export type CheckOptions = {
   readonly denyAxioms?: boolean;
 };
 
+/** A report, and the keys of the statements that were searched for a counterexample without finding one. */
+export type Checked = { readonly report: Report; readonly searched: ReadonlySet<string> };
+
 export type Report = {
   readonly tool: "nocap-ts";
   readonly calculus: { readonly id: string; readonly label: number };
@@ -135,7 +138,15 @@ const datasOf = (prog: Program, law: LawDecl): ReadonlySet<string> => {
 
 const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
 
-export const check = (files: ReadonlyMap<string, string>, options: CheckOptions = {}): Report => {
+/**
+ * `check`, for tools that check nearly the same files again. `known` holds keys
+ * that earlier runs gave back in `searched`; the search for a counterexample is
+ * left out for those. The report is the same. Reading, types and proofs are never
+ * skipped, so keys that are wrong cannot make a law proved, only hide that an
+ * unproved one is false, or that the kernel has a bug.
+ */
+export const checkKnowing = (files: ReadonlyMap<string, string>, known: ReadonlySet<string>, options: CheckOptions = {}): Checked => {
+  const searched = new Set<string>();
   const calculusId = options.calculusId ?? CALCULUS_ID;
   const resolutions = options.resolutions ?? new Map<string, string>();
   const order = new Map([...files.keys()].map((f, i) => [f, i] as const));
@@ -253,6 +264,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     }
     const info: AxiomInfo = { src, status: "assumed", statement: statementText(law), hash: hashes.statementHash(law) };
     axiomInfo.set(law.name, info);
+    // Always searched: a false axiom that goes unnoticed would let laws count as proved.
     const found = refute(prog, law);
     if (!found) continue;
     info.status = "refuted";
@@ -391,11 +403,17 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   // A false law has a counterexample. Looking for one never makes a law proved.
   for (const p of prelims) {
     if (!p.decl || (options.focus !== undefined && options.focus !== p.key)) continue;
-    const found = refute(prog, p.decl);
-    if (!found) continue;
+    const rests = [...axiomsUsed(p.key)].map((key) => axiomInfo.get(key)!.src.short).sort();
+    // Where nothing but the kernel stands behind the proof, a search that found nothing need not be repeated.
+    // What an axiom proves is false when the axiom is, and the search may be all that shows it.
+    const key = rests.length === 0 && p.statementHash !== undefined ? searchKey([calculusId, SEARCH_ID], p.statementHash, prog, p.decl) : undefined;
+    const found = key !== undefined && known.has(key) ? null : refute(prog, p.decl);
+    if (!found) {
+      if (key !== undefined) searched.add(key);
+      continue;
+    }
     const values = found.values.map(([name, value]) => [name, show(value)] as const);
     p.counterexample = Object.fromEntries(values);
-    const rests = [...axiomsUsed(p.key)].map((key) => axiomInfo.get(key)!.src.short).sort();
     if (p.status === "proved" && rests.length)
       top.push({
         code: "A0003",
@@ -537,7 +555,7 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
   }))];
 
   const summary = Object.fromEntries(STATUSES.map((s) => [s, verdicts.filter((x) => x.status === s).length])) as Record<Status, number>;
-  return {
+  const report: Report = {
     tool: "nocap-ts",
     calculus: { id: calculusId, label: CALCULUS },
     ok: top.length === 0 && verdicts.length > 0 && verdicts.every((x) => x.status === "proved"),
@@ -547,7 +565,11 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
     axioms: axiomReports,
     diagnostics: top.map((d) => toJson(d, files)),
   };
+  return { report, searched };
 };
+
+/** Maps source texts to a report. */
+export const check = (files: ReadonlyMap<string, string>, options: CheckOptions = {}): Report => checkKnowing(files, new Set(), options).report;
 
 /** Adds what a saved report claimed and this one does not. Any difference makes the report not ok. */
 export const against = (report: Report, savedJson: string): Report => {

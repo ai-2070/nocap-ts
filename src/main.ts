@@ -10,9 +10,10 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import guide from "../docs/GUIDE.md" with { type: "text" };
 import pkg from "../package.json" with { type: "json" };
 import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
-import { against, check, renderReport } from "./check.ts";
+import { against, checkKnowing, renderReport, type Report } from "./check.ts";
 import { doctor, renderDoctor } from "./doctor.ts";
 import { fix } from "./fix.ts";
+import { remembered } from "./searched.ts";
 import { resolveForNode } from "./node-resolve.ts";
 import { resolutionKey, resolveImport } from "./syntax/elaborate.ts";
 import { importsOf } from "./syntax/parser.ts";
@@ -144,12 +145,12 @@ const load = (entries: readonly string[]): { files: Map<string, string>; resolut
   return { files, resolutions };
 };
 
-/** Everything a check needs, so that it can be handed to a worker. */
 /** Files that `--fix` may write: those under this folder, but not installed packages. */
 const editable = (path: string): boolean => !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !/(^|\/)node_modules\//.test(path);
 
-type Job = { readonly fix: boolean; readonly doctor?: readonly string[]; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
-type Done = { readonly ok: boolean; readonly out: string; /** Files to write, with their new text. */ readonly write?: ReadonlyMap<string, string>; readonly fixed?: readonly string[] };
+/** Everything a check needs, so that it can be handed to a worker. `known` is for `checkKnowing`. */
+type Job = { readonly known: ReadonlySet<string>; readonly fix: boolean; readonly doctor?: readonly string[]; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
+type Done = { readonly ok: boolean; readonly out: string; readonly searched?: ReadonlySet<string>; /** Files to write, with their new text. */ readonly write?: ReadonlyMap<string, string>; readonly fixed?: readonly string[] };
 
 const perform = (job: Job): Done => {
   if (job.doctor) {
@@ -157,18 +158,29 @@ const perform = (job: Job): Done => {
     return { ok: true, out: job.text ? renderDoctor(report) : JSON.stringify(report, null, 2) };
   }
   const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms };
+  // Every step of `--fix` checks the same laws again.
+  const known = new Set(job.known);
+  const searched = new Set<string>();
+  const checked = (now: ReadonlyMap<string, string>, focus?: string): Report => {
+    const run = checkKnowing(now, known, { ...options, ...(focus === undefined ? {} : { focus }) });
+    for (const key of run.searched) {
+      known.add(key);
+      searched.add(key);
+    }
+    return run.report;
+  };
   let files: ReadonlyMap<string, string> = job.files;
   let write: ReadonlyMap<string, string> = new Map();
   let fixed: readonly string[] = [];
   if (job.fix) {
-    const done = fix(files, editable, (now, focus) => check(now, { ...options, ...(focus === undefined ? {} : { focus }) }));
+    const done = fix(files, editable, checked);
     write = done.files;
     files = new Map([...files, ...write]);
     fixed = done.laws.map((l) => l.law);
   }
-  let report = check(files, options);
+  let report = checked(files);
   if (job.saved !== null) report = against(report, job.saved);
-  return { ok: report.ok, out: job.text ? renderReport(report) : JSON.stringify(report, null, 2), write, fixed };
+  return { ok: report.ok, out: job.text ? renderReport(report) : JSON.stringify(report, null, 2), searched, write, fixed };
 };
 
 /**
@@ -260,15 +272,18 @@ const main = async (argv: readonly string[]): Promise<number> => {
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
       if (args.includes("--fix") && args.includes("--watch")) fail("--fix and --watch exclude each other");
       const paths = args.filter((a) => !a.startsWith("-"));
+      let known: ReadonlySet<string> = new Set();
       const run = async (): Promise<{ ok: boolean; read: readonly string[] }> => {
         const job: Job = {
           ...load(lawFiles(paths)),
+          known,
           fix: args.includes("--fix"),
           denyAxioms: args.includes("--deny-axioms"),
           saved: baseline === undefined ? null : (read(baseline) ?? fail(`cannot read ${baseline}`)),
           text: asText(args),
         };
-        const { ok, out, write, fixed } = await performHere(job);
+        const { ok, out, searched, write, fixed } = await performHere(job);
+        known = remembered(known, searched ?? new Set());
         if (write) update(job.files, write);
         if (fixed?.length) console.error(`proved ${fixed.join(", ")}; wrote ${[...write!.keys()].join(", ")}\n`);
         else if (job.fix) console.error("nothing to fix\n");
@@ -283,7 +298,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
       const entries = codeFiles(rest.filter((a) => !a.startsWith("-")));
       const text = asText(rest);
-      const { out } = await performHere({ ...load(entries), fix: false, doctor: [...new Set(entries.map(keyFor))], denyAxioms: false, saved: null, text });
+      const { out } = await performHere({ ...load(entries), known: new Set(), fix: false, doctor: [...new Set(entries.map(keyFor))], denyAxioms: false, saved: null, text });
       console.log(out);
       return 0;
     }

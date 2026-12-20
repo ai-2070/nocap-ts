@@ -70,7 +70,14 @@ effects it asks for as values; the shell performs them.
 ## Reports and saved reports
 
 - The same input gives the same report, byte for byte. The checker reads no
-  file, clock, environment or cache.
+  file, clock or environment.
+- Reading, types and proofs are checked in full on every run. The one thing that
+  is remembered between checks is that the search for a counterexample to a
+  statement found none. `--watch` and `--fix` do this in memory. The key covers the
+  calculus, the code of the search, the statement with everything it mentions, and
+  the literals to try. Wrong keys cannot make a law `proved`: they can show a false
+  law as `open` instead of `refuted`, and hide the warning that the kernel accepted
+  a false law. Axioms, and laws that rest on them, are always searched.
 - A claim hash covers the calculus, the statement with every definition it
   mentions, and the models it assumes. It does not cover the proof.
 - A saved report is evidence only about the calculus it was made under.

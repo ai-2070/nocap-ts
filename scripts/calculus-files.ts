@@ -4,9 +4,15 @@ import { sha256Hex } from "../src/claim/sha256.ts";
 
 const PATTERNS = ["src/kernel/**/*.ts", "src/syntax/**/*.ts", "src/claim/**/*.ts", "src/check.ts", "prelude/**/*.ts", "lib/nocap-ts.ts"];
 
-export const calculusFiles = async (): Promise<[string, string][]> => {
+/** The search for counterexamples. It is not part of the calculus, but what it found before holds only while it stays the same. */
+const SEARCH = ["src/refute/**/*.ts"];
+
+export const calculusFiles = (): Promise<[string, string][]> => filesOf(PATTERNS);
+export const searchFiles = (): Promise<[string, string][]> => filesOf(SEARCH);
+
+const filesOf = async (patterns: readonly string[]): Promise<[string, string][]> => {
   const paths = new Set<string>();
-  for (const pattern of PATTERNS) for await (const path of new Glob(pattern).scan(".")) paths.add(path.replaceAll("\\", "/"));
+  for (const pattern of patterns) for await (const path of new Glob(pattern).scan(".")) paths.add(path.replaceAll("\\", "/"));
   const out: [string, string][] = [];
   for (const path of [...paths].sort()) out.push([path, await Bun.file(path).text()]);
   return out;
