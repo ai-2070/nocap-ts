@@ -18,10 +18,14 @@ export class Stuck {
 export class OutOfFuel {}
 
 /**
- * Did evaluation give up, rather than fail? Either it ran out of steps, or the
- * term is nested deeper than the host's stack, which is a `RangeError`.
+ * Did evaluation give up, rather than fail? The limits below are meant to be
+ * reached first, so that the answer is the same on every machine. Should the
+ * host's stack end before them, that is a `RangeError`, and giving up is right.
  */
 export const gaveUp = (e: unknown): boolean => e instanceof OutOfFuel || e instanceof RangeError;
+
+/** How many steps may wait for each other: the depth of recursion, counted in steps. */
+const MAX_DEPTH = 8_000;
 
 /**
  * The largest bigint (by absolute value) and the longest string evaluation
@@ -32,23 +36,38 @@ const MAX_INT = 1n << 65_536n;
 const MAX_TEXT = 65_536;
 
 /**
- * The largest term that a name may stand for, counted as it would be printed.
- * A name used twice shares its value, so `{ l: a, r: a }` again and again is
- * cheap to build, but comparing it takes as long as printing it.
+ * The largest term evaluation builds, counted as it would be printed, and how
+ * deep it may be nested. A name used twice shares its value, so `{ l: a, r: a }`
+ * again and again is cheap to build, but comparing it takes as long as printing
+ * it. What compares and prints a term calls itself once per level.
  */
 const MAX_SIZE = 100_000;
+const MAX_NESTING = 4_000;
 
-const sizes = new WeakMap<Term, number>();
-const sizeOf = (t: Term): number => {
-  const known = sizes.get(t);
-  if (known !== undefined) return known;
+type Measure = { readonly size: number; readonly depth: number };
+const LEAF: Measure = { size: 1, depth: 1 };
+/** Terms never change, so each is measured once, when it is built out of measured ones. */
+const measures = new WeakMap<Term, Measure>();
+const measure = (t: Term): Measure => {
+  const known = measures.get(t);
+  if (known) return known;
+  const children = childrenOf(t);
+  if (children.length === 0) return LEAF;
   let size = 1;
-  for (const child of childrenOf(t)) size += sizeOf(child);
-  sizes.set(t, size);
-  return size;
+  let depth = 0;
+  for (const child of children) {
+    const m = measure(child);
+    size += m.size;
+    if (m.depth > depth) depth = m.depth;
+  }
+  const own = { size, depth: depth + 1 };
+  measures.set(t, own);
+  return own;
 };
-const bounded = (t: Term): Term => {
-  if (sizeOf(t) > MAX_SIZE) throw new OutOfFuel();
+/** A term that evaluation has just built. */
+const built = (t: Term): Term => {
+  const m = measure(t);
+  if (m.size > MAX_SIZE || m.depth > MAX_NESTING) throw new OutOfFuel();
   return t;
 };
 
@@ -267,38 +286,38 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
         if (result) return result;
       }
     }
-    return rule({ k: "prim", op, args });
+    return rule(built({ k: "prim", op, args }));
   };
 
-  const apply = (fn: Term, args: readonly Term[], unfolding: boolean): Term => {
+  const apply = (fn: Term, args: readonly Term[], unfolding: boolean, depth: number): Term => {
     if (fn.k === "lam" && fn.params.length === args.length) {
       const env = new Map<string, Term>();
-      fn.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
-      return norm(fn.body, env, unfolding);
+      fn.params.forEach((p, i) => env.set(p.name, args[i]!));
+      return norm(fn.body, env, unfolding, depth + 1);
     }
     if (fn.k === "ref") {
       const def = prog.defs.get(fn.name);
       if (def && def.params !== null && def.params.length === args.length) {
         const env = new Map<string, Term>();
-        def.params.forEach((p, i) => env.set(p.name, bounded(args[i]!)));
+        def.params.forEach((p, i) => env.set(p.name, args[i]!));
         try {
-          return norm(def.body, env, true);
+          return norm(def.body, env, true, depth + 1);
         } catch (e) {
           if (!(e instanceof Stuck)) throw e;
         }
       }
     }
-    return rule({ k: "app", fn, args });
+    return rule(built({ k: "app", fn, args }));
   };
 
-  const norm = (t: Term, env: ReadonlyMap<string, Term>, unfolding: boolean): Term => {
-    if (--budget.fuel < 0) throw new OutOfFuel();
+  const norm = (t: Term, env: ReadonlyMap<string, Term>, unfolding: boolean, depth: number): Term => {
+    if (--budget.fuel < 0 || depth > MAX_DEPTH) throw new OutOfFuel();
     switch (t.k) {
       case "var":
         return env.get(t.name) ?? rule(t);
       case "ref": {
         const def = prog.defs.get(t.name);
-        return def && def.params === null ? norm(def.body, EMPTY, unfolding) : { k: "ref", name: t.name };
+        return def && def.params === null ? norm(def.body, EMPTY, unfolding, depth + 1) : { k: "ref", name: t.name };
       }
       case "int":
         return { k: "int", v: t.v };
@@ -309,7 +328,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
       case "num":
         return { k: "num", v: t.v };
       case "ctor":
-        return { k: "ctor", tag: t.tag, fields: sortFields(t.fields.map(([n, f]) => [n, norm(f, env, unfolding)] as const)) };
+        return built({ k: "ctor", tag: t.tag, fields: sortFields(t.fields.map(([n, f]) => [n, norm(f, env, unfolding, depth + 1)] as const)) });
       case "lam": {
         const inner = new Map(env);
         const params = t.params.map((p) => {
@@ -317,25 +336,25 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
           inner.set(p.name, v(name));
           return { name, type: p.type };
         });
-        return { k: "lam", params, body: norm(t.body, inner, false) };
+        return built({ k: "lam", params, body: norm(t.body, inner, false, depth + 1) });
       }
       case "let": {
         const inner = new Map(env);
-        inner.set(t.name, bounded(norm(t.value, env, unfolding)));
-        return norm(t.body, inner, unfolding);
+        inner.set(t.name, norm(t.value, env, unfolding, depth + 1));
+        return norm(t.body, inner, unfolding, depth + 1);
       }
       case "if": {
-        const c = norm(t.cond, env, unfolding);
-        if (c.k === "bool") return norm(c.v ? t.then : t.else, env, unfolding);
+        const c = norm(t.cond, env, unfolding, depth + 1);
+        if (c.k === "bool") return norm(c.v ? t.then : t.else, env, unfolding, depth + 1);
         if (unfolding) throw new Stuck(c);
-        const a = assuming(rulesFromFact(c), () => norm(t.then, env, false));
-        const b = assuming(rulesFromFalse(c), () => norm(t.else, env, false));
+        const a = assuming(rulesFromFact(c), () => norm(t.then, env, false, depth + 1));
+        const b = assuming(rulesFromFalse(c), () => norm(t.else, env, false, depth + 1));
         if (termKey(a) === termKey(b)) return a;
         if (a.k === "bool" && b.k === "bool") return a.v ? c : not(c);
-        return rule({ k: "if", cond: c, then: a, else: b });
+        return rule(built({ k: "if", cond: c, then: a, else: b }));
       }
       case "match": {
-        const s = norm(t.scrut, env, unfolding);
+        const s = norm(t.scrut, env, unfolding, depth + 1);
         if (s.k === "ctor") {
           const arm = t.arms.find((a) => a.tag === s.tag);
           if (arm) {
@@ -344,7 +363,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
               const f = s.fields.find(([n]) => n === field);
               if (f) inner.set(name, f[1]);
             }
-            return norm(arm.body, inner, unfolding);
+            return norm(arm.body, inner, unfolding, depth + 1);
           }
         }
         if (unfolding) throw new Stuck(s);
@@ -358,20 +377,21 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
           const shape: Term = { k: "ctor", tag: arm.tag, fields: sortFields(binders.map(([field, name]) => [field, v(name)] as const)) };
           // Inside the arm the scrutinee is this case, provided the arm names every field of it.
           const known = !isValue(s) && shapeKnown(arm.tag, binders.map(([field]) => field)) ? [[termKey(s), shape] as const] : [];
-          return { tag: arm.tag, binders, body: assuming(known, () => norm(arm.body, inner, false)) };
+          return { tag: arm.tag, binders, body: assuming(known, () => norm(arm.body, inner, false, depth + 1)) };
         });
-        return rule({ k: "match", scrut: s, arms });
+        return rule(built({ k: "match", scrut: s, arms }));
       }
       case "app":
         return apply(
-          norm(t.fn, env, unfolding),
-          t.args.map((a) => norm(a, env, unfolding)),
+          norm(t.fn, env, unfolding, depth + 1),
+          t.args.map((a) => norm(a, env, unfolding, depth + 1)),
           unfolding,
+          depth + 1,
         );
       case "prim":
         return primitive(
           t.op,
-          t.args.map((a) => norm(a, env, unfolding)),
+          t.args.map((a) => norm(a, env, unfolding, depth + 1)),
         );
     }
   };
@@ -383,7 +403,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
     const env = new Map<string, Term>();
     def.params.forEach((p, i) => env.set(p.name, call.args[i]!));
     try {
-      norm(def.body, env, true);
+      norm(def.body, env, true, 0);
       return null;
     } catch (e) {
       if (e instanceof Stuck) return e.blocker;
@@ -391,7 +411,7 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
     }
   };
 
-  return { norm: (t, env = EMPTY) => norm(t, env, false), blockerOf };
+  return { norm: (t, env = EMPTY) => norm(t, env, false, 0), blockerOf };
 };
 
 /**

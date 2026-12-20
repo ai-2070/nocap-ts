@@ -61,14 +61,19 @@ export type Decl =
    */
   | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly casts: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
 
-/** Declarations nested deeper than this are refused, so that every later pass has stack to spare. */
+/**
+ * Declarations nested deeper than this are refused, so that every later pass
+ * has stack to spare, and the answer does not depend on how large the stack is.
+ */
 export const MAX_NESTING = 2_000;
+/** The same for the steps of a proof: each one evaluates, which needs far more stack than reading does. */
+export const MAX_PROOF_NESTING = 500;
 
-export const tooDeep = (at: Span): Diagnostic => ({
+export const tooDeep = (at: Span, levels = MAX_NESTING): Diagnostic => ({
   code: "S0003",
   title: "this declaration is nested too deeply",
   at,
-  label: `the verifier reads at most ${MAX_NESTING} levels`,
+  label: `the verifier reads at most ${levels} levels`,
   notes: [],
   help: ["split it into smaller declarations; each element of an array literal and each operand of a long sum is a level"],
 });

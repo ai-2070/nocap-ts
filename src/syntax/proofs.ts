@@ -4,7 +4,7 @@
 import type { Proof, ProofArm, FactRef } from "../kernel/proof.ts";
 import { CONS, LIST, LIST_DECL, NIL, type LawDecl, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
-import { reject, type Expr } from "./ast.ts";
+import { MAX_PROOF_NESTING, Reject, reject, tooDeep, type Expr } from "./ast.ts";
 import { API_NAMES, bind, type ProofSource, type Scope, type World } from "./elaborate.ts";
 
 const FORMS = "`refl`, `arith`, `absurd`, `hole()`, `rewrite(fact, proof)`, `rewriteBack(fact, proof)`, `cases(value, { ... })`, `have(claim, proof, (h) => proof)`";
@@ -50,7 +50,15 @@ export const elaborateProof = (world: World, src: ProofSource, law: LawDecl): { 
     ]);
   };
 
+  let nesting = 0;
   const proof = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): Proof => {
+    if (++nesting > MAX_PROOF_NESTING) throw new Reject(tooDeep(src.at, MAX_PROOF_NESTING));
+    const out = step(e, scope, hyps);
+    nesting--;
+    return out;
+  };
+
+  const step = (e: Expr, scope: Scope, hyps: ReadonlySet<string>): Proof => {
     const name = world.api(file, e.k === "call" ? e.fn : e);
     if (e.k !== "call" && (name === "refl" || name === "absurd" || name === "arith" || name === "hole")) return { k: name, at: e.at };
     if (e.k === "call" && name !== null) {

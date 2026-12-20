@@ -62,8 +62,9 @@ To know what the theorem claims, read the definitions it is stated with:
 - The parameter that each function of a group shrinks is found by trying all
   choices, without the TypeScript's limit on their number.
 - The TypeScript also gives up on a bigint of more than 65,536 bits, on a string
-  of more than 65,536 characters, on a value of more than 100,000 nodes, and on
-  terms nested deeper than its stack. The model computes them. Giving up only ever rejects a proof.
+  of more than 65,536 characters, on a term of more than 100,000 nodes or 4,000
+  levels, and when 8,000 steps wait for each other. The model goes on. Giving up
+  only ever rejects a proof.
 - The search for counterexamples is left out. The TypeScript does not count a
   proof that rests on an axiom it finds false; the model does.
 - A hole counts as a rejected proof: the model only decides what is proved.

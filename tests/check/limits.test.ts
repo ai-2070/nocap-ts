@@ -4,18 +4,42 @@ import { expect, test } from "bun:test";
 import { check } from "../../src/check.ts";
 import { project } from "./files.ts";
 
-const run = (source: string) => {
+const report = (source: string) => {
   const laws = `import { cases, eq, law, prove, refl } from "./nocap-ts.ts";
 export const fine = law((b: boolean): boolean => b || !b);
 export const fineP = prove(fine, (b) => cases(b, { true: () => refl, false: () => refl }));
 ${source}`;
-  const r = check(project({ "laws.ts": laws, "proofs.ts": "" }));
+  return check(project({ "laws.ts": laws, "proofs.ts": "" }));
+};
+const run = (source: string) => {
+  const r = report(source);
   expect(r.ok).toBe(false);
   expect(r.verdicts.find((x) => x.law === "fine")!.status).toBe("proved");
   return r;
 };
 const codes = (source: string): string[] => run(source).verdicts.find((x) => x.law === "target")!.diagnostics.map((d) => d.code);
 const deep = (n: number): string => "(".repeat(n) + "1n" + ")".repeat(n);
+
+test("the limits are fixed, not whatever the stack allows", () => {
+  const fits = (source: string): boolean => report(source).verdicts.find((x) => x.law === "target")!.status === "proved";
+  const count = (n: number): string => `export const count = (n: bigint): bigint => n <= 0n ? 0n : 1n + count(n - 1n);
+export const target = law((): boolean => count(${n}n) === ${n}n);
+export const p = prove(target, () => refl);`;
+  // Four steps wait for each call: 8,000 in all.
+  expect([1998, 1999].map((n) => fits(count(n)))).toEqual([true, false]);
+  const grow = (n: number): string => `export const up = (n: bigint, a: readonly bigint[]): readonly bigint[] => n <= 0n ? a : up(n - 1n, [n, ...a]);
+export const same = (a: readonly bigint[], b: readonly bigint[]): boolean => eq(a, b);
+export const target = law((): boolean => same(up(1000n, up(1000n, up(1000n, up(${n}n, [])))), up(1000n, up(1000n, up(1000n, up(${n}n, []))))));
+export const p = prove(target, () => refl);`;
+  expect([999, 1000].map((n) => fits(grow(n)))).toEqual([true, false]);
+  const steps = (n: number): string => `export const target = law((b: boolean): boolean => b || !b);
+export const p = prove(target, (b) => ${"have(true, refl, () => ".repeat(n)}cases(b, { true: () => refl, false: () => refl })${")".repeat(n)});`;
+  expect([490, 500].map((n) => fits(steps(n).replace("export const target", 'import { have } from "./nocap-ts.ts";\nexport const target')))).toEqual([true, false]);
+  const parens = (n: number): string => `export const c: bigint = ${"(".repeat(n)}1n${")".repeat(n)};
+export const target = law((): boolean => c === 1n);
+export const p = prove(target, () => refl);`;
+  expect([1999, 2000].map((n) => fits(parens(n)))).toEqual([true, false]);
+});
 
 test("recursion deeper than the stack ends in a diagnostic", () => {
   const source = `export const count = (n: bigint): bigint => n <= 0n ? 0n : 1n + count(n - 1n);

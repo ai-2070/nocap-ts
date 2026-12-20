@@ -4,7 +4,7 @@
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
-import { Reject, reject, tooDeep, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
+import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
 import { isApiFile } from "./api.ts";
 import { flatten, lex, type Tok } from "./lexer.ts";
 
@@ -95,12 +95,22 @@ const parser = (file: string, toks: readonly Tok[]) => {
     else if (isPunct(t, ")", "]", "}") && opened.length) closers.set(opened.pop()!, j);
   });
 
+  let nesting = 0;
+  /** Reads something that can hold itself. */
+  const level = <T>(read: () => T): T => {
+    if (++nesting > MAX_NESTING) throw new Reject(tooDeep(span(toks[0]!.start, toks[toks.length - 1]!.end)));
+    const out = read();
+    nesting--;
+    return out;
+  };
+
   // ---- types --------------------------------------------------------------
 
   const unsupportedType = (t: Tok, what: string): never =>
     reject("S0125", at(t), `${what} are outside the verifiable subset`, "supported: bigint, boolean, string, readonly arrays, tagged unions, records and function types");
 
-  const parseType = (): TypeExpr => {
+  const parseType = (): TypeExpr => level(readType);
+  const readType = (): TypeExpr => {
     const start = peek().start;
     eat("|");
     const members = [parseTypePostfix()];
@@ -113,7 +123,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     const start = peek().start;
     if (is("readonly")) {
       i++;
-      const t = parseTypePostfix();
+      const t = level(parseTypePostfix);
       return t.k === "array" ? { ...t, readonly: true } : t;
     }
     let t = parseTypePrimary();
@@ -191,7 +201,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
 
   // ---- expressions --------------------------------------------------------
 
-  const parseExpr = (): Expr => {
+  const parseExpr = (): Expr => level(readExpr);
+  const readExpr = (): Expr => {
     const start = peek().start;
     const c = parseBinary(0);
     if (peek().kind === "punct" && ASSIGN.has(peek().text))
@@ -247,7 +258,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     const t = peek();
     if (t.kind === "punct" && (t.text === "!" || t.text === "-")) {
       i++;
-      const arg = parseUnary();
+      const arg = level(parseUnary);
       return { k: "unary", op: t.text, arg, at: span(t.start, prevEnd()) };
     }
     if (t.kind === "punct" && (t.text === "++" || t.text === "--"))
@@ -419,6 +430,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
   /** Parses an arrow function. When `speculative`, returns null if the header does not parse. */
   const parseArrow = (speculative: boolean): Expr | null => {
     const saved = i;
+    const savedNesting = nesting;
     const start = peek().start;
     const tparams: string[] = [];
     const params: ParamExpr[] = [];
@@ -448,6 +460,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     } catch (e) {
       if (!speculative || !(e instanceof Reject)) throw e;
       i = saved;
+      nesting = savedNesting;
       return null;
     }
     const body = is("{") ? parseBlock() : parseExpr();
@@ -482,7 +495,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
 
   const parseBody = (): Stmt[] => (is("{") ? parseBlock() : [parseStmt()]);
 
-  const parseStmt = (): Stmt => {
+  const parseStmt = (): Stmt => level(readStmt);
+  const readStmt = (): Stmt => {
     const t = peek();
     const start = t.start;
     if (t.kind === "id") {
