@@ -1,0 +1,25 @@
+docs/GUIDE.md
+  s_ce77cafc86cdfb::t_68de5d4c838d63 66-68
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_39f93221679cf0 4
+src/syntax/elaborate.ts
+  s_ce77cafc86cdfb::t_22ce35e178cab4 20,199-206,434-435,797-799,1015
+tests/check/soundness.test.ts
+  s_ce77cafc86cdfb::t_0477f8cef17d23 138-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "54540efff4a1602cb5ac22f669afa4c14d4bff19",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
