@@ -307,7 +307,7 @@ export const synth = (env: TypeEnv, t: Term): Type => {
         }
       }
     }
-    // every prim case returns
+    // never falls through: every prim case returns
     case "if": {
       check(env, t.cond, tBool);
       const a = synth(env, t.then);
