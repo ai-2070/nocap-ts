@@ -22,6 +22,12 @@ Read the full language first. It is short and it is the only reference:
 - Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
 - Do not use `any`, `as`, `!`, mutation or globals in code that laws mention;
   the diagnostic for each says what to write instead.
+- Do not add an `axiom(...)` to get a law through. An axiom is a statement
+  nobody checked; every law that rests on it says so in the report. Use one
+  only when asked to, and say that you did.
+- For `number`, prove by `cases` on the comparisons the code makes. No algebra
+  applies, and `NaN`, `-0` and `Infinity` are values every law must survive.
+  Use `eq(a, b)`, not `===`, when a law means "equal".
 
 ## Loop
 
@@ -35,6 +41,7 @@ Read the full language first. It is short and it is the only reference:
 5. Otherwise make one step and leave `hole()` for the rest:
    - evaluation is stuck on a variable or a condition: `cases` on it;
    - the goal needs an induction hypothesis: `rewrite(laws.thisLaw(smaller), ...)`;
+     for a bigint, split on its guard (`cases(n <= 0n, ...)`) first;
    - the goal is linear arithmetic over the facts: `arith`;
    - a comparison is hidden inside a call: `have(a <= b, arith, (h) => ...)`;
    - a case is impossible: `absurd`.

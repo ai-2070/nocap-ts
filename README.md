@@ -59,7 +59,7 @@ imports. The binaries do not include the prelude.
 From a source checkout:
 
     bun install                      # type definitions only
-    bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--against report.json]
+    bun src/main.ts check <laws.ts> <proofs.ts> [--text] [--deny-axioms] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
     bun run build                    # dist/tsproof, a single executable
 
@@ -78,7 +78,7 @@ Each law gets one verdict:
 ## How it works
 
 - **A subset of TypeScript.** Verified code is pure, total functions over
-  `bigint`, `boolean`, `string`, readonly arrays and tagged unions. Anything else
+  `bigint`, `number`, `boolean`, `string`, readonly arrays and tagged unions. Anything else
   in a file is skipped unless a law mentions it. Modules are loaded by relative
   path or from packages that ship TypeScript source. See [`docs/GUIDE.md`](docs/GUIDE.md).
 - **Proofs by evaluation.** A goal is proved when it evaluates to `true`. The
@@ -90,6 +90,9 @@ Each law gets one verdict:
   bytes. Only [`src/main.ts`](src/main.ts) does IO; a test scans the rest for effects.
 - **Verified suggestions.** A `help:` line marked `verified:` is a step the
   kernel has already accepted in that exact place.
+- **Axioms are visible.** `axiom(...)` states something without proof. Every
+  law that rests on one lists it, the search for counterexamples runs on it,
+  and `--deny-axioms` refuses them all.
 - **Claims.** Every verdict has a hash of the calculus, the statement with every
   definition it mentions, and the axioms used. Renaming or reformatting does not
   change it; changing a rule or a definition does. `--against` compares a run
@@ -131,8 +134,9 @@ The explainer, the counterexample search and the renderer are not trusted: they
 cannot turn a law into `proved`. The full account is in
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-Known limits: no `number`, no mutual recursion, no recursion on a bigint, no
-axioms beyond models, no foreign code. A function that overflows the stack at run
+Known limits: nothing symbolic is provable about `number` beyond case analysis,
+recursion must shrink one parameter on every call, laws may not prove each
+other in a circle, and there is no foreign code and no cache. A function that overflows the stack at run
 time is outside what a law says. The kernel has not been audited or proved
 sound; `tests/invalid` holds proofs it must keep rejecting.
 
