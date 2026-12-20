@@ -32,6 +32,7 @@ The Lean proof needs [elan](https://github.com/leanprover/elan):
 | `src/syntax/` | TypeScript source to core terms | yes |
 | `src/check.ts`, `src/claim/` | The whole run, claim hashes, receipts | yes |
 | `src/diag/`, `src/refute/` | Explanations and counterexamples | no |
+| `src/fix.ts` | Applies suggested steps for `--fix`; the result is checked again | no |
 | `src/doctor.ts` | What is in the subset, and what keeps the rest out | no |
 | `src/main.ts` | The command line, on Bun and on Node | |
 | `src/node-resolve.ts` | Which file Node loads for an import | yes |

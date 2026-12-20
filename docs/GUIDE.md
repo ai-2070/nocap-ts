@@ -13,6 +13,7 @@ in every folder but `node_modules`, `dist`, `build`, `out`, `coverage` and those
 that start with a dot, and what these import. A law in any other file is not
 checked. The last line says how many files were read; `files` in the report names them.
 
+    nocap-ts check --fix --text     # write the proofs that follow from the suggested steps
     nocap-ts doctor src              # which functions laws can be about, and what keeps the rest out
 
 ## Files
@@ -265,6 +266,12 @@ is right.
 A `help:` line that starts with `verified:` gives a step the kernel has already
 accepted in that exact place: apply it as written. Other `help:` lines are
 advice.
+
+`nocap-ts check --fix` applies these steps for you, again and again, until a law
+is proved. It also starts a proof for a law that has none, at the end of a file
+that imports `prove` and the law, and adds what the steps need to the import. It
+writes a proof only when the law ends up `proved`, and never touches a law. What
+it cannot finish usually needs a lemma, and that is for you to find.
 
 ## Report
 

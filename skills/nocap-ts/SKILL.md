@@ -57,7 +57,9 @@ When the request is as short as "add proof, nocap":
 
 ## Loop
 
-1. Run `nocap-ts check --text`. It finds the law and proof files by their names.
+1. Run `nocap-ts check --fix --text`. It finds the law and proof files by their
+   names, writes the proofs that need no idea of yours, and reports the rest. The
+   proofs file has to exist and import `prove` and the laws.
 2. For a law with no proof, start with the line the `L0101` diagnostic gives:
    `export const nameProof = prove(laws.name, (x) => hole());`
 3. Read each diagnostic: `goal` is what remains to show, `in scope` lists the

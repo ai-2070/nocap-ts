@@ -10,6 +10,8 @@ export type Diagnostic = {
   readonly label?: string;
   readonly notes: readonly Note[];
   readonly help: readonly string[];
+  /** A change that the kernel has accepted: the text to put at `at`, and what it needs imported from nocap-ts. */
+  readonly fix?: { readonly at: Span; readonly text: string; readonly needs: readonly string[] };
 };
 
 export type Sources = ReadonlyMap<string, string>;
@@ -21,6 +23,7 @@ export const fromFailure = (f: Failure): Diagnostic => ({
   ...(f.label ? { label: f.label } : {}),
   notes: f.notes,
   help: f.help,
+  ...(f.step !== undefined && f.at ? { fix: { at: f.at, text: f.step, needs: [] } } : {}),
 });
 
 export type Position = { readonly line: number; readonly column: number };

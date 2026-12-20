@@ -153,7 +153,8 @@ Each law gets one verdict:
   bounded by step counts rather than time, so the same input gives the same
   bytes. Only [`src/main.ts`](src/main.ts) does IO; a test scans the rest for effects.
 - **Verified suggestions.** A `help:` line marked `verified:` is a step the
-  kernel has already accepted in that exact place.
+  kernel has already accepted in that exact place. `check --fix` applies them
+  and writes the proofs that go through.
 - **Axioms are visible.** `axiom(...)` states something without proof. Every
   law that rests on one lists it, the search for counterexamples runs on it,
   and `--deny-axioms` refuses them all.

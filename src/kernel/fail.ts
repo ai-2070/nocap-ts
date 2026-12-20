@@ -13,6 +13,8 @@ export type Failure = {
   readonly label?: string;
   readonly notes: readonly Note[];
   readonly help: readonly string[];
+  /** A step to put in place of the one that failed, when one is known to work. The kernel never sets it. */
+  readonly step?: string;
 };
 
 export class KernelFail {

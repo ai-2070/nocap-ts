@@ -3,7 +3,7 @@
 // the process or standard output; everything it calls is pure.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, watch, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -12,6 +12,7 @@ import pkg from "../package.json" with { type: "json" };
 import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
 import { against, check, renderReport } from "./check.ts";
 import { doctor, renderDoctor } from "./doctor.ts";
+import { fix } from "./fix.ts";
 import { resolveForNode } from "./node-resolve.ts";
 import { resolutionKey, resolveImport } from "./syntax/elaborate.ts";
 import { importsOf } from "./syntax/parser.ts";
@@ -30,6 +31,8 @@ usage:
                                 *.laws.ts or *.proofs.ts; without a path, those of this folder
       --text, --json            print Rust-style text, or JSON. The default is text in a
                                 terminal and JSON anywhere else
+      --fix                     write the proofs that follow from the steps that check suggests,
+                                for laws that end up proved; never changes a law
       --watch                   check again whenever a file that was read changes
       --deny-axioms             make any use of an axiom an error
       --against <report.json>   also compare with a saved report: fail if a law it proved
@@ -142,17 +145,30 @@ const load = (entries: readonly string[]): { files: Map<string, string>; resolut
 };
 
 /** Everything a check needs, so that it can be handed to a worker. */
-type Job = { readonly doctor?: readonly string[]; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
-type Done = { readonly ok: boolean; readonly out: string };
+/** Files that `--fix` may write: those under this folder, but not installed packages. */
+const editable = (path: string): boolean => !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !/(^|\/)node_modules\//.test(path);
+
+type Job = { readonly fix: boolean; readonly doctor?: readonly string[]; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
+type Done = { readonly ok: boolean; readonly out: string; /** Files to write, with their new text. */ readonly write?: ReadonlyMap<string, string>; readonly fixed?: readonly string[] };
 
 const perform = (job: Job): Done => {
   if (job.doctor) {
     const report = doctor(job.files, job.doctor, job.resolutions);
     return { ok: true, out: job.text ? renderDoctor(report) : JSON.stringify(report, null, 2) };
   }
-  let report = check(job.files, { resolutions: job.resolutions, denyAxioms: job.denyAxioms });
+  const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms };
+  let files: ReadonlyMap<string, string> = job.files;
+  let write: ReadonlyMap<string, string> = new Map();
+  let fixed: readonly string[] = [];
+  if (job.fix) {
+    const done = fix(files, editable, (now, focus) => check(now, { ...options, ...(focus === undefined ? {} : { focus }) }));
+    write = done.files;
+    files = new Map([...files, ...write]);
+    fixed = done.laws.map((l) => l.law);
+  }
+  let report = check(files, options);
   if (job.saved !== null) report = against(report, job.saved);
-  return { ok: report.ok, out: job.text ? renderReport(report) : JSON.stringify(report, null, 2) };
+  return { ok: report.ok, out: job.text ? renderReport(report) : JSON.stringify(report, null, 2), write, fixed };
 };
 
 /**
@@ -208,6 +224,18 @@ const again = async (run: () => Promise<{ readonly read: readonly string[] }>, p
   }
 };
 
+/** Writes files that were read before, or none of them if one is not, byte for byte, what was read. */
+const update = (before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): void => {
+  const marks = new Map<string, string>();
+  for (const path of after.keys()) {
+    const bytes = readFileSync(path);
+    const mark = ["", "\ufeff"].find((m) => bytes.equals(Buffer.from(m + before.get(path)!)));
+    if (mark === undefined) return fail(`${path} changed while it was being checked, or is not UTF-8, so nothing was written`);
+    marks.set(path, mark);
+  }
+  for (const [path, text] of after) writeFileSync(path, marks.get(path)! + text);
+};
+
 const asText = (args: readonly string[]): boolean => {
   if (args.includes("--text") && args.includes("--json")) fail("--text and --json exclude each other");
   return args.includes("--text") || (!args.includes("--json") && process.stdout.isTTY === true);
@@ -228,17 +256,22 @@ const main = async (argv: readonly string[]): Promise<number> => {
       const baseline = at >= 0 ? rest[at + 1] : undefined;
       if (at >= 0 && (baseline === undefined || baseline.startsWith("-"))) fail(`--against needs a file\n\n${USAGE}`);
       const args = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
-      const unknown = args.find((a) => a.startsWith("-") && !["--text", "--json", "--deny-axioms", "--watch"].includes(a));
+      const unknown = args.find((a) => a.startsWith("-") && !["--text", "--json", "--deny-axioms", "--watch", "--fix"].includes(a));
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
+      if (args.includes("--fix") && args.includes("--watch")) fail("--fix and --watch exclude each other");
       const paths = args.filter((a) => !a.startsWith("-"));
       const run = async (): Promise<{ ok: boolean; read: readonly string[] }> => {
         const job: Job = {
           ...load(lawFiles(paths)),
+          fix: args.includes("--fix"),
           denyAxioms: args.includes("--deny-axioms"),
           saved: baseline === undefined ? null : (read(baseline) ?? fail(`cannot read ${baseline}`)),
           text: asText(args),
         };
-        const { ok, out } = await performHere(job);
+        const { ok, out, write, fixed } = await performHere(job);
+        if (write) update(job.files, write);
+        if (fixed?.length) console.error(`proved ${fixed.join(", ")}; wrote ${[...write!.keys()].join(", ")}\n`);
+        else if (job.fix) console.error("nothing to fix\n");
         console.log(out);
         return { ok, read: [...job.files.keys()] };
       };
@@ -250,7 +283,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
       const entries = codeFiles(rest.filter((a) => !a.startsWith("-")));
       const text = asText(rest);
-      const { out } = await performHere({ ...load(entries), doctor: [...new Set(entries.map(keyFor))], denyAxioms: false, saved: null, text });
+      const { out } = await performHere({ ...load(entries), fix: false, doctor: [...new Set(entries.map(keyFor))], denyAxioms: false, saved: null, text });
       console.log(out);
       return 0;
     }
