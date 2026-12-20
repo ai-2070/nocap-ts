@@ -27,6 +27,14 @@ named types declared as
     type Point = { readonly x: bigint; readonly y: bigint };      // one case, no tag
     type Tree<T> = { readonly tag: "leaf" } | { readonly tag: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
 
+A union can also be built out of other tagged unions. It has all their cases,
+and a value of a member can be used where the union is expected:
+
+    type Effect = Http | Log | { readonly tag: "app/stop" };
+
+Tags may be namespaced, as in `"http/get"`; by convention a library's tags
+start with its name. Two members with the same tag cannot be joined.
+
 Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
 with every parameter and the return type annotated, and `const c: T = ...`.
 Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
@@ -44,6 +52,8 @@ Taking data apart:
 - Tagged union: test `x.tag === "succ"` (or `switch (x.tag)`), then read
   `x.pred` in that branch. `x` must be a parameter, a `const` with a type
   annotation, or a field of one.
+  Once a value of a union is known to be a member's case, it can be passed as
+  the member.
 - Array: test `xs.length === 0`, then read `xs[0]` and `xs.slice(1)` in the
   other branch. Nothing else about arrays is supported; use the prelude
   (`length`, `append`, `reverse`, `map`, `filter`, `foldr`, `sum`, `all`).
@@ -87,6 +97,7 @@ is an array, `a === b` is `eq(a, b)`, and `implies(a, b)` is as written.
     cases(x, { zero: () => p1, succ: ({ pred }) => p2 })             // x is a variable: it is replaced
     cases(xs, { nil: () => p1, cons: ({ head, tail }) => p2 })       // arrays have nil and cons
     cases(pt, { record: ({ x, y }) => p1 })                          // a record has one case
+    cases(e, { "http/get": ({ url }) => p1, "log/info": () => p2 })  // namespaced tags are quoted keys
     cases(x <= y, { true: (h) => p1, false: (h) => p2 })             // a term: h is the new fact
     cases(f(x), { zero: ({}, h) => p1, succ: ({ pred }, h) => p2 })  // h: f(x) === succ(pred)
 
@@ -123,6 +134,35 @@ took out of one of the proof's parameters:
 A proof may use any other law; the law is proved only if those are, and they
 may not rely on each other in a circle.
 
+## Effects
+
+Verified code performs nothing. A program with effects is a step function that
+returns the effects it asks for, as values:
+
+    import type { Step } from "prelude/effects.ts";   // { state: S, effects: readonly F[] }
+    export const step = (s: State, e: Event): Step<State, Effect> => ...
+
+An effect library is an ordinary module: request types with namespaced tags,
+and constructors such as `httpGet(url)`. Answers come back as events. The
+shell (`lib/shell.ts`) and the interpreters (`*.run.ts`) perform the requests;
+they are not verified and the verifier never reads them.
+
+Laws speak about whole runs with `run(step, state, events)`, which gives the
+final state and every effect requested, in order:
+
+    law((s: State, events: readonly Event[]): boolean => all(allowed, effectsOf(run(step, s, events))))
+
+Such a law holds for every sequence of events, so for anything the world
+answers. Prove it by induction on `events`: split `events`, then use a lemma
+about one `step`, a lemma about `append` (`all` or `count` of an appended
+list), and the law itself on `stateOf(step(s, head))` and `tail`.
+`examples/retry` is a complete instance.
+
+`model((request: R): Answer => ...)` marks a pure function as a description of
+how the world may respond. A law that mentions a model is listed with it under
+`axioms`: it holds for the model, and for the world only as far as the model
+is right.
+
 ## Working loop
 
 1. Write `prove(laws.name, (x) => hole())` and run the check.
@@ -142,8 +182,8 @@ or `refuted`. Every law that is not proved is also evaluated on small values
 of its parameters; if one makes it `false`, the law is `refuted` and the
 report gives that counterexample. No proof exists then: fix the code or the
 law. `ok` is true only when every law is
-proved. `claim` is a hash of the calculus, the statement with every definition
-it mentions, and the axioms used; it does not change when code is reformatted
+proved. `axioms` lists the models a law's statement mentions. `claim` is a hash of the
+calculus, the statement with every definition it mentions, and those axioms; it does not change when code is reformatted
 or renamed, and it changes when any rule or definition does. To catch a law
 that stops being proved, save a report and pass it back with
 `--against report.json`: the run fails if a law that report proved is not

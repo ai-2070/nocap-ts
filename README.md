@@ -66,6 +66,25 @@ Each law gets one verdict:
   change it; changing a rule or a definition does. `--against` compares a run
   with a saved report.
 
+## Programs with effects
+
+Verified code performs nothing. A program is a step function that returns the
+effects it asks for as values, and an effect library is an ordinary module of
+request types and constructors:
+
+```ts
+export type Effect = Http | Log;
+export const step = (s: State, e: Event): Step<State, Effect> => ...
+
+// For every state and every sequence of events, each request goes to the allowed target.
+export const onlyTarget = law((s: State, events: readonly Event[]): boolean => all(allowed, effectsOf(run(step, s, events))));
+```
+
+[`examples/retry`](examples/retry) proves that law and a bound on the number of
+requests. [`lib/shell.ts`](lib/shell.ts) performs the effects; it and the
+interpreters are not verified. Laws cover what a program requests, not what
+the world does: see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+
 ## What is trusted
 
 A `proved` verdict is as good as these parts:
@@ -80,10 +99,11 @@ A `proved` verdict is as good as these parts:
 - Bun and JavaScriptCore.
 
 The explainer, the counterexample search and the renderer are not trusted: they
-cannot turn a law into `proved`.
+cannot turn a law into `proved`. The full account is in
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-Known limits: no `number`, no effects, no mutual recursion, no recursion on a
-bigint, no axioms or foreign code. A function that overflows the stack at run
+Known limits: no `number`, no mutual recursion, no recursion on a bigint, no
+axioms beyond models, no foreign code. A function that overflows the stack at run
 time is outside what a law says. The kernel has not been audited or proved
 sound; `tests/invalid` holds proofs it must keep rejecting.
 
