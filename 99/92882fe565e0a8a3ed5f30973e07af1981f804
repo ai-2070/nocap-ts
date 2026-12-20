@@ -1,0 +1,165 @@
+tests/valid/facts.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+.github/workflows/release.yml
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 3,64-66,76,86-87,90,138
+tests/invalid/not-smaller.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+README.md
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 3,37-38,44,46,65,69
+  s_3fb2c21081db3e::t_fdd132cf5d2719 50,53,56
+src/syntax/elaborate.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 144
+tests/invalid/mutual.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/sort/proofs.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/valid/booleans.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+src/calculus-id.ts
+  s_3fb2c21081db3e::t_fdd132cf5d2719 4
+src/syntax/parser.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 299
+tests/check/sort.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 6
+src/kernel/types.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 354
+src/claim/receipt.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 26
+docs/GUIDE.md
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1,3,7-8,17,19,63,205
+examples/nat/laws.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/valid/records.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/capture.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+SECURITY.md
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 3,6,14
+tests/invalid/number-assoc.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/mutual-no-shrink.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/valid/numbers.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/number/proofs.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/shadow-law.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/files.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 4,11,16,25
+tests/invalid/int-grows.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/number-order.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/wrong-premise.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/sort/laws.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/model.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 5,7,14,21,51,60
+tests/invalid/tag-collision.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/packages.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1,23-24,30-32,45,57-58,71,89
+tests/corpus.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 9-10
+tests/invalid/number-reflexive.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+src/main.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 16,19,25-26,31,122
+  s_3fb2c21081db3e::t_fdd132cf5d2719 20-24
+src/syntax/proofs.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 133
+tests/invalid/induction-upward.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/number/laws.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/forged-effect.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/number/number.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 7,22,110
+tests/invalid/int-no-bound.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/check.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 15,100
+tests/check/axiom.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 5-7,59
+tests/valid/mutual.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/fake-surface.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+src/check.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 75,319,449
+src/claim/claim.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 8
+tests/invalid/false-law.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/syntax/unions.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 43,49
+tests/invalid/false-axiom.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/hidden-hole.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/downcast.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/refute/differential.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 9,74
+tests/valid/axioms.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/retry.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 6
+examples/retry/laws.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/nat/proofs.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/identity.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/check/cli.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 29,31,36,39
+tests/invalid/induction-unguarded.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/number-zero.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/induction-same-int.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/valid/unions.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+skills/nocap-ts/SKILL.md
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1-71
+tests/valid/integers.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/loop.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+examples/retry/proofs.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/mutual-swap.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/refute/refute.test.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 36,43
+tests/valid/generic.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/circular.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+tests/invalid/escape.ts
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 1
+package.json
+  s_3fb2c21081db3e::t_7b1e0d34f3c208 2,24,27,36
+bun.lock
+  s_3fb2c21081db3e::t_cf477f18f14da7 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9992882fe565e0a8a3ed5f30973e07af1981f804",
+  "prompts": {},
+  "sessions": {
+    "s_3fb2c21081db3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d46b1f96-0cab-484d-8e9b-5427625d0be1",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
