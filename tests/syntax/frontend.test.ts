@@ -98,6 +98,18 @@ test("code outside the subset only takes away the names it may declare or change
   expect(names(e.rejected)).toEqual(["a", "b", "c", "d", "e", "limit", "tick", "total"]);
 });
 
+test("a constant may read what has run before it", () => {
+  const e = fromText({
+    "a.ts": 'import { b, g } from "./b.ts";\nexport const c: bigint = f(b) + g(1n);\nexport function f(x: bigint): bigint { return x; }\nexport const later = (): bigint => last;\nexport const last: bigint = 1n;',
+    "b.ts": 'import type { T } from "./a.ts";\nexport const b: bigint = 1n;\nexport const g = (x: bigint): bigint => x;',
+    // Functions may call across a circle of imports, as long as no constant needs them while the modules load.
+    "x.ts": 'import { y } from "./y.ts";\nexport const x = (n: bigint): bigint => y(n);',
+    "y.ts": 'import { one } from "./z.ts";\nimport { x } from "./x.ts";\nexport const two: bigint = one + one;\nexport const y = (n: bigint): bigint => n + two;',
+    "z.ts": "export const one: bigint = 1n;",
+  });
+  expect([...e.rejected]).toEqual([]);
+});
+
 test("the labels of one body may include `default`, and a case may be a block", () => {
   const sources = [
     'switch (n.tag) { default: case "zero": return 1n; }',

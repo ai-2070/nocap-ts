@@ -40,7 +40,8 @@ start with its name. Two members with the same tag cannot be joined.
 Declarations: `export const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }`,
 with every parameter and the return type annotated, and `const c: T = ...`.
 The type of a constant is `readonly` throughout, so that no other code can
-change it in place. A name is declared once.
+change it in place. It may only use what is declared above it, or in a module
+that does not import this one back. A name is declared once.
 Generic functions are written `<T,>(xs: readonly T[]): R => ...`.
 
 Expressions: literals (`1n`, `1.5`, `"s"`, `true`), `+ - *` and `< <= > >=` on

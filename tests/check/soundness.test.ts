@@ -300,6 +300,24 @@ for (const [name, source] of Object.entries(refused))
     expect(r.ok).toBe(false);
   });
 
+// Each of these modules throws when it is loaded.
+const early: Record<string, Record<string, string>> = {
+  "declared further down": { "c.ts": "export const c: bigint = d + 1n;\nexport const d: bigint = 1n;" },
+  "declared further down and read by a function": { "c.ts": "export const f = (): bigint => d;\nexport const c: bigint = f() + 1n;\nexport const d: bigint = 1n;" },
+  "an arrow function further down": { "c.ts": "export const c: bigint = f(1n);\nexport const f = (x: bigint): bigint => x + 1n;" },
+  "in a module that imports this one": {
+    "c.ts": 'import { d } from "./d.ts";\nexport const e: bigint = 1n;\nexport const c: bigint = d + 1n;',
+    "d.ts": 'import { e } from "./c.ts";\nexport const d: bigint = e;',
+  },
+};
+for (const [name, files] of Object.entries(early))
+  test(`a constant reads one ${name}`, () => {
+    const src = `${HEAD}import { c } from "./c.ts";\nexport const target = law((x: bigint): boolean => c === 2n);\nexport const p = prove(target, (x) => refl);`;
+    const r = check(new Map([["m.ts", src], ["nocap-ts.ts", api], ...Object.entries(files)]));
+    expect(r.verdicts.map((x) => x.status)).toEqual(["unsupported"]);
+    expect(r.verdicts[0]!.diagnostics.map((d) => d.code)).toContain("S0137");
+  });
+
 test("a type-only import names no value", () => {
   const src = `${HEAD}import type { Infinity } from "./o.ts";
 export const target = law((x: bigint): boolean => Infinity === 1);

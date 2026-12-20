@@ -1078,6 +1078,83 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     }
   }
 
+  // ---- pass 3: the order in which constants get their values ----------------
+
+  // A module runs from top to bottom, after the modules it imports. Reading a
+  // constant or an arrow function before its declaration has run throws.
+  // Modules that import each other run in an order that depends on which one
+  // is asked for first, so nothing may be read across such a circle.
+  const importsOf = new Map(
+    modules.map((m) => {
+      const targets = m.decls.flatMap((d) => {
+        const t = d.k === "import" && (d.names.some((n) => !n.typeOnly) || d.names.length === 0) ? resolveImport(files, m.file, d.from, resolutions) : null;
+        return t?.k === "file" ? [t.file] : [];
+      });
+      return [m.file, targets] as const;
+    }),
+  );
+  const loads = new Map<string, ReadonlySet<string>>();
+  const loadedBy = (file: string): ReadonlySet<string> => {
+    const known = loads.get(file);
+    if (known) return known;
+    const seen = new Set<string>();
+    const stack = [...(importsOf.get(file) ?? [])];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      stack.push(...(importsOf.get(next) ?? []));
+    }
+    loads.set(file, seen);
+    return seen;
+  };
+  const place = new Map(modules.flatMap((m) => m.decls.flatMap((d, index) => (d.k === "const" ? [[keyOf(m.file, d.name), { file: m.file, index, hoisted: d.hoisted }] as const] : []))));
+
+  const mentioned = (start: string): ReadonlySet<string> => {
+    const seen = new Set<string>();
+    const stack = [...refsOf(defs.get(start)!.body)];
+    while (stack.length) {
+      const name = stack.pop()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const next = defs.get(name);
+      if (next) stack.push(...refsOf(next.body));
+    }
+    return seen;
+  };
+
+  for (const def of [...defs.values()]) {
+    const own = place.get(def.name);
+    if (def.params !== null || !own) continue;
+    // The termination check rejects a constant that needs itself, and says so better.
+    if (mentioned(def.name).has(def.name)) continue;
+    // Everything its value may read or run: what it mentions, and what the functions among that mention.
+    const seen = new Set<string>();
+    const stack = [...refsOf(def.body)];
+    while (stack.length) {
+      const name = stack.pop()!;
+      const used = place.get(name);
+      if (seen.has(name) || !used) continue;
+      seen.add(name);
+      const circular = used.file !== own.file && loadedBy(used.file).has(own.file);
+      if (!used.hoisted && (circular || (used.file === own.file && used.index > own.index))) {
+        const short = name.slice(name.lastIndexOf(":") + 1);
+        rejected.set(def.name, {
+          code: "S0137",
+          title: `the constant \`${def.name.slice(own.file.length + 1)}\` may read \`${short}\` before it has a value`,
+          ...(def.at ? { at: def.at } : {}),
+          label: circular ? `this module and \`${used.file}\` import each other, so either may run first` : `\`${short}\` is declared further down, and the module runs from top to bottom`,
+          notes: [],
+          help: [circular ? "move what both need into a module of its own" : `move \`${short}\` above it`],
+        });
+        break;
+      }
+      const body = defs.get(name);
+      // A constant above this one has its value already.
+      if (body && body.params !== null) stack.push(...refsOf(body.body));
+    }
+  }
+
   const world: World = {
     scopes,
     datas,
