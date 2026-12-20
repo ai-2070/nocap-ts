@@ -67,7 +67,8 @@ Declarations: `const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }
 parameter has a type, or a default value that shows it. The result needs one when the
 function is recursive or when it cannot be told from the body, as for `null`.
 Parameters can be optional (`x?: T`), have a default (`x = 1`) or be taken apart
-(`({ a, b = 1 }: T)`). Not in a law, whose parameters are plain names with types.
+(`({ a, b = 1 }: T)`, `([key, value]: Pair)`). Not in a law, whose parameters are plain names
+with types.
 
 A constant `const c: T = ...` has a type that is `readonly` throughout, so that no other
 code can change it in place, or `as const` after its value. Numbers and strings need
@@ -79,7 +80,9 @@ Expressions: literals, `+ - *` and `< <= > >=` on bigint and on number, `/ %` on
 `===` and `!==` on bigint, number, boolean and string, `x == null`, `&& || ! ??`, `?.` before a
 field, `c ? a : b`, calls, arrow functions, object literals with `...spread`, array literals
 with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisfies`,
-`as const` and `as readonly T[]`. Strings are joined with `+`, a template literal or
+`as const`, and `x as T` where `x` is shown to be a `T` already: `"admin" as Role`, or
+`r as Role` where `r` is `"admin"`. A cast that claims more, such as `s as Role` for a
+`string`, is not read: test the value first. Strings are joined with `+`, a template literal or
 `concat(a, b)`, and numbers, booleans and what may be missing can stand in `${ }`.
 
 - A condition can be a value of any type, and counts as false as in JavaScript: `""`, `0`,
@@ -89,7 +92,7 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
   that is given before the spread, since it may not be there.
 - `x!` is read only where `x` cannot be missing.
 
-Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `if (c) ... else ...`,
+Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
 `switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
 A `const` cannot reuse a name that is already in scope.
 
@@ -113,6 +116,11 @@ ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
 
+Tuples: `readonly [A, B]`, also with names, `readonly [key: string, value: number]`.
+`t[0]`, `t.length`, `[a, b]` where a tuple is expected, and `const [a, b] = t`. Taking apart
+an array the same way gives `T | undefined` past its end, as `xs[i]` does; a default
+(`[a = ""]`) takes its place. `new Map(pairs)` takes an array of pairs.
+
 Sets and maps: `ReadonlySet<T>` and `ReadonlyMap<K, V>`, where `T` and `K` are strings,
 numbers, bigints, booleans or string literals. Read are `new Set(xs)`, `new Set<T>()`,
 `new Map([[k, v], ...])`, `new Map(xs.map((x) => [k, v]))`, `has`, `get`, `size`, and
@@ -135,7 +143,7 @@ guard a recursive call in `b`. Write `!a || b` for that.
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
 methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
 other than `new Set` and `new Map`,
-`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, and every
+`/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every
 global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
 write instead.
 

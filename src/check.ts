@@ -251,7 +251,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
     const list = (xs: readonly string[]): string => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
     const shown = can.map((c) => `\`${c.short}\``);
     return [
-      `if the ${what} is to hold whatever ${list(shown)} ${can.length === 1 ? "gives" : "give"}, write \`export const assumed = opaque(${can.map((c) => c.short).join(", ")});\` next to the ${what}s. ${can.length === 1 ? "It is" : "They are"} then listed as assumptions`,
+      `if the ${what} is to hold whatever ${list(shown)} ${can.length === 1 ? "gives" : "give"}, write \`export const assumed = opaque(${can.map((c) => c.short).join(", ")});\` next to the ${what}s. ${can.length === 1 ? "It is then listed as an assumption" : "They are then listed as assumptions"}`,
       ...can.flatMap((c) => (c.needs ? [`for that, first ${c.needs}`] : [])),
     ];
   };

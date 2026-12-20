@@ -6,6 +6,8 @@ import type { Span } from "../kernel/term.ts";
 export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
+  /** `[A, B]`: an array of this length, with an element of each type. */
+  | { readonly k: "tuple"; readonly elems: readonly TypeExpr[]; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
   /** `parents` are what an interface extends: its own fields replace theirs. */
   | { readonly k: "object"; readonly fields: readonly FieldExpr[]; readonly parents?: readonly TypeExpr[]; readonly at: Span }
@@ -34,7 +36,8 @@ export const EFFECTS = new Set([
 export type FieldExpr = { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly from?: string; readonly at: Span };
 
 /** One name of `{ field, other: name, third = value }`. */
-export type PatternField = { readonly field: string; readonly name: string; readonly init?: Expr; readonly at: Span };
+/** `position` is set in `[a, b]`: the element there, or with `rest` all from there on. */
+export type PatternField = { readonly field: string; readonly name: string; readonly init?: Expr; readonly position?: number; readonly rest?: boolean; readonly at: Span };
 
 /** A parameter. `pattern` is set for `({ field, other: name }) => ...`. */
 export type ParamExpr = {

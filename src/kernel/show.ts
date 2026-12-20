@@ -1,7 +1,7 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, MAP, MISSING, NIL, SET, caseOf, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MAP, MISSING, NIL, SET, caseOf, isTupleName, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
 export const shortName = (name: string): string => (name.startsWith("=") ? name.slice(1) : name.slice(name.lastIndexOf(":") + 1));
 
@@ -30,6 +30,7 @@ export const showType = (t: Type): string => {
       // The names of these types are made up: `"a" | "b"`, and `?null` with one argument.
       if (isLiteralTag(t.name)) return t.name;
       if (t.name === SET || t.name === MAP) return `Readonly${t.name.slice(1)}<${t.args.map(showType).join(", ")}>`;
+      if (isTupleName(t.name)) return `readonly [${t.args.map(showType).join(", ")}]`;
       if (t.name === MISSING.null || t.name === MISSING.undefined) {
         const inner = t.args[0] ? showType(t.args[0]) : "never";
         return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
@@ -123,6 +124,7 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         if (asList !== null) return asList;
         if (isLiteralTag(t.tag)) return t.tag;
         if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
+        if (isTupleName(t.tag)) return `[${t.fields.map(([, f]) => go(f, P.Cond)).join(", ")}]`;
         if (t.tag === SET && t.fields.length === 1) {
           const items = t.fields[0]![1];
           const from = items.k === "app" && items.fn.k === "ref" && items.fn.name.startsWith("set:addAll") && items.args[0]?.k === "ctor" && items.args[0].tag === NIL ? items.args[1]! : items;

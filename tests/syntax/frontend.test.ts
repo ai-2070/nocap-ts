@@ -46,7 +46,9 @@ test("the gate names what is outside the subset", () => {
     ["export const f = (x: bigint): bigint => Date.now() > 0 ? x : x;", "S0111"],
     ["export const f = (x: bigint): bigint => x / 2n;", "S0112"],
     ["export const f = (x: any): bigint => 1n;", "S0108"],
-    ["export const f = (x: bigint): bigint => (x as bigint);", "S0108"],
+    // A cast that the types show already changes nothing; one that claims more is no proof of it.
+    ["export const f = (x: bigint): bigint => (x as bigint);", "ok"],
+    ['export const f = (x: string): "a" => (x as "a");', "S0108"],
     ["export const f = (x) => x;", "S0115"],
     ["export const f = (x: bigint) => x;", "ok"],
     ["export const f = (n: Nat): Nat => n.pred;", "S0116"],

@@ -13,6 +13,8 @@ import {
   MAP,
   MISSING,
   SET,
+  isTupleName,
+  tupleName,
   NIL,
   TRUE,
   tBool,
@@ -363,6 +365,10 @@ const sets = (): Program => (setProgram ??= elaborate([parseModule(SETS, SET_SOU
 
 /** A set or a map: its fields are not the fields of an object, and only its own methods read them. */
 export const isCollection = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && (t.name === SET || t.name === MAP);
+/** A tuple: an array of a fixed length, with a type for each element. */
+export const isTuple = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && isTupleName(t.name);
+/** Data that is no object of the program: its fields are nothing a source can read as fields. */
+const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t);
 /** The names of their fields, which no source can write. */
 const ITEMS = "'items";
 const KEYS = "'keys";
@@ -806,6 +812,15 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     if (!datas.has(MAP)) datas.set(MAP, { name: MAP, tparams: ["K", "V"], ctors: [{ tag: MAP, fields: [{ name: KEYS, type: tList({ k: "tvar", name: "K" }) }, { name: VALUES, type: tList({ k: "tvar", name: "V" }) }] }] });
     return { k: "data", name: MAP, args: [key, value] };
   };
+  /** `readonly [A, B, ...]`. */
+  const tupleType = (elems: readonly Type[]): Type => {
+    const name = tupleName(elems.length);
+    if (!datas.has(name)) {
+      const tparams = elems.map((_, i) => `T${i}`);
+      datas.set(name, { name, tparams, ctors: [{ tag: name, fields: tparams.map((t, i) => ({ name: String(i), type: { k: "tvar", name: t } as Type })) }] });
+    }
+    return { k: "data", name, args: elems };
+  };
   /** Sets and maps tell objects apart by identity, and numbers by SameValueZero, which is read. */
   const held = (t: Type, at: Span, what: "set" | "map"): void => {
     if (t.k === "str" || t.k === "int" || t.k === "bool" || t.k === "num" || isLiteralType(t)) return;
@@ -928,6 +943,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     switch (te.k) {
       case "array":
         return tList(sub(te.elem));
+      case "tuple":
+        return tupleType(te.elems.map(sub));
       case "fn":
         return { k: "fn", params: te.params.map(sub), result: sub(te.result) };
       case "strlit":
@@ -1028,6 +1045,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     switch (t.k) {
       case "array":
         return (!t.readonly && !held) || isMutable(file, t.elem, seen);
+      case "tuple":
+        return (!t.readonly && !held) || t.elems.some((e) => isMutable(file, e, seen));
       case "object":
         return t.fields.some((f) => (!f.readonly && !held) || isMutable(f.from ?? file, f.type, seen)) || (t.parents ?? []).some((p) => isMutable(file, p, seen, held));
       case "union":
@@ -1366,7 +1385,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
     /** The field that tells the cases of a type apart, if it is a union of objects. */
     const toldOf = (type: Type | undefined): string | null => {
-      const tag = type?.k === "data" && type.name !== LIST && !isMaybe(type) && !isLiteralType(type) && !isCollection(type) ? declOf(type)?.ctors[0]?.tag : undefined;
+      const tag = type?.k === "data" && type.name !== LIST && !isMaybe(type) && !isLiteralType(type) && !isBuiltin(type) ? declOf(type)?.ctors[0]?.tag : undefined;
       return tag === undefined || tag === "" ? null : caseOf(tag).field;
     };
 
@@ -1536,7 +1555,15 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const cond = (e: Expr, sc: Scope, yes: (sc: Scope) => Term, no: (sc: Scope) => Term): Term => {
       piece(e.at);
       const asked = typeTest(e, sc);
-      if (asked) return cond(asked, sc, yes, no);
+      if (asked) {
+        // Known from the type alone, the answer must still rest on what gives the value: a function
+        // outside the subset can say it gives a number and give something else.
+        const subject = ((e as Expr & { k: "binary" }).l as Expr & { k: "unary" }).arg;
+        const decided = asked.k === "bool" || (asked.k === "unary" && asked.arg.k === "bool");
+        const plainName = place(subject, sc) !== null || (subject.k === "id" && sc.has(subject.name));
+        const rest = cond(asked, sc, yes, no);
+        return decided && !plainName ? ignored(expr(subject, sc), rest) : rest;
+      }
       if (e.k === "binary" && (e.op === "==" || e.op === "!=")) return cond(loosely(e, sc), sc, yes, no);
       if (e.k === "bool") return e.v ? yes(sc) : no(sc);
       if (e.k === "unary" && e.op === "!") return cond(e.arg, sc, no, yes);
@@ -1843,7 +1870,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const t = expr(arg, sc);
         return convert(t, of, mapType(key ?? of.args[0]!, value ?? of.args[1]!, e.at));
       }
-      const pairs = pairsIn(arg);
+      // An array of pairs: their first elements, and their second.
+      const pairs = pairsIn(arg) ?? (of?.k === "data" && of.name === LIST && isTuple(of.args[0]) && of.args[0].args.length === 2 ? halves(arg) : null);
       if (!pairs) return reject("S0110", arg.at, "this argument of `new Map` is outside the verifiable subset", "read are pairs written out", ["`new Map([[key, value], ...])`", "`new Map(xs.map((x) => [key, value]))`"]);
       const ks = expr(pairs.keys, sc, key ? tList(key) : undefined);
       const vs = expr(pairs.values, sc, value ? tList(value) : undefined);
@@ -1871,6 +1899,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         seen.add(key);
       }
       return { ...e, items: kept };
+    };
+    /** `xs.map((p) => p[0])` and `xs.map((p) => p[1])`. */
+    const halves = (xs: Expr): { readonly keys: Expr; readonly values: Expr } => {
+      const at = xs.at;
+      const half = (j: number): Expr => ({ k: "call", fn: { k: "member", obj: xs, name: "map", at }, args: [{ k: "arrow", tparams: [], params: [{ name: "'pair", at }], body: { k: "index", obj: { k: "id", name: "'pair", at }, index: { k: "num", text: String(j), at }, at }, at }], at });
+      return { keys: half(0), values: half(1) };
     };
     /** The keys and the values of pairs written out: `[[k, v], ...]`, or `xs.map((x) => [k, v])`. */
     const pairsIn = (e: Expr): { readonly keys: Expr; readonly values: Expr } | null => {
@@ -1932,6 +1966,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
     const fieldAccess = (e: Expr & { k: "member" }, sc: Scope): Term => {
       const whole = typeOfExpr(e.obj, sc);
+      if (isTuple(whole)) {
+        if (e.name === "length") return ignored(expr(e.obj, sc), { k: "num", v: whole.args.length, at: e.at });
+        return reject("S0116", e.at, `a tuple has no field \`${e.name}\` that is read`, "read are `length` and its elements: `t[0]`");
+      }
       if (isCollection(whole)) {
         if (e.name === "size") return setCall("length", [part(expr(e.obj, sc), whole, whole.name === SET ? ITEMS : KEYS, e.at)], e.at);
         return reject("S0116", e.at, `a ${whole.name === SET ? "set" : "map"} has no field \`${e.name}\` that is read`, "read are `size`, and the methods `has` and `get`");
@@ -2333,7 +2371,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const decl = declOf(type);
           const key = e.index.k === "str" ? undefined : typeOfExpr(e.index, sc);
           // `LABELS[role]`: one field for each string that the index can be.
-          if (isLiteralType(key) && decl?.ctors.length === 1 && type?.k === "data" && type.name !== LIST && !isLiteralType(type) && !isCollection(type) && toldOf(type) === null) {
+          if (isLiteralType(key) && decl?.ctors.length === 1 && type?.k === "data" && type.name !== LIST && !isLiteralType(type) && !isBuiltin(type) && toldOf(type) === null) {
             const ctor = decl.ctors[0]!;
             const strings = stringsOf(key)!;
             const unknown = strings.find((s) => !ctor.fields.some((f) => f.name === s));
@@ -2344,6 +2382,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               arms: strings.map((s) => ({ tag: literalTag(s), binders: [], body: { k: "match", scrut: obj, arms: [{ tag: ctor.tag, binders: ctor.fields.map((f) => [f.name, `'${f.name}`] as const), body: { k: "var", name: `'${s}` } }], at: e.at } as Term })),
               at: e.at,
             };
+          }
+          if (isTuple(type)) {
+            const n = e.index.k === "num" && /^\d+$/.test(e.index.text) ? Number(e.index.text) : -1;
+            if (n < 0 || n >= type.args.length) return reject("S0116", e.at, "this index into a tuple is outside the verifiable subset", `read are the numbers 0 to ${type.args.length - 1}, written out`);
+            return part(obj, type, String(n), e.at);
           }
           if (type?.k === "data" && type.name === LIST && key?.k === "num") {
             const elem = type.args[0]!;
@@ -2368,7 +2411,15 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (e.how !== "type") return expr(e.e, sc, want);
           const type = resolveType(file, e.type!, tvars);
           if (isMutable(file, e.type!)) return reject("S0108", e.at, "`as` is outside the verifiable subset", "a cast to a type that can be changed takes `readonly` away");
-          return { k: "let", name: "'typed", type, value: expr(e.e, sc, type), body: { k: "var", name: "'typed" }, at: e.at };
+          // A cast is read where the value has the type already, as far as can be seen: it changes nothing then.
+          const value = expr(e.e, sc, type);
+          const cast: Term = { k: "let", name: "'typed", type, value: convert(value, typeOf(value, sc), type), body: { k: "var", name: "'typed" }, at: e.at };
+          // The kernel checks the value against the type it is given here.
+          if (typeOf(cast, sc) === undefined) {
+            const have = typeOfExpr(e.e, sc);
+            return reject("S0108", e.at, "this cast claims a type that the value is not shown to have", have ? `it is a \`${showType(have)}\` here, and that is not always a \`${showType(type)}\`` : "the type of the value cannot be told here", ["test the value first, so that its type is known: `x.kind === \"a\"`, `typeof x === \"string\"`", "or give it the right type where it is made"]);
+          }
+          return cast;
         }
         case "nonnull": {
           const type = typeOfExpr(e.e, sc);
@@ -2492,6 +2543,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return { k: "ctor", tag, fields: [...fields, ...left], at: e.at };
         }
         case "array": {
+          if (isTuple(want)) {
+            if (e.items.length !== want.args.length || e.items.some((x) => x.spread)) return reject("S0118", e.at, `a tuple of ${want.args.length} elements is written \`[${want.args.map((_, i) => `e${i}`).join(", ")}]\``, "each element in its place, without `...`");
+            return typed({ k: "ctor", tag: want.name, fields: e.items.map((x, i) => [String(i), expr(x.e, sc, want.args[i])] as const), at: e.at }, want);
+          }
           let out: Term = { k: "ctor", tag: NIL, fields: [], at: e.at };
           const items = [...e.items];
           const last = items[items.length - 1];
@@ -2653,7 +2708,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (source.k === "object" && !source.props.some((x) => x.spread)) return replacing(given, s, source.props.map((x) => [x.name, x.value] as const), (next) => go(index + 1, s, next));
         const value = expr(p.value, s);
         const type = typeOf(value, s);
-        const decl = type?.k === "data" && type.name !== LIST && !isMaybe(type) && !isLiteralType(type) && !isCollection(type) ? declOf(type) : undefined;
+        const decl = type?.k === "data" && type.name !== LIST && !isMaybe(type) && !isLiteralType(type) && !isBuiltin(type) ? declOf(type) : undefined;
         if (!type || type.k !== "data" || !decl) return reject("S0118", p.at, "object spread is outside the verifiable subset, unless it is of an object type", "its fields have to be known here", ["write the fields out, or give the value a type"]);
         return naming(value, type, s, p.value.at, (id, inner) => {
           const name = (id as Expr & { k: "id" }).name;
@@ -2827,11 +2882,22 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     };
 
     /** `const { a, b: c } = value;` */
+    /** What `[a, b, ...rest]` takes out of an array or a tuple at one place. */
+    const element = (from: Expr, f: PatternField, sc: Scope): Expr => {
+      const position = f.position!;
+      if (f.rest) {
+        if (isTuple(typeOfExpr(from, sc))) return reject("S0121", f.at, "a rest element in a tuple is outside the verifiable subset", "name each element");
+        let rest = from;
+        for (let i = 0; i < position; i++) rest = { k: "call", fn: { k: "member", obj: rest, name: "slice", at: f.at }, args: [{ k: "num", text: "1", at: f.at }], at: f.at };
+        return rest;
+      }
+      return { k: "index", obj: from, index: { k: "num", text: String(position), at: f.at }, at: f.at };
+    };
     const takeApart = (pattern: readonly PatternField[], from: Expr, sc: Scope, then: (sc: Scope) => Term): Term => {
       const go = (i: number, s: Scope): Term => {
         const f = pattern[i];
         if (!f) return then(s);
-        const field: Expr = { k: "member", obj: from, name: f.field, at: f.at };
+        const field: Expr = f.position === undefined ? { k: "member", obj: from, name: f.field, at: f.at } : element(from, f, s);
         if (f.init) return orDefault(field, f.init, f.name, s, f.at, (_, x) => go(i + 1, x));
         const value = expr(field, s);
         const type = typeOf(value, s);

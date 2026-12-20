@@ -11,7 +11,7 @@
 
 import { show } from "./kernel/show.ts";
 import { ctorFields } from "./kernel/types.ts";
-import { CONS, LIST, MAP, NIL, SET, caseOf, dataOf, isLiteralTag, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
+import { CONS, LIST, MAP, NIL, SET, caseOf, dataOf, isLiteralTag, isTupleName, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
 import { canonical } from "./refute/canonical.ts";
 import { fairProduct, literalsOf, valuesOf, type Literals } from "./refute/refute.ts";
 import { elaborate, resolveImport, type Resolutions } from "./syntax/elaborate.ts";
@@ -175,6 +175,7 @@ export const toJs = (t: Term): unknown => {
       if (t.tag === "?null") return null;
       if (t.tag === "?undefined") return undefined;
       if (isSome(t.tag)) return toJs(t.fields[0]![1]);
+      if (isTupleName(t.tag)) return t.fields.map(([, f]) => toJs(f));
       if (t.tag === SET) return new Set(itemsOf(t.fields[0]![1]).map(toJs));
       if (t.tag === MAP) {
         const values = itemsOf(t.fields[1]![1]);
@@ -400,7 +401,7 @@ export const tryLaw = (prog: Program, l: Runnable, holds: (...args: unknown[]) =
       if (why) return failed(args, why);
     }
     if (runs === 0) return { ...about, status: "untested", runs, deep, reason: "the code ran out of stack for every value" };
-    return { ...about, status: "tested", runs, ...(deep ? { deep } : { every: true }) };
+    return { ...about, status: "tested", runs, ...(deep ? { deep } : params.length ? { every: true } : {}) };
   }
   const passes: readonly (readonly [number, Literals | undefined])[] = [[SMALL, undefined], [SMALL + NAMED, l.literals]];
   for (const [until, literals] of passes)

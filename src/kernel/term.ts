@@ -103,6 +103,9 @@ export const MISSING = { null: "?null", undefined: "?undefined" } as const;
  */
 export const SET = "?Set";
 export const MAP = "?Map";
+/** `readonly [A, B]`: in JavaScript an array of that length. Its fields are `0`, `1`, ... */
+export const tupleName = (length: number): string => `?Tuple${length}`;
+export const isTupleName = (name: string): boolean => /^\?Tuple\d+$/.test(name);
 export const isSome = (tag: string): boolean => tag.startsWith("?") && tag.endsWith(".some");
 export const literalTag = (value: string): string => JSON.stringify(value);
 export const isLiteralTag = (tag: string): boolean => tag.startsWith('"');
