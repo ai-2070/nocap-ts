@@ -17,5 +17,5 @@ export const warmerProof = prove(warmerIsOneOfThem, (a, b) =>
   cases(a, { record: ({ celsius, ok }) => cases(b, { record: ({ celsius: other, ok: ok2 }) => cases(celsius < other, { true: () => refl, false: () => refl }) }) }),
 );
 
-export const concrete = law((): boolean => 0.1 + 0.2 !== 0.3 && Math.round(2.5) === 3 && Math.round(-2.5) === -2 && 1 / 0 === Infinity && eq(0 / 0, NaN) && !eq(0, -0));
+export const concrete = law((): boolean => eq(0 / 0, NaN) && !eq(0, -0) && 0.1 + 0.2 !== 0.3 && Math.round(2.5) === 3 && Math.round(-2.5) === -2 && 1 / 0 === Infinity);
 export const concreteProof = prove(concrete, () => refl);
