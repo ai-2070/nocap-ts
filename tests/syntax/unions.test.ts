@@ -51,3 +51,33 @@ test("a missing case is suggested with a quoted key", () => {
   expect(d.code).toBe("P0502");
   expect(d.help[0]).toBe('cover every case: `cases(h, { "http/get": ({ url }) => hole(), "http/post": ({ url, body }) => hole() })`');
 });
+
+test("two members with the same tag: the error names both sources and how to fix it", () => {
+  const other = `export type Queue = { readonly tag: "http/get"; readonly id: bigint };\n`;
+  const app = `import type { Http } from "./http.ts";\nimport type { Queue } from "./queue.ts";\nexport type Effect = Http | Queue;\nexport const f = (e: Effect): bigint => 0n;\n`;
+  const e = fromText({ "http.ts": HTTP, "queue.ts": other, "app.ts": app });
+  const d = e.rejected.get("app.ts:f")!;
+  expect(d.code).toBe("S0132");
+  expect(d.title).toBe('the tag "http/get" is declared by both `Http` (http.ts) and `Queue` (queue.ts)');
+  expect(d.help).toEqual(['rename one of them; by convention a library\'s tags start with its name, as in "http/get"']);
+});
+
+test("a case reached through two unions is one case, not a collision", () => {
+  const app = `import type { Http } from "./http.ts";\nimport type { Log } from "./log.ts";\nexport type A = Http | Log;\nexport type B = Http | { readonly tag: "b/only" };\nexport type Both = A | B;\nexport const f = (e: Both): bigint => 0n;\n`;
+  const e = fromText({ "http.ts": HTTP, "log.ts": LOG, "app.ts": app });
+  expect([...e.rejected]).toEqual([]);
+  expect([...checkProgram(e.prog)]).toEqual([]);
+  expect(e.prog.datas.get("app.ts:Both")!.ctors.map((c) => c.tag)).toEqual(["http/get", "log/info", "b/only"]);
+});
+
+test("what cannot be a member is said plainly", () => {
+  const cases: [string, string][] = [
+    ['export type P = { readonly x: bigint };\nexport type U = P | { readonly tag: "a" };', "`P` has no `tag`, so it cannot be a member of a union"],
+    ['export type G<T> = { readonly tag: "g"; readonly v: T };\nexport type U = G<bigint> | { readonly tag: "a" };', "`G` takes type arguments, which a member of a union cannot yet"],
+    ['export type U = { readonly tag: "bad tag" };', 'the tag "bad tag" is not a name'],
+  ];
+  for (const [types, title] of cases) {
+    const e = fromText({ "m.ts": `${types}\nexport const f = (u: U): bigint => 0n;\n` });
+    expect(e.rejected.get("m.ts:f")!.title).toBe(title);
+  }
+});
