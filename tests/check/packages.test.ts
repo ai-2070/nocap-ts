@@ -90,7 +90,7 @@ test("the checker itself looks nothing up: it uses only the resolutions it is gi
     ["vendor/pkg.ts", "export const one: bigint = 1n;\n"],
   ]);
   expect(check(files).verdicts[0]!.status).toBe("unsupported");
-  expect(check(files, undefined, new Map([[resolutionKey("laws.ts", "pkg"), "vendor/pkg.ts"]])).verdicts[0]!.status).toBe("proved");
+  expect(check(files, { resolutions: new Map([[resolutionKey("laws.ts", "pkg"), "vendor/pkg.ts"]]) }).verdicts[0]!.status).toBe("proved");
   // A resolution that points at a file that was not loaded is ignored.
-  expect(check(files, undefined, new Map([[resolutionKey("laws.ts", "pkg"), "elsewhere.ts"]])).verdicts[0]!.status).toBe("unsupported");
+  expect(check(files, { resolutions: new Map([[resolutionKey("laws.ts", "pkg"), "elsewhere.ts"]]) }).verdicts[0]!.status).toBe("unsupported");
 });

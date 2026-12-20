@@ -27,7 +27,7 @@ test("a statement that changes under the same name is not the saved claim", () =
 });
 
 test("a report made under another calculus is refused", () => {
-  const old = JSON.stringify(check(project(), "an-older-calculus"));
+  const old = JSON.stringify(check(project(), { calculusId: "an-older-calculus" }));
   const r = against(check(project()), old);
   expect(r.ok).toBe(false);
   expect(r.diagnostics.map((d) => d.code)).toEqual(["K0001"]);

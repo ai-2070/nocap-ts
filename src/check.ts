@@ -11,7 +11,7 @@ import { checkLawProof, checkProgram, checkStatement, closureOf } from "./kernel
 import { show, showType, shortName } from "./kernel/show.ts";
 import { refsOf, type LawDecl } from "./kernel/term.ts";
 import { Reject } from "./syntax/ast.ts";
-import { elaborate, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
+import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
 import { refute } from "./refute/refute.ts";
@@ -22,10 +22,11 @@ export const STATUSES: readonly Status[] = ["proved", "refuted", "open", "unsupp
 
 /** Something a law takes as given rather than proves. */
 export type Assumption = {
-  readonly kind: "model";
+  /** A model is assumed to describe the world; an axiom is a statement assumed without proof. */
+  readonly kind: "model" | "axiom";
   readonly name: string;
   readonly file: string;
-  /** Content hash of the model's definition. */
+  /** Content hash of the model's definition, or of the axiom's statement. */
   readonly hash: string;
 };
 
@@ -40,11 +41,34 @@ export type Verdict = {
   /** Hash of the proof's source text. Not part of the claim. */
   readonly proof?: string;
   readonly dependsOn: readonly string[];
-  /** What the statement assumes about the world: every model it mentions, directly or through definitions. */
+  /**
+   * What the verdict rests on beyond the proof: every model the statement
+   * mentions, and every axiom the proof relies on, directly or through other laws.
+   */
   readonly axioms: readonly Assumption[];
   /** Arguments for which the statement is false. Only when refuted. */
   readonly counterexample?: Readonly<Record<string, string>>;
   readonly diagnostics: readonly JsonDiagnostic[];
+};
+
+/** A declared axiom, and what became of it in this run. */
+export type AxiomReport = {
+  readonly name: string;
+  readonly file: string;
+  readonly statement?: string;
+  readonly hash?: string;
+  /** `refuted`: a counterexample was found. `unsupported`: the statement is outside the subset. */
+  readonly status: "assumed" | "refuted" | "unsupported";
+  /** The laws whose proofs rely on it, directly or through other laws. */
+  readonly usedBy: readonly string[];
+};
+
+export type CheckOptions = {
+  readonly calculusId?: string;
+  /** Which loaded file each package import leads to. The loader works that out; the checker takes it as given. */
+  readonly resolutions?: Resolutions;
+  /** Make any use of an axiom an error. */
+  readonly denyAxioms?: boolean;
 };
 
 export type Report = {
@@ -54,6 +78,7 @@ export type Report = {
   readonly ok: boolean;
   readonly summary: Readonly<Record<Status, number>>;
   readonly verdicts: readonly Verdict[];
+  readonly axioms: readonly AxiomReport[];
   /** Problems that belong to no single law. */
   readonly diagnostics: readonly JsonDiagnostic[];
 };
@@ -67,20 +92,20 @@ type Prelim = {
   diags: Diagnostic[];
   readonly deps: readonly string[];
   readonly statement?: string;
-  readonly claim?: string;
+  /** Hash of the statement and all it mentions; the claim is made from it once the axioms used are known. */
+  readonly statementHash?: string;
   readonly proof?: string;
   readonly decl?: LawDecl;
-  readonly axioms?: readonly Assumption[];
+  /** The models the statement mentions. */
+  readonly models?: readonly Assumption[];
   counterexample?: Readonly<Record<string, string>>;
 };
 
 const statementText = (law: LawDecl): string => `(${law.params.map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body)}`;
 
-/**
- * `resolutions` says which loaded file each package import leads to. The
- * loader works that out; the checker takes it as given, like the files.
- */
-export const check = (files: ReadonlyMap<string, string>, calculusId: string = CALCULUS_ID, resolutions: Resolutions = new Map()): Report => {
+export const check = (files: ReadonlyMap<string, string>, options: CheckOptions = {}): Report => {
+  const calculusId = options.calculusId ?? CALCULUS_ID;
+  const resolutions = options.resolutions ?? new Map<string, string>();
   const order = new Map([...files.keys()].map((f, i) => [f, i] as const));
   const E = elaborate(
     [...files].map(([file, text]) => parseModule(file, text)),
@@ -112,57 +137,98 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
   const prelims: Prelim[] = [];
   const position = (file: string, start: number): number => (order.get(file) ?? 0) * 1e9 + start;
 
-  for (const bad of E.badLaws)
-    prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: [bad.diag], deps: [] });
-
-  for (const src of E.laws) {
+  /** Why a statement cannot be checked at all, if it cannot. */
+  const unsupported = (src: LawSource): Diagnostic[] | null => {
     const law = src.decl;
-    const base = { key: law.name, law: src.short, file: src.file, order: position(src.file, law.at?.start ?? 0) };
+    const what = src.axiom ? "axiom" : "law";
     const outside = [...closureOf(E.prog, refsOf(law.body))].filter((name) => E.rejected.has(name)).sort();
-    if (outside.length) {
-      prelims.push({
-        ...base,
-        status: "unsupported",
-        deps: [],
-        diags: [
-          {
-            code: "L0201",
-            title: `law \`${src.short}\` mentions ${outside.map((n) => `\`${shortName(n)}\``).join(", ")}, outside the verifiable subset`,
-            ...(law.at ? { at: law.at } : {}),
-            label: "a law may only mention definitions that pass the subset gate",
-            notes: [],
-            help: ["the reasons follow; fix them, or state the law over definitions that are in the subset"],
-          },
-          ...outside.slice(0, 3).map((name) => E.rejected.get(name)!),
-        ],
+    if (outside.length)
+      return [
+        {
+          code: "L0201",
+          title: `${what} \`${src.short}\` mentions ${outside.map((n) => `\`${shortName(n)}\``).join(", ")}, outside the verifiable subset`,
+          ...(law.at ? { at: law.at } : {}),
+          label: `${src.axiom ? "an axiom" : "a law"} may only mention definitions that pass the subset gate`,
+          notes: [],
+          help: [`the reasons follow; fix them, or state the ${what} over definitions that are in the subset`],
+        },
+        ...outside.slice(0, 3).map((name) => E.rejected.get(name)!),
+      ];
+    const failure = checkStatement(E.prog, broken, law);
+    if (!failure) return null;
+    const causes = [...closureOf(E.prog, refsOf(law.body))].filter((name) => broken.has(name)).sort();
+    return [fromFailure(failure), ...causes.slice(0, 3).map((name) => fromFailure(broken.get(name)!))];
+  };
+
+  // ---- axioms: assumed, never proved, but still tested ---------------------------
+
+  type AxiomInfo = { readonly src: LawSource; status: AxiomReport["status"]; readonly statement?: string; readonly hash?: string };
+  const axiomInfo = new Map<string, AxiomInfo>();
+  for (const src of E.laws) {
+    if (!src.axiom) continue;
+    const law = src.decl;
+    if (proofsOf.has(law.name))
+      top.push({
+        code: "L0122",
+        title: `\`${src.short}\` is an axiom, so it has no proof`,
+        at: proofsOf.get(law.name)![0]!.at,
+        label: "an axiom is assumed, not proved",
+        notes: [],
+        help: ["to prove it, declare it with `law(...)` instead of `axiom(...)`"],
       });
+    const why = unsupported(src);
+    if (why) {
+      top.push(...why);
+      axiomInfo.set(law.name, { src, status: "unsupported" });
       continue;
     }
-    const statementFailure = checkStatement(E.prog, broken, law);
-    if (statementFailure) {
-      const causes = [...closureOf(E.prog, refsOf(law.body))].filter((name) => broken.has(name)).sort();
-      prelims.push({ ...base, status: "unsupported", deps: [], diags: [fromFailure(statementFailure), ...causes.slice(0, 3).map((name) => fromFailure(broken.get(name)!))] });
+    const info: AxiomInfo = { src, status: "assumed", statement: statementText(law), hash: hashes.statementHash(law) };
+    axiomInfo.set(law.name, info);
+    const found = refute(E.prog, law);
+    if (!found) continue;
+    info.status = "refuted";
+    top.push({
+      code: "A0002",
+      title: `axiom \`${src.short}\` is false`,
+      ...(law.at ? { at: law.at } : {}),
+      label: "the statement evaluates to `false` for the values below",
+      notes: [{ label: "statement", text: info.statement ?? "" }, ...found.values.map(([name, value]) => ({ label: name, text: show(value) }))],
+      help: ["anything follows from a false axiom: correct it or remove it; no law that relies on it is proved"],
+    });
+  }
+
+  const unreadableAxioms: AxiomReport[] = [];
+  for (const bad of E.badLaws) {
+    if (bad.axiom) {
+      top.push(bad.diag);
+      unreadableAxioms.push({ name: bad.short, file: bad.file, status: "unsupported", usedBy: [] });
+    } else prelims.push({ key: bad.name, law: bad.short, file: bad.file, order: position(bad.file, bad.at.start), status: "unsupported", diags: [bad.diag], deps: [] });
+  }
+
+  for (const src of E.laws) {
+    if (src.axiom) continue;
+    const law = src.decl;
+    const base = { key: law.name, law: src.short, file: src.file, order: position(src.file, law.at?.start ?? 0) };
+    const why = unsupported(src);
+    if (why) {
+      prelims.push({ ...base, status: "unsupported", deps: [], diags: why });
       continue;
     }
 
     const statement = statementText(law);
-    const axioms: Assumption[] = [...closureOf(E.prog, refsOf(law.body))]
+    const models: Assumption[] = [...closureOf(E.prog, refsOf(law.body))]
       .filter((name) => E.models.has(name))
       .sort()
       .map((name) => ({ kind: "model", name: shortName(name), file: name.slice(0, name.lastIndexOf(":")), hash: hashes.defHash(name) }));
-    const claim = claimHash(
-      calculusId,
-      hashes.statementHash(law),
-      axioms.map((a) => `${a.kind}:${a.hash}`),
-    );
+    const statementHash = hashes.statementHash(law);
     const found = proofsOf.get(law.name) ?? [];
     if (found.length === 0) {
       prelims.push({
         ...base,
         decl: law,
-        axioms,
+        models,
         statement,
-        claim,
+        statementHash,
         status: "open",
         deps: [],
         diags: [
@@ -182,9 +248,9 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       prelims.push({
         ...base,
         decl: law,
-        axioms,
+        models,
         statement,
-        claim,
+        statementHash,
         status: "invalid-proof",
         deps: [],
         diags: [{ code: "L0102", title: `law \`${src.short}\` has ${found.length} proofs`, at: found[1]!.at, label: "a law is proved once", notes: [], help: ["remove all but one `prove` for this law"] }],
@@ -207,13 +273,29 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       };
       const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName }, checkLawProof(E.prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
-      prelims.push({ ...base, decl: law, axioms, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
+      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
       if (!(e instanceof Reject)) throw e;
-      prelims.push({ ...base, decl: law, axioms, statement, claim, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
+      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
     }
   }
 
+  const byKey = new Map(prelims.map((p) => [p.key, p] as const));
+
+  // The axioms a proof rests on: its own, and those of every law it uses.
+  const usedMemo = new Map<string, ReadonlySet<string>>();
+  const axiomsUsed = (key: string, path: ReadonlySet<string> = new Set()): ReadonlySet<string> => {
+    const done = usedMemo.get(key);
+    if (done) return done;
+    const out = new Set<string>();
+    if (!path.has(key))
+      for (const dep of byKey.get(key)?.deps ?? []) {
+        if (axiomInfo.has(dep)) out.add(dep);
+        else for (const a of axiomsUsed(dep, new Set([...path, key]))) out.add(a);
+      }
+    usedMemo.set(key, out);
+    return out;
+  };
   // A false law has a counterexample. Looking for one never makes a law proved.
   for (const p of prelims) {
     if (!p.decl) continue;
@@ -221,7 +303,16 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     if (!found) continue;
     const values = found.values.map(([name, value]) => [name, show(value)] as const);
     p.counterexample = Object.fromEntries(values);
-    if (p.status === "proved")
+    const rests = [...axiomsUsed(p.key)].map((key) => axiomInfo.get(key)!.src.short).sort();
+    if (p.status === "proved" && rests.length)
+      top.push({
+        code: "A0003",
+        title: `the ${rests.length === 1 ? "axiom" : "axioms"} ${rests.map((n) => `\`${n}\``).join(", ")} ${rests.length === 1 ? "proves" : "prove"} \`${p.law}\`, which is false`,
+        label: rests.length === 1 ? "so the axiom is false" : "so at least one of them is false",
+        notes: values.map(([name, value]) => ({ label: name, text: value })),
+        help: ["correct the axiom, or remove it"],
+      });
+    else if (p.status === "proved")
       top.push({
         code: "K0900",
         title: `the kernel accepted a proof of \`${p.law}\`, but the law has a counterexample`,
@@ -243,12 +334,42 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
   }
 
   // A law is proved only if every law its proof relies on is proved, and the reliance is not circular.
-  const byKey = new Map(prelims.map((p) => [p.key, p] as const));
   const settled = new Set<string>();
   const settle = (p: Prelim, path: readonly string[]): void => {
     if (settled.has(p.key)) return;
     if (p.status === "proved") {
       for (const dep of p.deps) {
+        const axiom = axiomInfo.get(dep);
+        if (axiom) {
+          if (options.denyAxioms) {
+            p.status = "invalid-proof";
+            p.diags = [
+              {
+                code: "A0001",
+                title: `the proof of \`${p.law}\` uses the axiom \`${axiom.src.short}\`, and this run allows none`,
+                ...(axiom.src.decl.at ? { at: axiom.src.decl.at } : {}),
+                label: "declared here",
+                notes: [],
+                help: ["prove it: declare it with `law(...)` and give it a `prove`", "or run without `--deny-axioms`"],
+              },
+            ];
+            break;
+          }
+          if (axiom.status !== "assumed") {
+            p.status = "open";
+            p.diags = [
+              {
+                code: "L0104",
+                title: `the proof of \`${p.law}\` relies on the axiom \`${axiom.src.short}\`, which is ${axiom.status === "refuted" ? "false" : "outside the verifiable subset"}`,
+                label: "a proof is only as good as what it assumes",
+                notes: [],
+                help: ["correct the axiom, or prove the law without it"],
+              },
+            ];
+            break;
+          }
+          continue;
+        }
         const other = byKey.get(dep);
         if (!other) continue;
         if (path.includes(dep)) {
@@ -284,23 +405,44 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
   };
   for (const p of prelims) settle(p, []);
 
+  const assumptionsOf = (p: Prelim): Assumption[] => [
+    ...(p.models ?? []),
+    ...[...axiomsUsed(p.key)].sort().flatMap((key): Assumption[] => {
+      const info = axiomInfo.get(key)!;
+      return [{ kind: "axiom", name: info.src.short, file: info.src.file, hash: info.hash ?? "" }];
+    }),
+  ];
+
   if (prelims.length === 0)
     top.push({ code: "L0001", title: "no laws found", label: "nothing was checked", notes: [], help: ["declare a law: `export const name = law((x: T): boolean => ...);`"] });
 
   const verdicts: Verdict[] = [...prelims]
     .sort((a, b) => a.order - b.order)
-    .map((p) => ({
+    .map((p) => {
+      const axioms = assumptionsOf(p);
+      const claim = p.statementHash !== undefined ? claimHash(calculusId, p.statementHash, axioms.map((a) => `${a.kind}:${a.hash}`)) : undefined;
+      return {
       law: p.law,
       file: p.file,
       status: p.status,
       ...(p.statement !== undefined ? { statement: p.statement } : {}),
-      ...(p.claim !== undefined ? { claim: p.claim } : {}),
+      ...(claim !== undefined ? { claim } : {}),
       ...(p.proof !== undefined ? { proof: p.proof } : {}),
-      dependsOn: p.deps.map(shortName),
-      axioms: p.axioms ?? [],
+      dependsOn: p.deps.filter((d) => !axiomInfo.has(d)).map(shortName),
+      axioms,
       ...(p.counterexample !== undefined ? { counterexample: p.counterexample } : {}),
       diagnostics: p.diags.map((d) => toJson(d, files)),
-    }));
+      };
+    });
+
+  const axiomReports: AxiomReport[] = [...unreadableAxioms, ...[...axiomInfo.values()].map((info): AxiomReport => ({
+    name: info.src.short,
+    file: info.src.file,
+    ...(info.statement !== undefined ? { statement: info.statement } : {}),
+    ...(info.hash !== undefined ? { hash: info.hash } : {}),
+    status: info.status,
+    usedBy: prelims.filter((p) => axiomsUsed(p.key).has(info.src.decl.name)).map((p) => p.law),
+  }))];
 
   const summary = Object.fromEntries(STATUSES.map((s) => [s, verdicts.filter((x) => x.status === s).length])) as Record<Status, number>;
   return {
@@ -309,6 +451,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     ok: top.length === 0 && verdicts.length > 0 && verdicts.every((x) => x.status === "proved"),
     summary,
     verdicts,
+    axioms: axiomReports,
     diagnostics: top.map((d) => toJson(d, files)),
   };
 };
@@ -330,6 +473,7 @@ export const renderReport = (report: Report): string => {
       }`,
   );
   const assumed = report.verdicts.filter((x) => x.status === "proved" && x.axioms.length).length;
+  for (const a of report.axioms) lines.push(`${a.status === "assumed" ? "axiom" : `axiom, ${a.status}`}  ${a.name}  ${a.file}${a.usedBy.length ? `  used by ${a.usedBy.join(", ")}` : "  unused"}`);
   const diagnostics = [...report.diagnostics, ...report.verdicts.flatMap((x) => x.diagnostics)].map((d) => d.rendered);
   const counts = STATUSES.filter((s) => report.summary[s] > 0).map((s) => `${report.summary[s]} ${s}`);
   return [

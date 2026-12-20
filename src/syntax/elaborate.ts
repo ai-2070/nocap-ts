@@ -30,7 +30,7 @@ import {
 import { ctorFields, substType } from "../kernel/types.ts";
 import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
-export const API_NAMES = new Set(["law", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
 export const EFFECTS = new Set([
   "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
@@ -82,7 +82,8 @@ export type ModuleScope = {
 export type Local = { readonly type?: Type; readonly narrowed?: string };
 export type Scope = ReadonlyMap<string, Local>;
 
-export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string };
+/** A law, or an axiom: a statement of the same shape that is assumed instead of proved. */
+export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string; readonly axiom: boolean };
 export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span; readonly span: Span };
 
 export type Elaborated = {
@@ -91,7 +92,7 @@ export type Elaborated = {
   readonly rejected: ReadonlyMap<string, Diagnostic>;
   readonly laws: readonly LawSource[];
   /** Laws whose statement is outside the subset. */
-  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic }[];
+  readonly badLaws: readonly { readonly name: string; readonly short: string; readonly file: string; readonly at: Span; readonly diag: Diagnostic; readonly axiom: boolean }[];
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
@@ -792,7 +793,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   // ---- pass 2: declarations -----------------------------------------------
 
   const laws: LawSource[] = [];
-  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic }[] = [];
+  const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic; axiom: boolean }[] = [];
   const proofs: ProofSource[] = [];
   const badProofs: { file: string; diag: Diagnostic }[] = [];
   const models = new Set<string>();
@@ -803,24 +804,24 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (d.k === "bad" && d.callee !== undefined) {
         const b = scopes.get(m.file)!.values.get(d.callee);
         if (b?.k === "api" && b.name === "prove") badProofs.push({ file: m.file, diag: d.diag });
-        if (b?.k === "api" && b.name === "law" && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag });
+        if (b?.k === "api" && (b.name === "law" || b.name === "axiom") && d.name !== undefined) badLaws.push({ name: keyOf(m.file, d.name), short: d.name, file: m.file, at: d.diag.at ?? d.at, diag: d.diag, axiom: b.name === "axiom" });
       }
       if (d.k !== "const") continue;
       const key = keyOf(m.file, d.name);
       const apiCall = d.init.k === "call" ? E.bindingOf(d.init.fn, new Map()) : null;
       const which = apiCall?.k === "api" ? apiCall.name : null;
       try {
-        if (which === "law" && d.init.k === "call") {
+        if ((which === "law" || which === "axiom") && d.init.k === "call") {
           const arg = d.init.args[0];
           if (d.init.args.length !== 1 || arg?.k !== "arrow")
-            reject("L0110", d.init.at, "`law` takes one arrow function", "its parameters are the values the law holds for, and its body is a boolean", [
-              "write `law((x: T): boolean => ...)`",
+            reject("L0110", d.init.at, `\`${which}\` takes one arrow function`, "its parameters are the values the law holds for, and its body is a boolean", [
+              `write \`${which}((x: T): boolean => ...)\``,
             ]);
           const arrow = arg as Expr & { k: "arrow" };
-          if (arrow.tparams.length) reject("L0110", arrow.at, "a law cannot have type parameters yet", "state it for a concrete type");
+          if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
-          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is a law, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
-          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name });
+          rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
+          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });
           continue;
         }
         if (which === "prove" && d.init.k === "call") {
@@ -853,7 +854,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: E.expr(d.init, new Map()), at: d.nameAt });
       } catch (e) {
         if (!(e instanceof Reject)) throw e;
-        if (which === "law") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag });
+        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag, axiom: which === "axiom" });
         else if (which === "prove") badProofs.push({ file: m.file, diag: e.diag });
         else rejected.set(key, e.diag);
       }

@@ -37,6 +37,13 @@ const FACT = {} as Fact;
 export const law = <A extends readonly unknown[]>(statement: (...args: A) => boolean): Law<A> =>
   Object.assign((..._args: A): Fact => FACT, { holds: statement });
 
+/**
+ * States something that is taken as true without proof. It is used in proofs
+ * like a law. Every law whose proof relies on it, directly or through other
+ * laws, lists it. The verifier still tries to show it false on small values.
+ */
+export const axiom = <A extends readonly unknown[]>(statement: (...args: A) => boolean): Law<A> => law(statement);
+
 /** Pairs a law with its proof. The proof's parameters stand for the law's, in order. */
 export const prove = <A extends readonly unknown[]>(_law: Law<A>, _proof: (...args: A) => Proof): Proved => ({ proved: true });
 
