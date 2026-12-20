@@ -1,0 +1,106 @@
+lib/nocap-ts.ts
+  s_76e9218a6ba5d3::t_c519d69f68c0bb 95-101
+  s_76e9218a6ba5d3::t_55d7ed2a2ee7ae 94
+src/check.ts
+  s_76e9218a6ba5d3::t_1983096e9faba5 442-444
+  s_76e9218a6ba5d3::t_1714db42f7d767 14,28-33,36,53-54,57-58,152-154,224,338,552-564,567,591
+  s_76e9218a6ba5d3::t_6ef65adb0ec13e 12,86-91,363-366
+tests/syntax/frontend.test.ts
+  s_76e9218a6ba5d3::t_4b822eea7ea9e4 56
+tests/syntax/ordinary.test.ts
+  s_76e9218a6ba5d3::t_4b822eea7ea9e4 60-66,87-93
+  s_76e9218a6ba5d3::t_69d15d31012ae8 75-76
+tests/invalid/opaque-axiom.ts
+  s_76e9218a6ba5d3::t_656543a2320b08 1-6
+skills/nocap-ts/SKILL.md
+  s_76e9218a6ba5d3::t_656543a2320b08 51-53
+src/syntax/proofs.ts
+  s_76e9218a6ba5d3::t_c519d69f68c0bb 54-57,167
+src/diag/explain.ts
+  s_76e9218a6ba5d3::t_1714db42f7d767 11,41-42,159,196-199,202,206
+  s_76e9218a6ba5d3::t_38e94dc112352a 29
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_1714db42f7d767 10
+  s_76e9218a6ba5d3::t_1983096e9faba5 4,13
+docs/THREAT_MODEL.md
+  s_76e9218a6ba5d3::t_656543a2320b08 30-33,129-130
+src/syntax/parser.ts
+  s_76e9218a6ba5d3::t_ee874e3840f114 334-339
+  s_76e9218a6ba5d3::t_e431600bec5996 183-184,187
+  s_76e9218a6ba5d3::t_4f7dd678c55074 7,238-244,428-429,536-543,568,730,826-856,864-868,944,958,988
+src/refute/refute.ts
+  s_76e9218a6ba5d3::t_c6dfecef084253 10,12,183-184,186-187,190-194,257,268,316
+  s_76e9218a6ba5d3::t_38e94dc112352a 185,188-189
+  s_76e9218a6ba5d3::t_1714db42f7d767 14,107-109,176-182,195-199,226-227,258,299,301,315,317
+  s_76e9218a6ba5d3::t_1983096e9faba5 202-207,213
+src/auto.ts
+  s_76e9218a6ba5d3::t_beadd5b20fa816 77-78,98,109
+  s_76e9218a6ba5d3::t_60bcf7e9821175 53-54,56-57,61,63-65
+  s_76e9218a6ba5d3::t_a9b0beff1b2aca 11,13-14,22-52,55,58-60,62,66-69,95-97,99-104
+src/main.ts
+  s_76e9218a6ba5d3::t_6ef65adb0ec13e 162
+src/syntax/strings.ts
+  s_76e9218a6ba5d3::t_a5e730d1b6d10c 1-80
+src/refute/native.ts
+  s_76e9218a6ba5d3::t_a5e730d1b6d10c 1-66
+src/syntax/lift.ts
+  s_76e9218a6ba5d3::t_a5e730d1b6d10c 1-130
+tests/invalid/opaque-real.ts
+  s_76e9218a6ba5d3::t_656543a2320b08 1-4
+src/syntax/ast.ts
+  s_76e9218a6ba5d3::t_4f7dd678c55074 20-21,26-32,56,95,102-105
+  s_76e9218a6ba5d3::t_ee874e3840f114 58
+src/syntax/purity.ts
+  s_76e9218a6ba5d3::t_4f7dd678c55074 6
+AGENTS.md
+  s_76e9218a6ba5d3::t_656543a2320b08 32
+src/kernel/term.ts
+  s_76e9218a6ba5d3::t_4f7dd678c55074 116-122
+tests/valid/opaque.ts
+  s_76e9218a6ba5d3::t_656543a2320b08 1-24,26-32
+  s_76e9218a6ba5d3::t_69d15d31012ae8 25
+src/kernel/proof.ts
+  s_76e9218a6ba5d3::t_4f7dd678c55074 17,146-147
+src/kernel/show.ts
+  s_76e9218a6ba5d3::t_69d15d31012ae8 125
+  s_76e9218a6ba5d3::t_4f7dd678c55074 4,6,86,115-124,126
+tests/check/opaque.test.ts
+  s_76e9218a6ba5d3::t_af5b05ce3d68c4 1-17,19-138
+  s_76e9218a6ba5d3::t_656543a2320b08 18
+tests/refute/ordinary.test.ts
+  s_76e9218a6ba5d3::t_f294b55008e4d7 105
+  s_76e9218a6ba5d3::t_c6dfecef084253 205
+  s_76e9218a6ba5d3::t_4b822eea7ea9e4 9-10,31,67,81-82,101,108,195,198,200-202
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_656543a2320b08 59-61,83,123-124,128-162,387-389,403-404
+src/diag/problems.ts
+  s_76e9218a6ba5d3::t_4b822eea7ea9e4 24-26,104
+  s_76e9218a6ba5d3::t_ee874e3840f114 93-99,108
+  s_76e9218a6ba5d3::t_4f7dd678c55074 9
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_ee874e3840f114 690-710,718-721,723-725,1046,1234,1476-1487,1489-1493,1496-1497,1988,2031,2253-2260
+  s_76e9218a6ba5d3::t_4f7dd678c55074 49
+  s_76e9218a6ba5d3::t_e431600bec5996 835-845,863-869,962-966
+  s_76e9218a6ba5d3::t_c519d69f68c0bb 44,193-194,329-353,462-469,870,904,996-997,1646-1723,1743,1761,1965-1966,2010-2019,2032-2033,2066,2069,2073,2078,2207-2214,2216,2220-2221,2324-2328,2336-2337,2464-2472,2539-2542,2748,2765,2795-2798,2919-2942,2949-2951,2962
+  s_76e9218a6ba5d3::t_304d51d849a100 2040-2041
+  s_76e9218a6ba5d3::t_69d15d31012ae8 1605,2054-2058
+  s_76e9218a6ba5d3::t_cefb0d6f0e1769 26,45,50,52,54,71-74,174-175,179-181,189-191,365-369,474-570,576,580,637,903,922-932,1102-1104,1117-1130,1248-1270
+  s_76e9218a6ba5d3::t_7a0bc9f7e7d618 1488
+  s_76e9218a6ba5d3::t_ce273897e14a62 1131,1271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d3835677fef4ead7da3b7c5ba224ea2040d43339",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
