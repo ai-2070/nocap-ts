@@ -1,12 +1,25 @@
 {
   "name": "tsproof",
   "version": "0.1.0",
-  "private": true,
+  "description": "A formal verifier for pure TypeScript, built for AI agents to use",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-2070/ts-proof.git"
+  },
   "type": "module",
   "engines": {
     "bun": ">=1.5.0"
   },
+  "files": [
+    "src",
+    "lib",
+    "prelude",
+    "docs/GUIDE.md",
+    "skills",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
   "bin": {
     "tsproof": "src/main.ts"
   },

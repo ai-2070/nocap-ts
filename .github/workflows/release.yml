@@ -1,0 +1,186 @@
+name: Release
+
+# A pushed `v<version>` tag tests the source, builds a standalone `tsproof`
+# for each platform and the npm package, runs every binary on its own platform,
+# then publishes a GitHub Release and the package to npm (secret NPM_TOKEN).
+# The tag must match the version in package.json.
+# Run by hand (workflow_dispatch) it does everything except publish.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: 1.5.0
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check the tag and versions agree
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          reported=$(bun src/main.ts version | head -n 1)
+          if [[ "$reported" != "tsproof $version" ]]; then
+            echo "::error::package.json says $version but src/main.ts reports '$reported'"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Type-check
+        run: bun check
+
+      - name: Test
+        run: bun test
+
+      - name: Build and package
+        run: |
+          mkdir -p release
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64 windows-arm64; do
+            name="tsproof-v$VERSION-$target"
+            exe=tsproof
+            [[ "$target" == windows-* ]] && exe=tsproof.exe
+            mkdir -p "dist/$name"
+            bun build --compile --trim --target="bun-$target" src/main.ts --outfile "dist/$name/$exe"
+            cp LICENSE-MIT LICENSE-APACHE README.md "dist/$name/"
+            if [[ "$target" == windows-* ]]; then
+              (cd dist && zip -qr "../release/$name.zip" "$name")
+            else
+              tar -czf "release/$name.tar.gz" -C dist "$name"
+            fi
+          done
+          (cd release && sha256sum tsproof-* > SHA256SUMS)
+
+      # Installed into an empty project, so a file missing from "files" in
+      # package.json fails here and not after publishing.
+      - name: Pack the npm package and try it
+        run: |
+          mkdir npm-dist
+          npm pack --pack-destination npm-dist
+          project=$(mktemp -d)
+          cp examples/nat/*.ts "$project"
+          perl -pi -e 's#"\.\./\.\./lib/tsproof\.ts"#"tsproof"#' "$project"/*.ts
+          tarball="$PWD/npm-dist/tsproof-$VERSION.tgz"
+          cd "$project"
+          bun add "$tarball"
+          ./node_modules/.bin/tsproof check laws.ts proofs.ts --text
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm
+          path: npm-dist
+          if-no-files-found: error
+
+  smoke:
+    name: Run the ${{ matrix.target }} binary
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: macos-15-intel, target: darwin-x64 }
+          - { os: macos-latest, target: darwin-arm64 }
+          - { os: windows-latest, target: windows-x64 }
+          - { os: windows-11-arm, target: windows-arm64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Only for the example laws and proofs the binary is run on.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Unpack and check the examples
+        run: |
+          mkdir unpacked
+          if [[ "${{ matrix.target }}" == windows-* ]]; then
+            unzip -q release/*-${{ matrix.target }}.zip -d unpacked
+          else
+            tar -xzf release/*-${{ matrix.target }}.tar.gz -C unpacked
+          fi
+          bin=$(echo unpacked/*/tsproof*)
+          "$bin" version
+          "$bin" check examples/nat/laws.ts examples/nat/proofs.ts --text
+          "$bin" check examples/sort/laws.ts examples/sort/proofs.ts --text
+
+  publish:
+    name: Publish the GitHub Release
+    needs: [build, smoke]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
+
+  npm:
+    name: Publish to npm
+    needs: [build, smoke]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm
+          path: npm-dist
+
+      # A prerelease such as 0.2.0-rc.1 goes to `next`, so `latest` stays put.
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tag=latest
+          [[ "$GITHUB_REF_NAME" == *-* ]] && tag=next
+          npm publish ./npm-dist/*.tgz --access public --tag "$tag"
