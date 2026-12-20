@@ -11,7 +11,7 @@ export const sortSorted = law((xs: readonly bigint[]): boolean => isSorted(sort(
 // Inserting adds exactly one element.
 export const insertLength = law((x: bigint, xs: readonly bigint[]): boolean => length(insert(x, xs)) === 1n + length(xs));
 
-// Sorting neither drops nor adds elements.
+// Sorting keeps the number of elements. (It does not say that they are the same elements.)
 export const sortLength = law((xs: readonly bigint[]): boolean => length(sort(xs)) === length(xs));
 
 // Lengths add up under `append`.
