@@ -15,6 +15,7 @@
     "src",
     "lib",
     "prelude",
+    "effects",
     "docs/GUIDE.md",
     "skills",
     "LICENSE-APACHE",
