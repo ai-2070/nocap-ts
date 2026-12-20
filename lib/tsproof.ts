@@ -58,6 +58,14 @@ export const have = (_claim: boolean, _by: Proof, _then: (h: Fact) => Proof): Pr
 /** Splits on the cases of a boolean, a tagged union or an array. */
 export const cases = <T>(_scrutinee: T, _arms: ArmsOf<T>): Proof => term("cases");
 
+/**
+ * Marks a pure function as a model: a description of how the world outside
+ * the program may respond. It is checked like any function. Every law whose
+ * statement mentions it lists it, because such a law is about the model, and
+ * says something about the world only as far as the model is right.
+ */
+export const model = <F extends (...args: never[]) => unknown>(describe: F): F => describe;
+
 /** Structural equality. In verified code, `===` is only for bigint, boolean and string. */
 export const eq = <T>(a: T, b: T): boolean => {
   if (a === b) return true;

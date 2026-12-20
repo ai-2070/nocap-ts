@@ -30,7 +30,7 @@ import {
 import { ctorFields, substType } from "../kernel/types.ts";
 import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
-export const API_NAMES = new Set(["law", "prove", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
+export const API_NAMES = new Set(["law", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
 export const EFFECTS = new Set([
   "console", "process", "Bun", "fetch", "Date", "globalThis", "window", "document", "require", "setTimeout", "setInterval",
@@ -95,6 +95,8 @@ export type Elaborated = {
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
+  /** Definitions declared with `model(...)`: descriptions of the world, assumed rather than run. */
+  readonly models: ReadonlySet<string>;
   readonly world: World;
 };
 
@@ -779,6 +781,7 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
   const badLaws: { name: string; short: string; file: string; at: Span; diag: Diagnostic }[] = [];
   const proofs: ProofSource[] = [];
   const badProofs: { file: string; diag: Diagnostic }[] = [];
+  const models = new Set<string>();
 
   for (const m of modules) {
     const E = elab(m.file);
@@ -814,16 +817,22 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
           proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt, span: d.at });
           continue;
         }
-        if (d.init.k === "arrow") {
-          const tvars = new Set(d.init.tparams);
+        if (which === "model" && d.init.k === "call" && (d.init.args.length !== 1 || d.init.args[0]!.k !== "arrow"))
+          reject("L0130", d.init.at, "`model` takes one arrow function", "a model is a pure function that describes how the world may respond", [
+            "write `model((request: Request): Response => ...)`",
+          ]);
+        const fn = d.init.k === "arrow" ? d.init : which === "model" && d.init.k === "call" ? (d.init.args[0] as Expr & { k: "arrow" }) : null;
+        if (fn) {
+          const tvars = new Set(fn.tparams);
           const G = elab(m.file, tvars);
-          const { params, inner } = G.paramsOf(d.init, new Map());
-          if (!d.init.ret)
+          const { params, inner } = G.paramsOf(fn, new Map());
+          if (!fn.ret)
             reject("S0115", d.nameAt, `\`${d.name}\` needs a return type annotation`, "nothing is inferred in the verifiable subset", [
-              `write \`(${d.init.params.map((p) => p.name).join(", ")}): R => ...\``,
+              `write \`(${fn.params.map((p) => p.name).join(", ")}): R => ...\``,
             ]);
-          const result = resolveType(m.file, d.init.ret!, tvars);
-          defs.set(key, { name: key, tparams: d.init.tparams, params, result, body: G.bodyOf(d.init, inner), at: d.nameAt });
+          const result = resolveType(m.file, fn.ret!, tvars);
+          defs.set(key, { name: key, tparams: fn.tparams, params, result, body: G.bodyOf(fn, inner), at: d.nameAt });
+          if (which === "model") models.add(key);
           continue;
         }
         if (!d.type) reject("S0115", d.nameAt, `the constant \`${d.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`const ${d.name}: T = ...\``]);
@@ -851,5 +860,5 @@ export const elaborate = (modules: readonly Module[]): Elaborated => {
     },
   };
 
-  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, world };
+  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, models, world };
 };

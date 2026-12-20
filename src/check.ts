@@ -20,6 +20,15 @@ export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-pr
 
 export const STATUSES: readonly Status[] = ["proved", "refuted", "open", "unsupported", "invalid-proof"];
 
+/** Something a law takes as given rather than proves. */
+export type Assumption = {
+  readonly kind: "model";
+  readonly name: string;
+  readonly file: string;
+  /** Content hash of the model's definition. */
+  readonly hash: string;
+};
+
 export type Verdict = {
   readonly law: string;
   readonly file: string;
@@ -31,7 +40,8 @@ export type Verdict = {
   /** Hash of the proof's source text. Not part of the claim. */
   readonly proof?: string;
   readonly dependsOn: readonly string[];
-  readonly axioms: readonly string[];
+  /** What the statement assumes about the world: every model it mentions, directly or through definitions. */
+  readonly axioms: readonly Assumption[];
   /** Arguments for which the statement is false. Only when refuted. */
   readonly counterexample?: Readonly<Record<string, string>>;
   readonly diagnostics: readonly JsonDiagnostic[];
@@ -60,6 +70,7 @@ type Prelim = {
   readonly claim?: string;
   readonly proof?: string;
   readonly decl?: LawDecl;
+  readonly axioms?: readonly Assumption[];
   counterexample?: Readonly<Record<string, string>>;
 };
 
@@ -128,12 +139,21 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
     }
 
     const statement = statementText(law);
-    const claim = claimHash(calculusId, hashes.statementHash(law), []);
+    const axioms: Assumption[] = [...closureOf(E.prog, refsOf(law.body))]
+      .filter((name) => E.models.has(name))
+      .sort()
+      .map((name) => ({ kind: "model", name: shortName(name), file: name.slice(0, name.lastIndexOf(":")), hash: hashes.defHash(name) }));
+    const claim = claimHash(
+      calculusId,
+      hashes.statementHash(law),
+      axioms.map((a) => `${a.kind}:${a.hash}`),
+    );
     const found = proofsOf.get(law.name) ?? [];
     if (found.length === 0) {
       prelims.push({
         ...base,
         decl: law,
+        axioms,
         statement,
         claim,
         status: "open",
@@ -155,6 +175,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       prelims.push({
         ...base,
         decl: law,
+        axioms,
         statement,
         claim,
         status: "invalid-proof",
@@ -179,10 +200,10 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       };
       const result = explainResult({ prog: E.prog, laws, law, names, proof: term, lawName }, checkLawProof(E.prog, laws, law, names, term, source.at));
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
-      prelims.push({ ...base, decl: law, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
+      prelims.push({ ...base, decl: law, axioms, statement, claim, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
       if (!(e instanceof Reject)) throw e;
-      prelims.push({ ...base, decl: law, statement, claim, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
+      prelims.push({ ...base, decl: law, axioms, statement, claim, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
     }
   }
 
@@ -269,7 +290,7 @@ export const check = (files: ReadonlyMap<string, string>, calculusId: string = C
       ...(p.claim !== undefined ? { claim: p.claim } : {}),
       ...(p.proof !== undefined ? { proof: p.proof } : {}),
       dependsOn: p.deps.map(shortName),
-      axioms: [],
+      axioms: p.axioms ?? [],
       ...(p.counterexample !== undefined ? { counterexample: p.counterexample } : {}),
       diagnostics: p.diags.map((d) => toJson(d, files)),
     }));
@@ -295,14 +316,20 @@ export const against = (report: Report, savedJson: string): Report => {
 export const renderReport = (report: Report): string => {
   const width = Math.max(0, ...report.verdicts.map((x) => x.status.length));
   const names = Math.max(0, ...report.verdicts.map((x) => x.law.length));
-  const lines = report.verdicts.map((x) => `${x.status.padEnd(width)}  ${x.law.padEnd(names)}  ${x.file}${x.claim && x.status === "proved" ? `  claim ${x.claim.slice(0, 16)}` : ""}`);
+  const lines = report.verdicts.map(
+    (x) =>
+      `${x.status.padEnd(width)}  ${x.law.padEnd(names)}  ${x.file}${x.claim && x.status === "proved" ? `  claim ${x.claim.slice(0, 16)}` : ""}${
+        x.axioms.length ? `  assumes ${x.axioms.map((a) => a.name).join(", ")}` : ""
+      }`,
+  );
+  const assumed = report.verdicts.filter((x) => x.status === "proved" && x.axioms.length).length;
   const diagnostics = [...report.diagnostics, ...report.verdicts.flatMap((x) => x.diagnostics)].map((d) => d.rendered);
   const counts = STATUSES.filter((s) => report.summary[s] > 0).map((s) => `${report.summary[s]} ${s}`);
   return [
     ...lines,
     ...(diagnostics.length ? ["", diagnostics.join("\n\n")] : []),
     "",
-    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"} (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
+    `${report.ok ? "ok" : "not ok"}: ${counts.join(", ") || "no laws"}${assumed ? `, ${assumed} of them under assumptions` : ""} (calculus ${report.calculus.label}, ${report.calculus.id.slice(0, 16)})`,
   ].join("\n");
 };
 
