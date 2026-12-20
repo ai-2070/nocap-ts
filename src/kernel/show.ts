@@ -1,7 +1,7 @@
 // Printing of terms and types. "goal" notation is compact and is what
 // diagnostics show; "ts" notation is valid proof-file syntax, for suggestions.
 
-import { CONS, LIST, MISSING, NIL, caseOf, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
+import { CONS, LIST, MAP, MISSING, NIL, SET, caseOf, isTupleName, isLiteralTag, isOpaque, isSome, numText, plainTag, type Term, type Type } from "./term.ts";
 
 export const shortName = (name: string): string => (name.startsWith("=") ? name.slice(1) : name.slice(name.lastIndexOf(":") + 1));
 
@@ -29,6 +29,8 @@ export const showType = (t: Type): string => {
       }
       // The names of these types are made up: `"a" | "b"`, and `?null` with one argument.
       if (isLiteralTag(t.name)) return t.name;
+      if (t.name === SET || t.name === MAP) return `Readonly${t.name.slice(1)}<${t.args.map(showType).join(", ")}>`;
+      if (isTupleName(t.name)) return `readonly [${t.args.map(showType).join(", ")}]`;
       if (t.name === MISSING.null || t.name === MISSING.undefined) {
         const inner = t.args[0] ? showType(t.args[0]) : "never";
         return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
@@ -64,6 +66,29 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
 
   const paren = (s: string, own: P, min: P): string => (own < min ? `(${s})` : s);
 
+  /** The field of a set or a map that a match reads, as the front end writes it. */
+  const partOf = (t: Term): { readonly obj: Term; readonly field: string } | null => {
+    if (t.k !== "match" || t.arms.length !== 1) return null;
+    const arm = t.arms[0]!;
+    if ((arm.tag !== SET && arm.tag !== MAP) || arm.body.k !== "var") return null;
+    const name = arm.body.name;
+    const field = arm.binders.find(([, n]) => n === name)?.[0];
+    return field === undefined ? null : { obj: t.scrut, field };
+  };
+  /** The items of a list that is written out to its end. */
+  const listed = (t: Term): Term[] | null => {
+    const items: Term[] = [];
+    let cur = t;
+    for (;;) {
+      if (cur.k !== "ctor") return null;
+      if (cur.tag === NIL) return items;
+      const head = cur.fields.find(([n]) => n === "head");
+      const tail = cur.fields.find(([n]) => n === "tail");
+      if (cur.tag !== CONS || !head || !tail) return null;
+      items.push(head[1]);
+      cur = tail[1];
+    }
+  };
   const list = (t: Term): string | null => {
     const items: string[] = [];
     let cur = t;
@@ -99,6 +124,17 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         if (asList !== null) return asList;
         if (isLiteralTag(t.tag)) return t.tag;
         if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
+        if (isTupleName(t.tag)) return `[${t.fields.map(([, f]) => go(f, P.Cond)).join(", ")}]`;
+        if (t.tag === SET && t.fields.length === 1) {
+          const items = t.fields[0]![1];
+          const from = items.k === "app" && items.fn.k === "ref" && items.fn.name.startsWith("set:addAll") && items.args[0]?.k === "ctor" && items.args[0].tag === NIL ? items.args[1]! : items;
+          return `new Set(${go(from, P.Cond)})`;
+        }
+        if (t.tag === MAP && t.fields.length === 2) {
+          const [keys, values] = [listed(t.fields[0]![1]), listed(t.fields[1]![1])];
+          if (keys && values && keys.length === values.length) return `new Map([${keys.map((k, i) => `[${go(k, P.Cond)}, ${go(values[i]!, P.Cond)}]`).join(", ")}])`;
+          return `new Map(${go(t.fields[0]![1], P.Cond)}, ${go(t.fields[1]![1], P.Cond)})`;
+        }
         if (isSome(t.tag) && t.fields.length === 1) return go(t.fields[0]![1], min);
         const fields = t.fields.map(([n, f]) => [n, go(f, P.Cond)] as const);
         const own = caseOf(t.tag);
@@ -113,6 +149,12 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
       case "lam":
         return paren(`(${t.params.map((p) => (ts ? `${p.name}: ${showType(p.type)}` : p.name)).join(", ")}) => ${go(t.body, P.Cond)}`, P.Cond, min);
       case "app": {
+        if (t.fn.k === "ref" && t.fn.name.startsWith("set:")) {
+          const of = t.args[0] ? partOf(t.args[0]) : null;
+          const fn = t.fn.name.slice(4).replace(/Number$/, "");
+          if (of && fn === "has" && t.args[1]) return `${go(of.obj, P.Atom)}.has(${go(t.args[1], P.Cond)})`;
+          if (of && fn === "length") return `${go(of.obj, P.Atom)}.size`;
+        }
         const name = t.fn.k === "var" ? t.fn.name : "";
         if (name === "<" && t.args.length === 2) return paren(`${go(t.args[0]!, P.Cmp)} < ${go(t.args[1]!, P.Add)}`, P.Cmp, min);
         if (name.startsWith(".")) {
@@ -192,6 +234,11 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         return paren(`${go(t.cond, P.Or)} ? ${go(t.then, P.Cond)} : ${go(t.else, P.Cond)}`, P.Cond, min);
       }
       case "match": {
+        // What the front end makes of `[...s]`, `[...m.keys()]` and `m.get(k)`.
+        const whole = partOf(t);
+        if (whole) return `[...${go(whole.obj, P.Atom)}${whole.field === "'keys" ? ".keys()" : whole.field === "'values" ? ".values()" : ""}]`;
+        const found = t.scrut.k === "app" && t.scrut.fn.k === "ref" && t.scrut.fn.name.startsWith("set:lookup") ? partOf(t.scrut.args[0]!) : null;
+        if (found && t.scrut.k === "app") return `${go(found.obj, P.Atom)}.get(${go(t.scrut.args[2]!, P.Cond)})`;
         const arms = t.arms.map((arm) => {
           const tag = arm.tag === NIL ? "nil" : arm.tag === CONS ? "cons" : arm.tag === "" ? "{}" : isLiteralTag(arm.tag) ? arm.tag : plainTag(arm.tag);
           const binders = arm.binders.length ? `(${arm.binders.map(([, n]) => n).join(", ")})` : "";
@@ -200,6 +247,8 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         return `match ${go(t.scrut, P.Atom)} { ${arms.join(", ")} }`;
       }
       case "let":
+        // A value given its type, as the front end does: `'typed`.
+        if (t.body.k === "var" && t.body.name === t.name && t.name.startsWith("'")) return go(t.value, min);
         return paren(`let ${t.name} = ${go(t.value, P.Cond)} in ${go(t.body, P.Cond)}`, P.Cond, min);
     }
   };

@@ -170,7 +170,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     if (is("readonly")) {
       i++;
       const t = level(parseTypePostfix);
-      return t.k === "array" ? { ...t, readonly: true } : t;
+      return t.k === "array" || t.k === "tuple" ? { ...t, readonly: true } : t;
     }
     let t = parseTypePrimary();
     while (is("[") && !peek().nl) {
@@ -220,7 +220,25 @@ const parser = (file: string, toks: readonly Tok[]) => {
       return inner;
     }
     if (is("{")) return { k: "object", fields: parseFields(), at: span(start, prevEnd()) };
-    if (is("[")) unsupportedType(t, "tuple types");
+    if (is("[")) {
+      i++;
+      const elems: TypeExpr[] = [];
+      while (!is("]")) {
+        if (is("...")) unsupportedType(peek(), "rest elements in tuple types");
+        // A name for an element, `[key: K, value: V]`, says nothing to the verifier.
+        if (peek().kind === "id" && (is(":", 1) || is("?", 1))) {
+          i++;
+          if (is("?")) unsupportedType(peek(), "optional elements in tuple types");
+          expect(":");
+        }
+        elems.push(parseType());
+        if (is("?")) unsupportedType(peek(), "optional elements in tuple types");
+        if (!eat(",")) break;
+      }
+      expect("]");
+      if (elems.length === 0) unsupportedType(t, "empty tuple types");
+      return { k: "tuple", elems, readonly: false, at: span(start, prevEnd()) };
+    }
     if (t.kind === "id") {
       if (t.text === "typeof") {
         i++;
@@ -305,8 +323,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       i++;
       if (t.text === "as" || t.text === "satisfies") {
         const how = t.text === "satisfies" ? "satisfies" : eat("const") ? "const" : "type";
-        // Looking at a constant as an array of strings is how TypeScript asks whether it has one. Nothing can be changed through it.
-        if (how === "type" && !is("readonly")) reject("S0108", at(t), "`as` is outside the verifiable subset", "a cast can claim a type the value does not have", ["give the value the right type instead", "`as const` and `as readonly T[]` are read"]);
+        // Whether the value has the type is for the elaborator to see.
         const type = how === "const" ? undefined : parseType();
         left = { k: "as", how, e: left, ...(type ? { type } : {}), at: span(start, prevEnd()) };
         continue;
@@ -434,6 +451,25 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         if (is("=>", 1)) return parseArrow(false)!;
         if (t.text === "function") reject("S0127", at(t), "`function` expressions are outside the verifiable subset", "one way to write a function keeps things uniform", ["use an arrow function: `(x: T): R => ...`"]);
+        if (t.text === "new" && peek(1).kind === "id" && (peek(1).text === "Set" || peek(1).text === "Map")) {
+          const name = peek(1).text as "Set" | "Map";
+          i += 2;
+          const targs: TypeExpr[] = [];
+          if (eat("<")) {
+            do targs.push(parseType());
+            while (eat(","));
+            expect(">");
+          }
+          expect("(");
+          const args: Expr[] = [];
+          while (!is(")")) {
+            if (is("...")) reject("S0118", at(peek()), "spread arguments are outside the verifiable subset", "pass each argument explicitly");
+            args.push(parseExpr());
+            if (!eat(",")) break;
+          }
+          expect(")");
+          return { k: "new", name, targs, args, at: span(t.start, prevEnd()) };
+        }
         if (t.text === "new" || t.text === "this" || t.text === "class" || t.text === "super")
           reject("S0105", at(t), `\`${t.text}\` is outside the verifiable subset`, "objects with identity or state cannot be reasoned about as values", [
             "model the data as a tagged union and the methods as functions over it",
@@ -502,8 +538,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
     const start = peek();
     if (is("...")) reject("S0128", at(start), "rest parameters are outside the verifiable subset", "every parameter is named and typed");
     if (is("this")) reject("S0105", at(start), "a `this` parameter is outside the verifiable subset", "it is not a parameter at run time");
-    if (is("[")) reject("S0121", at(start), "array destructuring is outside the verifiable subset", "take an array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
-    const pattern = is("{") ? parsePattern() : undefined;
+    const pattern = is("{") || is("[") ? parsePattern() : undefined;
     const name = pattern ? "" : ident().text;
     const optional = is("?") && (is(":", 1) || is(",", 1) || is(")", 1)) && eat("?");
     const type = eat(":") ? parseType() : undefined;
@@ -513,6 +548,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
 
   /** `{ a, b: c, d = value }` */
   const parsePattern = (): PatternField[] => {
+    if (is("[")) return parseElements();
     const pattern: PatternField[] = [];
     expect("{");
     while (!is("}")) {
@@ -525,6 +561,24 @@ const parser = (file: string, toks: readonly Tok[]) => {
       if (!eat(",")) break;
     }
     expect("}");
+    return pattern;
+  };
+
+  /** `[a, , b = value, ...rest]` */
+  const parseElements = (): PatternField[] => {
+    const pattern: PatternField[] = [];
+    expect("[");
+    for (let position = 0; !is("]"); position++) {
+      if (eat(",")) continue;
+      const rest = eat("...");
+      if (is("{") || is("[")) reject("S0121", at(peek()), "destructuring inside destructuring is outside the verifiable subset", "take one value apart at a time");
+      const bound = ident();
+      const init = !rest && eat("=") ? parseExpr() : undefined;
+      pattern.push({ field: String(position), name: bound.text, position, ...(rest ? { rest } : {}), ...(init ? { init } : {}), at: at(bound) });
+      if (rest && !is("]")) reject("S0121", at(peek()), "a rest element comes last");
+      if (!eat(",")) break;
+    }
+    expect("]");
     return pattern;
   };
 
@@ -604,8 +658,7 @@ const parser = (file: string, toks: readonly Tok[]) => {
       switch (t.text) {
         case "const": {
           i++;
-          if (is("[")) reject("S0121", at(peek()), "array destructuring is outside the verifiable subset", "take an array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`");
-          if (is("{")) {
+          if (is("{") || is("[")) {
             const pattern = parsePattern();
             const type = eat(":") ? parseType() : undefined;
             expect("=");

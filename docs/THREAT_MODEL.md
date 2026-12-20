@@ -81,7 +81,9 @@ effects it asks for as values; the shell performs them.
 a proof. Its `tool` is `nocap-ts test`, so `--against` does not take it for a report of
 `check`, and nothing in `check` reads it. It is not trusted: `src/tested.ts` can make
 neither verdict. It is only as deterministic as the code that it runs; a run that does
-not return within 5 s is stopped by the clock.
+not return within 5 s is stopped by the clock. `every input there is` says that each value
+the parameters' types have was tried once. It is still a test: it rests on the code giving
+the same answer every time, on the engine, and on the types saying all a value can be.
 
 ## Reports and saved reports
 
@@ -144,6 +146,11 @@ not return within 5 s is stopped by the clock.
 - A law over a function parameter holds for functions that always give the same
   answer to the same argument, as verified ones do. It says nothing about a
   function that reads the clock or counts its calls.
+- A set or a map is a list of what it holds, in the order it was added. A law about
+  one is proved for every such list, also one that holds an element twice, which no
+  set does. That is more than there are, so it is sound; a counterexample is only
+  given for one JavaScript could have. `eq` in `nocap-ts` compares sets and maps by
+  what they hold, in that order, as the model does.
 - Recursion must shrink one parameter on every call; laws may not prove each
   other in a circle; there is no foreign code.
 - Events a handler emits after it has finished are not delivered by the shell.

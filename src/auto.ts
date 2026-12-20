@@ -93,11 +93,15 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
     const { rules, absurd, facts } = rulesOf(E, here);
     if (absurd) return { k: "absurd", ...place };
     if (decideArith(facts, g)) return { k: "arith", ...place };
+    const recursive = (t: Term): boolean => isRecursive(input.prog, synth(typeEnv(E, here), t));
+    const splitting = (t: Term) => {
+      const type = synth(typeEnv(E, here), t);
+      return hasFn(type) && t.k !== "var" ? null : splitsOf(E, type);
+    };
     const split = (): Proof | null => {
       if (inside >= limits.inside || splits++ >= MAX_SPLITS) return null;
       const n = normalizer(input.prog, rules, budget, here.vars);
       const inGoal = [...blockers(n, g)].reverse();
-      const recursive = (t: Term): boolean => isRecursive(input.prog, synth(typeEnv(E, here), t));
       // With nothing left to split in the goal, a fact that is a call may say more once it is opened.
       const waiting = inGoal.length ? inGoal : facts.flatMap(conjuncts).flatMap((t) => {
         const call = t.k === "prim" && t.op === "not" ? t.args[0]! : t;
@@ -107,12 +111,20 @@ export const solve = (input: { readonly prog: Program; readonly laws: ReadonlyMa
       // What is left of a list has been taken apart once already: then the condition about it is
       // split as a whole, which is enough when it only chooses between two texts, say.
       const again = waiting.length > 0 && waiting[0]!.k === "var" && parts.has(waiting[0]!.name) && isRecursive(input.prog, here.vars.get(waiting[0]!.name) ?? { k: "never" });
-      const splitting = (t: Term) => {
-        const type = synth(typeEnv(E, here), t);
-        return hasFn(type) && t.k !== "var" ? null : splitsOf(E, type);
-      };
       const blocker = (again ? waiting.slice(1).find((t) => t.k !== "var" && splitting(t) !== null) : undefined) ?? waiting[0];
-      const cases = blocker && splitting(blocker);
+      // A test that a function makes, such as whether a name is in a set of 70, is two cases as a whole
+      // and one case per element inside. Then the whole is tried first: the outermost such test.
+      const whole = blockers(n, g).find((t) => t !== blocker && t.k === "app" && t.fn.k === "ref" && synth(typeEnv(E, here), t).k === "bool");
+      if (whole && blocker) {
+        const before = stuck;
+        const found = splitOn(whole);
+        if (found) return found;
+        stuck = before;
+      }
+      return blocker ? splitOn(blocker) : null;
+    };
+    const splitOn = (blocker: Term): Proof | null => {
+      const cases = splitting(blocker);
       if (!cases) return null;
       // A comparison that the facts decide already has only one case. Said as a fact, evaluation uses it.
       if (blocker.k === "prim" && COMPARES.has(blocker.op))

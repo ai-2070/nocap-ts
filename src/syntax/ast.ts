@@ -6,6 +6,8 @@ import type { Span } from "../kernel/term.ts";
 export type TypeExpr =
   | { readonly k: "name"; readonly name: string; readonly args: readonly TypeExpr[]; readonly at: Span }
   | { readonly k: "array"; readonly elem: TypeExpr; readonly readonly: boolean; readonly at: Span }
+  /** `[A, B]`: an array of this length, with an element of each type. */
+  | { readonly k: "tuple"; readonly elems: readonly TypeExpr[]; readonly readonly: boolean; readonly at: Span }
   | { readonly k: "fn"; readonly params: readonly TypeExpr[]; readonly result: TypeExpr; readonly at: Span }
   /** `parents` are what an interface extends: its own fields replace theirs. */
   | { readonly k: "object"; readonly fields: readonly FieldExpr[]; readonly parents?: readonly TypeExpr[]; readonly at: Span }
@@ -34,7 +36,8 @@ export const EFFECTS = new Set([
 export type FieldExpr = { readonly name: string; readonly type: TypeExpr; readonly readonly: boolean; /** `name?: T` */ readonly optional: boolean; readonly from?: string; readonly at: Span };
 
 /** One name of `{ field, other: name, third = value }`. */
-export type PatternField = { readonly field: string; readonly name: string; readonly init?: Expr; readonly at: Span };
+/** `position` is set in `[a, b]`: the element there, or with `rest` all from there on. */
+export type PatternField = { readonly field: string; readonly name: string; readonly init?: Expr; readonly position?: number; readonly rest?: boolean; readonly at: Span };
 
 /** A parameter. `pattern` is set for `({ field, other: name }) => ...`. */
 export type ParamExpr = {
@@ -71,6 +74,8 @@ export type Expr =
   | { readonly k: "index"; readonly obj: Expr; readonly index: Expr; readonly at: Span }
   | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; /** `...value`, without a name */ readonly spread?: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "array"; readonly items: readonly { readonly spread: boolean; readonly e: Expr }[]; readonly at: Span }
+  /** `new Set(...)` and `new Map(...)`, the only `new` that is read: what they hold is a value. */
+  | { readonly k: "new"; readonly name: "Set" | "Map"; readonly targs: readonly TypeExpr[]; readonly args: readonly Expr[]; readonly at: Span }
   | { readonly k: "arrow"; readonly tparams: readonly string[]; readonly params: readonly ParamExpr[]; readonly ret?: TypeExpr; readonly body: Expr | readonly Stmt[]; readonly at: Span };
 
 export type Stmt =

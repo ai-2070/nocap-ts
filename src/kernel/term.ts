@@ -96,6 +96,16 @@ export const CONS = "::";
  * quote or a question mark, so none of these is ever taken for an object.
  */
 export const MISSING = { null: "?null", undefined: "?undefined" } as const;
+/**
+ * `ReadonlySet<T>` and `ReadonlyMap<K, V>`, each a type with one case of the same
+ * name. A set holds its elements and a map its keys and their values, in the
+ * order they were first added. No source can write the names of their fields.
+ */
+export const SET = "?Set";
+export const MAP = "?Map";
+/** `readonly [A, B]`: in JavaScript an array of that length. Its fields are `0`, `1`, ... */
+export const tupleName = (length: number): string => `?Tuple${length}`;
+export const isTupleName = (name: string): boolean => /^\?Tuple\d+$/.test(name);
 export const isSome = (tag: string): boolean => tag.startsWith("?") && tag.endsWith(".some");
 export const literalTag = (value: string): string => JSON.stringify(value);
 export const isLiteralTag = (tag: string): boolean => tag.startsWith('"');

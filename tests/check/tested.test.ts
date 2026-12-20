@@ -107,6 +107,30 @@ export const lost = law((n: number): boolean => eval("n === n"));`,
   expect([r.report.ok, r.code]).toEqual([false, 1]);
 });
 
+test("with few inputs, every one is run, and the report says so", async () => {
+  const roles = await tested("few", {
+    "laws.ts": `${LAW}type Role = "owner" | "admin" | "member" | "viewer";
+type Mode = { strict: boolean; region: "eu" | "us" | "other"; level: Role | null };
+const RANK: Record<Role, number> = { owner: 3, admin: 2, member: 1, viewer: 0 };
+const lesser = (a: Role, b: Role): Role => {
+  let out = a;
+  for (const r of [a, b]) if (RANK[r] < RANK[out]) out = r;
+  return out;
+};
+export const neverAbove = law((person: Role, asked: Role): boolean => RANK[lesser(person, asked)] <= RANK[person]);
+export const modes = law((m: Mode, on: boolean): boolean => !m.strict || m.region !== "eu" || m.level !== "viewer" || !on);
+export const many = law((a: Mode, b: Mode, c: Mode): boolean => a.strict || !a.strict || b === c);
+`,
+  });
+  expect(roles.report.results.map((r) => [r.law, r.status, r.runs, r.every ?? false])).toEqual([
+    ["neverAbove", "tested", 16, true],
+    ["modes", "failed", expect.any(Number), false],
+    // 27,000 inputs are too many: then they are chosen as for any other type.
+    ["many", "tested", 2000, false],
+  ]);
+  expect(roles.report.results[1]!.counterexample).toEqual({ m: '{ strict: true, region: "eu", level: "viewer" }', on: "true" });
+});
+
 test("an axiom is run too: nothing else looks at what it says about real code", async () => {
   const r = await tested("axiom", {
     "laws.ts": `import { axiom } from "${resolve("lib/nocap-ts.ts")}";

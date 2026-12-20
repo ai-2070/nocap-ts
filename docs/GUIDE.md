@@ -67,7 +67,8 @@ Declarations: `const f = (a: A, b: B): R => ...` or `function f(a: A): R { ... }
 parameter has a type, or a default value that shows it. The result needs one when the
 function is recursive or when it cannot be told from the body, as for `null`.
 Parameters can be optional (`x?: T`), have a default (`x = 1`) or be taken apart
-(`({ a, b = 1 }: T)`). Not in a law, whose parameters are plain names with types.
+(`({ a, b = 1 }: T)`, `([key, value]: Pair)`). Not in a law, whose parameters are plain names
+with types.
 
 A constant `const c: T = ...` has a type that is `readonly` throughout, so that no other
 code can change it in place, or `as const` after its value. Numbers and strings need
@@ -79,7 +80,9 @@ Expressions: literals, `+ - *` and `< <= > >=` on bigint and on number, `/ %` on
 `===` and `!==` on bigint, number, boolean and string, `x == null`, `&& || ! ??`, `?.` before a
 field, `c ? a : b`, calls, arrow functions, object literals with `...spread`, array literals
 with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisfies`,
-`as const` and `as readonly T[]`. Strings are joined with `+`, a template literal or
+`as const`, and `x as T` where `x` is shown to be a `T` already: `"admin" as Role`, or
+`r as Role` where `r` is `"admin"`. A cast that claims more, such as `s as Role` for a
+`string`, is not read: test the value first. Strings are joined with `+`, a template literal or
 `concat(a, b)`, and numbers, booleans and what may be missing can stand in `${ }`.
 
 - A condition can be a value of any type, and counts as false as in JavaScript: `""`, `0`,
@@ -89,7 +92,7 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
   that is given before the spread, since it may not be there.
 - `x!` is read only where `x` cannot be missing.
 
-Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `if (c) ... else ...`,
+Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
 `switch (x.kind) { case "a": return ...; }`, `return e;`. Every path returns.
 A `const` cannot reuse a name that is already in scope.
 
@@ -113,6 +116,24 @@ ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
 
+Tuples: `readonly [A, B]`, also with names, `readonly [key: string, value: number]`.
+`t[0]`, `t.length`, `[a, b]` where a tuple is expected, and `const [a, b] = t`. Taking apart
+an array the same way gives `T | undefined` past its end, as `xs[i]` does; a default
+(`[a = ""]`) takes its place. `new Map(pairs)` takes an array of pairs.
+
+Sets and maps: `ReadonlySet<T>` and `ReadonlyMap<K, V>`, where `T` and `K` are strings,
+numbers, bigints, booleans or string literals. Read are `new Set(xs)`, `new Set<T>()`,
+`new Map([[k, v], ...])`, `new Map(xs.map((x) => [k, v]))`, `has`, `get`, `size`, and
+`[...s]`, `[...m.keys()]` and `[...m.values()]`. A set holds its elements in the order they
+were first added, as JavaScript goes through them, and compares them as JavaScript does:
+`NaN` is found again and `-0` is `0`. A key that comes again keeps its place and takes the
+later value. `eq` on two sets compares what they hold in that order, so
+`eq(new Set(["a", "b"]), new Set(["b", "a"]))` is false: spread, they differ. A constant
+needs the type `ReadonlySet<T>` or `ReadonlyMap<K, V>`; with `Set<T>` other code could add to
+it. `add`, `delete`, `set` and `clear` change the value, and are not read:
+`new Set([...s, x])` is a set with `x` in it. A set of objects is not read either: it tells
+them apart by identity.
+
 From nocap-ts: `eq(a, b)` is structural equality ("the same value") on any data
 that holds no functions (a generic function that uses it cannot be called at a
 type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
@@ -120,8 +141,9 @@ ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
 Not in the subset: `let`, assignment, loops, classes, `this`, `throw`, `async`,
-methods that change an array (`push`, `sort`), other methods of objects,
-`/ %` on bigint, `**`, `any`, `unknown`, other uses of `as`, and every
+methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
+other than `new Set` and `new Map`,
+`/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every
 global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
 write instead.
 
@@ -149,7 +171,9 @@ to the laws:
 
     export const assumed = opaque(normalize, describe);
 
-It needs types for its parameters and its result. Every law that reaches one lists it
+It needs types for its parameters and its result. When a law is `unsupported` because of a
+function, the error says whether it can be opaque, and what it needs first: to be exported,
+or a result type. Every law that reaches one lists it
 under `axioms`, because the law rests on it being a function of its arguments that
 always returns and never throws. Nothing checks that, except that the function does not
 itself mention `throw`, `await`, `Date`, `Math.random` and the like. `--deny-axioms` refuses
@@ -245,7 +269,9 @@ Facts from `cases` and `have` are used by evaluation automatically.
 
 `auto` is the proof for a goal that only needs its cases looked at. It splits,
 again and again, on what evaluation is waiting for, and closes each case with
-`refl`, `arith` or `absurd`. It uses the facts in scope, but no laws and no
+`refl`, `arith` or `absurd`. Where that is a test that a function makes, such as
+`KNOWN.has(key)`, it first tries the test as a whole: two cases, and not one for
+each element of a set of seventy. It uses the facts in scope, but no laws and no
 induction, so it often stands at the end of a step:
 `rewrite(laws.f(tail), auto)`. The search for the cases is not trusted: the kernel
 checks every one. When a case does not close, `P0801` shows it.
@@ -382,7 +408,9 @@ ones, the literals that it and the files it imports name, and made-up ones, the 
 on every run. Each law is `tested` when it returned `true` every time, `failed` with
 the smallest values found and what happened (`returned false`, `threw`, or `did not
 return within 5 s`), or `untested` with the reason, such as a type that values cannot
-be made for. Axioms are run too.
+be made for. Axioms are run too. When the parameters can only take a few values,
+booleans, strings of a union, `T | null` and objects of those, with no more than 2,000
+combinations, each combination is run once, and the report says `every input there is`.
 
     nocap-ts test               # the laws in this folder, as text in a terminal
     nocap-ts test src --json

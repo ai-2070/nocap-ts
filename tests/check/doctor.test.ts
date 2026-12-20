@@ -25,7 +25,6 @@ test("everything that keeps a function out is reported at once", () => {
     "5: `==` is outside the verifiable subset",
     "5: `throw` is outside the verifiable subset",
     "5: `new` is outside the verifiable subset",
-    "6: `as` is outside the verifiable subset",
     "6: `any` is outside the verifiable subset",
   ]);
 });
@@ -39,7 +38,7 @@ test("an arrow function with a parameter that is not accepted says which, not `e
 test("the search for problems uses the words of the reader, and is quiet about good code", () => {
   const bodies = [
     "let y = x; return y;", "var y = x; return y;", "for (;;) {}", "while (true) {}", "throw x;", "try { return x; } finally {}", "return await x;", "return new F(x);", "return this;",
-    "return typeof x;", "return x as string;", "return /x/;", "x = y; return x;", "return x == x ? x : x;", "return x++;", "return ((y: string): string => y)(...x);",
+    "return typeof x;", "return /x/;", "x = y; return x;", "return x == x ? x : x;", "return x++;", "return ((y: string): string => y)(...x);",
   ];
   for (const body of bodies) {
     const source = `export const f = (x: string): string => { ${body} };`;
@@ -53,6 +52,8 @@ test("the search for problems uses the words of the reader, and is quiet about g
     "export const f = <T,>(xs: readonly T[], keep: (x: T) => boolean): readonly T[] => {\n  if (xs.length === 0) return [];\n  const rest: readonly T[] = f(xs.slice(1), keep);\n  return keep(xs[0]) ? [xs[0], ...rest] : rest;\n};",
     "export function f(x: T): bigint { switch (x.tag) { case \"a\": return 1n; default: return 2n; } }",
     "export type T = { readonly tag: \"a\" } | { readonly tag: \"b\"; readonly new: bigint };",
+    // Whether a cast says more than is known takes the types to tell.
+    "export const f = (x: string): string => { return x as string; };",
   ])
     expect(problemsIn(good, { file: "m.ts", start: 0, end: good.length }).map((d) => d.title)).toEqual([]);
 });
