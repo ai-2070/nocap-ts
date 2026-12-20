@@ -147,7 +147,8 @@ jobs:
         run: |
           mkdir unpacked
           if [[ "${{ matrix.target }}" == windows-* ]]; then
-            unzip -q release/*-${{ matrix.target }}.zip -d unpacked
+            # The runners have no `unzip`. Windows' own tar reads zip files; the one in Git Bash does not.
+            /c/Windows/System32/tar.exe -xf release/*-${{ matrix.target }}.zip -C unpacked
           else
             tar -xzf release/*-${{ matrix.target }}.tar.gz -C unpacked
           fi
