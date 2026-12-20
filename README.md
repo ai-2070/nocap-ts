@@ -1,3 +1,5 @@
+![nocap-ts: verify the logic, not the slop.](docs/banner.jpg)
+
 # tsproof
 
 A formal verifier for pure TypeScript, built for AI agents to use. You state a
