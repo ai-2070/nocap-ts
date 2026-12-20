@@ -1552,6 +1552,21 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return e.op === "===" ? there : { k: "unary", op: "!", arg: there, at: e.at };
     };
 
+    const isConjunction = (e: Expr): boolean => e.k === "binary" && e.op === "&&";
+    /** `a || b || c`, which JavaScript groups to the left, as its parts. */
+    const disjuncts = (e: Expr): readonly Expr[] => (e.k === "binary" && e.op === "||" ? [...disjuncts(e.l), e.r] : [e]);
+    /**
+     * The value of `d0 || d1 || ...`, where `d0` is a boolean. That a test failed says how things are in what
+     * follows; that `a && b` failed says nothing for certain about either. So what follows one is read once,
+     * and not once for each way it can fail, which multiplies along a chain of them.
+     */
+    const anyOf = (ds: readonly Expr[], i: number, sc: Scope): Term => {
+      const d = ds[i]!;
+      if (i === ds.length - 1) return expr(d, sc);
+      piece(d.at);
+      if (isConjunction(d)) return { k: "if", cond: expr(d, sc), then: TRUE, else: anyOf(ds, i + 1, sc), at: d.at };
+      return cond(d, sc, () => TRUE, (s) => anyOf(ds, i + 1, s));
+    };
     const cond = (e: Expr, sc: Scope, yes: (sc: Scope) => Term, no: (sc: Scope) => Term): Term => {
       piece(e.at);
       const asked = typeTest(e, sc);
@@ -2323,7 +2338,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               return cond(e.l, sc, (s) => expr(e.r, s), () => FALSE);
             case "||": {
               const l = leftOf(e, sc);
-              return l.k === "bool" ? cond(e.l, sc, () => TRUE, (s) => expr(e.r, s)) : orElse(e, l, sc, want);
+              return l.k === "bool" ? anyOf(disjuncts(e), 0, sc) : orElse(e, l, sc, want);
             }
             case "===":
             case "!==": {

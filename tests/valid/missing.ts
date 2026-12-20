@@ -11,3 +11,23 @@ export const partsMissingProof = prove(partsMissing, () => refl);
 
 export const sameMissing = law((x: number | null | undefined, y: number | null | undefined): boolean => x !== y || x !== undefined || y === undefined);
 export const sameMissingProof = prove(sameMissing, () => auto);
+
+// A long chain of tests, some of them joined with `&&`: what follows each is read once.
+export const reserved = ([a, b, c]: readonly number[]): boolean =>
+  a === 0 ||
+  (a === 1 && b === 2 && c === 3) ||
+  (a === 4 && b! >= 5 && b! <= 6) ||
+  (a === 7 && b === 8 && c === 9) ||
+  (a === 10 && b! >= 11 && c! <= 12) ||
+  (a === 13 && b === 14 && c === 15) ||
+  (a === 16 && b! >= 17 && b! <= 18) ||
+  (a === 19 && b === 20 && c === 21) ||
+  (a === 22 && b === 23 && c! >= 24) ||
+  (a === 25 && b === 26 && c === 27) ||
+  (a === 28 && b! >= 29 && c === 30) ||
+  (a === 31 && b === 32 && c === 33) ||
+  (a === 34 && (b === 35 || b === 36)) ||
+  a! >= 224;
+
+export const reservedHigh = law((b: number, c: number): boolean => reserved([230, b, c]) && !reserved([100, b, c]));
+export const reservedHighProof = prove(reservedHigh, () => auto);
