@@ -1,0 +1,20 @@
+docs/plans/0003-axioms-recursion-number.md
+  s_efa46d69d44194::t_544f77677d99fb 1-17,21-54,57-67,72-75
+  s_efa46d69d44194::t_ad847aa0df56e5 18-20,55-56,68-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2dfaaffc66fd0c2cfa8f502e695ef5b26ae4f1ed",
+  "prompts": {},
+  "sessions": {
+    "s_efa46d69d44194": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "86f22070-0383-4631-aa57-4a51ec8caeec",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
