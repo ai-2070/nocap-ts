@@ -73,3 +73,7 @@ Lean in `lean-toolchain`. There are no other dependencies.
     lake build                              # checks every proof
     lake build conform                      # compiles the model
     bun conformance.ts [cases] [seed]       # compares it with the kernel
+
+CI does all of this on every pull request, and so does a release, with one fixed
+seed and one that changes. Every night [`formal.yml`](../.github/workflows/formal.yml)
+compares on 100 changing seeds. A failing run prints the command that repeats it.

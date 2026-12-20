@@ -1,1 +1,1 @@
-import TsProof.CheckOk
+import TsProof.Axioms

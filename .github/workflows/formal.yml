@@ -1,0 +1,99 @@
+name: Formal
+
+# Builds the Lean proof that the kernel is sound, and compares the kernel with
+# the Lean model that the proof is about. Called by CI and by Release with one
+# changing seed. On its own it runs every night with many.
+
+on:
+  workflow_call:
+    inputs:
+      seeds:
+        description: How many changing seeds to compare on, besides the fixed one
+        type: number
+        default: 1
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: How many changing seeds to compare on, besides the fixed one
+        type: number
+        default: 100
+
+permissions:
+  contents: read
+
+jobs:
+  formal:
+    name: Lean proof and comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      ELAN_VERSION: v4.5.0
+      ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      # Only Lean itself. The proof is always built from nothing.
+      - name: Cache Lean
+        uses: actions/cache@v6
+        id: lean
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ runner.arch }}-${{ env.ELAN_VERSION }}-${{ hashFiles('formal/lean-toolchain') }}
+
+      - name: Install Lean
+        if: steps.lean.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o elan.tar.gz "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  elan.tar.gz" | sha256sum --check
+          tar -xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          ~/.elan/bin/elan toolchain install "$(cat "$GITHUB_WORKSPACE/formal/lean-toolchain")"
+
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # TsProof/Axioms.lean fails the build when the theorems rest on more than
+      # Lean's own axioms. This also finds a `sorry` that nothing uses yet.
+      - name: Build the proof
+        working-directory: formal
+        run: |
+          set -o pipefail
+          lake build 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if grep -n 'declaration uses' "$RUNNER_TEMP/build.log"; then
+            echo "::error::the proof has gaps"
+            exit 1
+          fi
+
+      - name: Build the model
+        working-directory: formal
+        run: lake build conform
+
+      # A changing seed finds differences that a fixed one never reaches. Runs
+      # again with the same seeds when the same run is repeated.
+      - name: Compare the kernel with the model
+        working-directory: formal
+        env:
+          SEEDS: ${{ inputs.seeds || 100 }}
+        run: |
+          base=$(( GITHUB_RUN_ID % 4000000 * 1000 ))
+          failed=()
+          for seed in 1 $(seq $((base + 1)) $((base + SEEDS))); do
+            if bun conformance.ts 20000 "$seed" > "$RUNNER_TEMP/out.txt" 2>&1; then
+              echo "seed $seed: ok"
+            else
+              failed+=("$seed")
+              echo "::group::seed $seed: FAILED"
+              cat "$RUNNER_TEMP/out.txt"
+              echo "::endgroup::"
+            fi
+          done
+          if (( ${#failed[@]} )); then
+            echo "::error::the kernel and the model differ. To repeat: cd formal && bun conformance.ts 20000 ${failed[0]} (all failing seeds: ${failed[*]})"
+            exit 1
+          fi

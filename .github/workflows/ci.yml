@@ -45,3 +45,8 @@ jobs:
       # Includes building the executable and checking that the calculus id is current.
       - name: Test
         run: bun test
+
+  # The Lean proof, and the kernel against the model that it is about.
+  formal:
+    name: Formal
+    uses: ./.github/workflows/formal.yml
