@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { CALCULUS_ID } from "../../src/calculus-id.ts";
+import { apiIdOf } from "../../src/syntax/api.ts";
+import { API_ID, CALCULUS_ID } from "../../src/calculus-id.ts";
 import { check, renderReport } from "../../src/check.ts";
 import { sha256Hex } from "../../src/claim/sha256.ts";
 import { calculusFiles, calculusIdOf } from "../../scripts/calculus-files.ts";
@@ -131,6 +132,7 @@ test("claims: formatting and names do not move them, meaning and rules do", () =
 
 test("the calculus id is the content hash of the calculus", async () => {
   expect(calculusIdOf(await calculusFiles())).toBe(CALCULUS_ID);
+  expect(apiIdOf(await Bun.file("lib/nocap-ts.ts").text())).toBe(API_ID);
 });
 
 test("sha256 matches Bun's", () => {

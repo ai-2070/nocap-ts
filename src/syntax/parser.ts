@@ -5,6 +5,7 @@
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
 import { Reject, reject, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
+import { isApiFile } from "./api.ts";
 import { lex, type Tok } from "./lexer.ts";
 
 const CONTINUES = new Set(["in", "instanceof", "as", "satisfies", "extends", "implements", "of", "is"]);
@@ -809,9 +810,9 @@ export const parseModule = (file: string, text: string): Module => {
     toks = lex(file, text);
   } catch (e) {
     if (!(e instanceof Reject)) throw e;
-    return { file, decls: [], unreadable: e.diag };
+    return { file, decls: [], api: false, unreadable: e.diag };
   }
-  return { file, decls: withoutDuplicates(splitChunks(toks).map((chunk) => parseDecl(file, chunk))) };
+  return { file, api: isApiFile(file, text), decls: withoutDuplicates(splitChunks(toks).map((chunk) => parseDecl(file, chunk))) };
 };
 
 /** The module specifiers a file imports, for the loader. */

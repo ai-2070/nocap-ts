@@ -31,6 +31,7 @@ import {
   type Type,
 } from "../kernel/term.ts";
 import { ctorFields, substType } from "../kernel/types.ts";
+import { hasApiName } from "./api.ts";
 import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
 export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
@@ -128,7 +129,7 @@ export type Elaborated = {
   readonly proofs: readonly ProofSource[];
   /** Proof declarations that could not be read at all. */
   readonly badProofs: readonly { readonly file: string; readonly diag: Diagnostic }[];
-  /** Files that could not be read at all. */
+  /** Files that could not be read at all, or that take another file for nocap-ts. */
   readonly unreadable: readonly Diagnostic[];
   /** Definitions declared with `model(...)`: descriptions of the world, assumed rather than run. */
   readonly models: ReadonlySet<string>;
@@ -147,10 +148,8 @@ export type World = {
 
 export const keyOf = (file: string, name: string): string => `${file}:${name}`;
 
-const isApiSpec = (spec: string): boolean => spec === "nocap-ts" || /(^|\/)nocap-ts(\.ts)?$/.test(spec);
-
 const joinPath = (from: string, spec: string): string => {
-  const parts = from.split("/").slice(0, -1);
+  const parts = from.split("/").slice(0, -1).filter((seg, i) => seg !== "." && (seg !== "" || i === 0));
   for (const seg of spec.split("/")) {
     if (seg === "." || seg === "") continue;
     if (seg === "..") {
@@ -161,26 +160,35 @@ const joinPath = (from: string, spec: string): string => {
   return parts.join("/");
 };
 
-/** The loaded module a specifier refers to, or how it fails to. */
-/** Where each package import leads: the key is the importing file and the specifier, as `resolutionKey` builds it. */
+/**
+ * Where each import leads: the key is the importing file and the specifier, as
+ * `resolutionKey` builds it. The file need not be loaded, and "" says that the
+ * import leads nowhere.
+ */
 export type Resolutions = ReadonlyMap<string, string>;
 
 export const resolutionKey = (from: string, spec: string): string => `${from}\n${spec}`;
 
+/**
+ * The loaded module a specifier refers to, or how it fails to. The resolutions
+ * decide; a relative path that they say nothing about is looked up among the
+ * loaded files by name.
+ */
 export const resolveImport = (
   files: ReadonlySet<string>,
   from: string,
   spec: string,
   resolutions: Resolutions = new Map(),
 ): { k: "api" } | { k: "file"; file: string } | { k: "foreign" } | { k: "unloaded"; file: string } => {
-  if (isApiSpec(spec)) return { k: "api" };
-  if (!spec.startsWith(".")) {
-    // A package import is whatever file the loader found for it. The checker itself looks nothing up.
-    const found = resolutions.get(resolutionKey(from, spec));
-    return found !== undefined && files.has(found) ? { k: "file", file: found } : { k: "foreign" };
-  }
+  if (spec === "nocap-ts") return { k: "api" };
+  // An import is whatever file the loader found for it. The checker itself looks nothing up.
+  const found = resolutions.get(resolutionKey(from, spec));
+  if (found !== undefined && files.has(found)) return { k: "file", file: found };
+  if (!/^\.\.?(\/|$)/.test(spec)) return { k: "foreign" };
   const base = joinPath(from, spec);
-  for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) if (files.has(candidate)) return { k: "file", file: candidate };
+  if (found !== undefined) return { k: "unloaded", file: found || base };
+  const folder = /(^|\/)\.{0,2}$/.test(spec);
+  for (const candidate of folder ? [base ? `${base}/index.ts` : "index.ts"] : [base, `${base}.ts`, `${base}/index.ts`]) if (files.has(candidate)) return { k: "file", file: candidate };
   return { k: "unloaded", file: base };
 };
 
@@ -212,6 +220,8 @@ const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k
 
 export const elaborate = (modules: readonly Module[], resolutions: Resolutions = new Map()): Elaborated => {
   const files = new Set(modules.map((m) => m.file));
+  const apiFiles = new Set(modules.filter((m) => m.api).map((m) => m.file));
+  const strangers: Diagnostic[] = [];
   const scopes = new Map<string, ModuleScope>();
   const rejected = new Map<string, Diagnostic>();
   const rejectedTypes = new Map<string, Diagnostic>();
@@ -256,7 +266,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     for (const d of m.decls) {
       if (d.k !== "import") continue;
       const target = resolveImport(files, m.file, d.from, resolutions);
-      if (target.k === "api") {
+      if (target.k === "file" && !apiFiles.has(target.file) && hasApiName(target.file) && d.names.some((n) => ["law", "axiom", "prove"].includes(n.name)))
+        strangers.push({ code: "L0113", title: `\`${d.from}\` is not the nocap-ts that this verifier knows`, at: d.at, label: "its `law` and `prove` mean nothing here, so no law in this file is read", notes: [], help: ['import from `"nocap-ts"`, or copy `lib/nocap-ts.ts` of this version'] });
+      if (target.k === "api" || (target.k === "file" && apiFiles.has(target.file))) {
         for (const n of d.names) if (!n.typeOnly) values.set(n.as, API_NAMES.has(n.name) ? { k: "api", name: n.name } : { k: "missing", from: d.from, name: n.name });
         continue;
       }
@@ -1014,6 +1026,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const models = new Set<string>();
 
   for (const m of modules) {
+    // What its functions mean is built in, so their definitions are not read.
+    if (m.api) continue;
     const E = elab(m.file);
     for (const d of m.decls) {
       if (d.k === "bad" && d.callee !== undefined) {
@@ -1169,5 +1183,5 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     },
   };
 
-  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, unreadable: modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), models, world };
+  return { prog: { datas, defs }, rejected, laws, badLaws, proofs, badProofs, unreadable: [...modules.flatMap((m) => (m.unreadable ? [m.unreadable] : [])), ...strangers], models, world };
 };

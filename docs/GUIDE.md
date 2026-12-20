@@ -17,7 +17,7 @@ the verifier checks; it is never run. This guide is the whole language.
 Import the surface from `nocap-ts` (in this repository: `lib/nocap-ts.ts`).
 Other modules are imported by relative path, or from a package that ships its
 TypeScript source, such as `nocap-ts/prelude/list.ts`. Every file reached this
-way is loaded. Import a name from the module that declares it: re-exports are
+way is loaded, and it is the file that Bun would run. Import a name from the module that declares it: re-exports are
 not followed.
 
 ## The verifiable subset

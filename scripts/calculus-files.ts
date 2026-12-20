@@ -2,7 +2,7 @@
 import { Glob } from "bun";
 import { sha256Hex } from "../src/claim/sha256.ts";
 
-const PATTERNS = ["src/kernel/**/*.ts", "src/syntax/**/*.ts", "src/claim/**/*.ts", "src/check.ts", "prelude/**/*.ts"];
+const PATTERNS = ["src/kernel/**/*.ts", "src/syntax/**/*.ts", "src/claim/**/*.ts", "src/check.ts", "prelude/**/*.ts", "lib/nocap-ts.ts"];
 
 export const calculusFiles = async (): Promise<[string, string][]> => {
   const paths = new Set<string>();

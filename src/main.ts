@@ -2,6 +2,7 @@
 // The command line. This is the only module that touches files, arguments,
 // the process or standard output; everything it calls is pure.
 
+import { realpathSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import guide from "../docs/GUIDE.md" with { type: "text" };
 import pkg from "../package.json" with { type: "json" };
@@ -32,20 +33,22 @@ const fail = (message: string): never => {
   process.exit(2);
 };
 
-const clean = (path: string): string => path.replaceAll("\\", "/").replace(/^(\.\/)+/, "");
-
-/** How a file on disk is named in the report: relative to the working directory when it is inside it. */
-const keyFor = (absolute: string): string => {
-  const rel = relative(process.cwd(), absolute);
-  return clean(rel.startsWith("..") ? absolute : rel);
+/**
+ * How a file on disk is named in the report: relative to the working directory
+ * when it is inside it. Links are followed, as Bun does, so a file has one name
+ * however it was reached.
+ */
+const keyFor = (path: string): string => {
+  const absolute = realpathSync(resolve(path));
+  const rel = relative(realpathSync(process.cwd()), absolute);
+  return (/^\.\.([\\/]|$)/.test(rel) ? absolute : rel).replaceAll("\\", "/");
 };
 
-/** The TypeScript source file a package import leads to, if there is one. */
-const resolvePackage = (spec: string, importer: string): string | null => {
+/** The file that Bun loads for an import, if there is one. */
+const resolved = (spec: string, importer: string): string | null => {
   if (spec.startsWith("node:") || spec.startsWith("bun:") || spec === "bun") return null;
   try {
-    const found = Bun.resolveSync(spec, dirname(resolve(importer)));
-    return found.endsWith(".ts") && !found.endsWith(".d.ts") ? keyFor(found) : null;
+    return keyFor(Bun.resolveSync(spec, dirname(resolve(importer))));
   } catch {
     return null;
   }
@@ -54,12 +57,19 @@ const resolvePackage = (spec: string, importer: string): string | null => {
 /**
  * Reads the given files and every module they import, by relative path or
  * from a package that ships TypeScript source. Returns the texts, and which
- * file each package import led to.
+ * file each import led to: also when that is not TypeScript, so that the
+ * checker does not take another file for it.
  */
 const load = async (entries: readonly string[]): Promise<{ files: Map<string, string>; resolutions: Map<string, string> }> => {
   const files = new Map<string, string>();
   const resolutions = new Map<string, string>();
-  const queue = entries.map(clean);
+  const queue = entries.map((entry) => {
+    try {
+      return keyFor(entry);
+    } catch {
+      return fail(`cannot read ${entry}`);
+    }
+  });
   while (queue.length) {
     const path = queue.shift()!;
     if (files.has(path)) continue;
@@ -68,23 +78,10 @@ const load = async (entries: readonly string[]): Promise<{ files: Map<string, st
     const text = await file.text();
     files.set(path, text);
     for (const spec of importsOf(path, text)) {
-      // Ask the pure resolver what kind of import this is, then see what exists.
-      const probe = resolveImport(new Set(), path, spec);
-      if (probe.k === "foreign") {
-        const found = resolvePackage(spec, path);
-        if (found !== null) {
-          resolutions.set(resolutionKey(path, spec), found);
-          queue.push(found);
-        }
-        continue;
-      }
-      if (probe.k !== "unloaded") continue;
-      for (const candidate of [probe.file, `${probe.file}.ts`, `${probe.file}/index.ts`]) {
-        if (candidate.endsWith(".ts") && (await Bun.file(candidate).exists())) {
-          queue.push(candidate);
-          break;
-        }
-      }
+      if (resolveImport(new Set(), path, spec).k === "api") continue;
+      const found = resolved(spec, path);
+      resolutions.set(resolutionKey(path, spec), found ?? "");
+      if (found !== null && found.endsWith(".ts") && !found.endsWith(".d.ts")) queue.push(found);
     }
   }
   return { files, resolutions };

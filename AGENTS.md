@@ -58,8 +58,8 @@ Code that is not trusted must not be able to turn a law into `proved`.
 
 ## After a change to what counts as a proof
 
-This is any change to `src/kernel`, `src/syntax`, `src/claim`, `src/check.ts` or
-`prelude`.
+This is any change to `src/kernel`, `src/syntax`, `src/claim`, `src/check.ts`,
+`prelude` or `lib/nocap-ts.ts`.
 
 1. Run `bun run calculus-id` and commit the result. A test fails otherwise.
    Reports that users saved under the old id stop matching; that is intended.
