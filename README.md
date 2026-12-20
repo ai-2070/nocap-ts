@@ -91,6 +91,7 @@ sound; `tests/invalid` holds proofs it must keep rejecting.
 
     bun test          # kernel, front end, pipeline, corpus, differential and purity tests
     bun check         # type-check everything, including the example proofs
+    bun lint          # CI fails on errors, not warnings
     bun run calculus-id   # after changing src/kernel, src/syntax, src/claim, src/check.ts or prelude
 
 The plan this was built from is in [`docs/plans/0001-verifier-foundation.md`](docs/plans/0001-verifier-foundation.md).
