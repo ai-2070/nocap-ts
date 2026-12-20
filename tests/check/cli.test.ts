@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import pkg from "../../package.json" with { type: "json" };
 
 const run = async (...args: string[]) => {
   const p = Bun.spawn(["bun", "src/main.ts", ...args], { stdout: "pipe", stderr: "pipe" });
@@ -26,7 +27,9 @@ test("usage errors exit 2; guide and version print", async () => {
   expect((await run("check", "no-such-file.ts")).code).toBe(2);
   expect((await run("frobnicate")).code).toBe(2);
   expect((await run("guide")).out).toStartWith("# tsproof guide");
-  expect((await run("version")).out).toMatch(/^tsproof 0\.1\.0\ncalculus 1 [0-9a-f]{64}\n$/);
+  const [name, calculus] = (await run("version")).out.split("\n");
+  expect(name).toBe(`tsproof ${pkg.version}`);
+  expect(calculus).toMatch(/^calculus 1 [0-9a-f]{64}$/);
 });
 
 test("the compiled executable gives the same report as the source", async () => {

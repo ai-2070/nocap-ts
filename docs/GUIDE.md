@@ -20,6 +20,11 @@ TypeScript source, such as `tsproof/prelude/list.ts`. Every file reached this
 way is loaded. Import a name from the module that declares it: re-exports are
 not followed.
 
+The prelude is such a module, `prelude/list.ts` in the tsproof package. From a
+file at the project root, import it as
+`./node_modules/tsproof/prelude/list.ts`; `tsproof/prelude/list.ts` is not
+loaded.
+
 ## The verifiable subset
 
 Types: `bigint`, `boolean`, `string`, `readonly T[]`, function types, and

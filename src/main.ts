@@ -4,12 +4,13 @@
 
 import { dirname, relative, resolve } from "node:path";
 import guide from "../docs/GUIDE.md" with { type: "text" };
+import pkg from "../package.json" with { type: "json" };
 import { CALCULUS, CALCULUS_ID } from "./calculus-id.ts";
 import { against, check, renderReport } from "./check.ts";
 import { resolutionKey, resolveImport } from "./syntax/elaborate.ts";
 import { importsOf } from "./syntax/parser.ts";
 
-const VERSION = "0.1.0";
+const VERSION = pkg.version;
 const MIN_BUN = "1.5.0";
 
 const USAGE = `tsproof ${VERSION}: checks proofs of laws about pure TypeScript
