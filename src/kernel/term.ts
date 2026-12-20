@@ -404,6 +404,33 @@ export const hasEq = (t: Term): boolean => {
   }
 };
 
+/** The terms directly inside a term. */
+export const childrenOf = (t: Term): readonly Term[] => {
+  switch (t.k) {
+    case "var":
+    case "ref":
+    case "int":
+    case "bool":
+    case "str":
+    case "num":
+      return [];
+    case "ctor":
+      return t.fields.map(([, f]) => f);
+    case "lam":
+      return [t.body];
+    case "app":
+      return [t.fn, ...t.args];
+    case "prim":
+      return t.args;
+    case "if":
+      return [t.cond, t.then, t.else];
+    case "match":
+      return [t.scrut, ...t.arms.map((arm) => arm.body)];
+    case "let":
+      return [t.value, t.body];
+  }
+};
+
 /** Every definition a term refers to. */
 export const refsOf = (term: Term): ReadonlySet<string> => {
   const out = new Set<string>();

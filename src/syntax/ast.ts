@@ -60,6 +60,18 @@ export type Decl =
    */
   | { readonly k: "bad"; readonly name?: string; readonly callee?: string; readonly binds: readonly string[]; readonly changes: readonly string[]; readonly diag: Diagnostic; readonly at: Span };
 
+/** Declarations nested deeper than this are refused, so that every later pass has stack to spare. */
+export const MAX_NESTING = 2_000;
+
+export const tooDeep = (at: Span): Diagnostic => ({
+  code: "S0003",
+  title: "this declaration is nested too deeply",
+  at,
+  label: `the verifier reads at most ${MAX_NESTING} levels`,
+  notes: [],
+  help: ["split it into smaller declarations; each element of an array literal and each operand of a long sum is a level"],
+});
+
 export type Module = {
   readonly file: string;
   readonly decls: readonly Decl[];

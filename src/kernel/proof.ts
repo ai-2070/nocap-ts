@@ -4,7 +4,7 @@
 
 import { decideArith } from "./arith.ts";
 import { KernelFail, failure, type Failure, type Note } from "./fail.ts";
-import { OutOfFuel, conjuncts, normalizer, rootBlocker, rulesFromFact, type Budget, type Rules } from "./norm.ts";
+import { conjuncts, gaveUp, normalizer, rootBlocker, rulesFromFact, type Budget, type Rules } from "./norm.ts";
 import { show, showType, shortName } from "./show.ts";
 import { decreasing, type SelfCall } from "./terminate.ts";
 import {
@@ -518,9 +518,9 @@ export const runProof = (E: ProofEnv, ctx: Ctx, proof: Proof): ProofFailure | nu
     return null;
   } catch (e) {
     if (e instanceof KernelFail) return e.failure;
-    if (e instanceof OutOfFuel)
+    if (gaveUp(e))
       return failure("P0900", proof.at, "evaluation ran out of fuel", {
-        label: "this proof needs more evaluation steps than the kernel allows",
+        label: "this proof needs more steps, deeper nesting or larger values than the kernel allows",
         help: ["split the law into smaller lemmas"],
       });
     throw e;

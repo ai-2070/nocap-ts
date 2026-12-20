@@ -17,6 +17,25 @@ export class Stuck {
 }
 export class OutOfFuel {}
 
+/**
+ * Did evaluation give up, rather than fail? Either it ran out of steps, or the
+ * term is nested deeper than the host's stack, which is a `RangeError`.
+ */
+export const gaveUp = (e: unknown): boolean => e instanceof OutOfFuel || e instanceof RangeError;
+
+/**
+ * The largest bigint (by absolute value) and the longest string evaluation
+ * builds. Steps alone do not bound the work: squaring doubles the length of a
+ * number each time.
+ */
+const MAX_INT = 1n << 65_536n;
+const MAX_TEXT = 65_536;
+
+const int = (value: bigint): Term => {
+  if (value > MAX_INT || value < -MAX_INT) throw new OutOfFuel();
+  return { k: "int", v: value };
+};
+
 export type Rules = ReadonlyMap<string, Term>;
 export type Budget = { fuel: number };
 
@@ -192,13 +211,13 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
     const ints = a?.k === "int" && (b === undefined || b.k === "int");
     switch (op) {
       case "add":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v + (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v + (b as { v: bigint }).v);
         break;
       case "sub":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v - (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v - (b as { v: bigint }).v);
         break;
       case "mul":
-        if (ints) return { k: "int", v: (a as { v: bigint }).v * (b as { v: bigint }).v };
+        if (ints) return int((a as { v: bigint }).v * (b as { v: bigint }).v);
         break;
       case "neg":
         if (ints) return { k: "int", v: -(a as { v: bigint }).v };
@@ -210,7 +229,10 @@ export const normalizer = (prog: Program, initial: Rules, budget: Budget, scope:
         if (ints) return (a as { v: bigint }).v <= (b as { v: bigint }).v ? TRUE : FALSE;
         break;
       case "concat":
-        if (a?.k === "str" && b?.k === "str") return { k: "str", v: a.v + b.v };
+        if (a?.k === "str" && b?.k === "str") {
+          if (a.v.length + b.v.length > MAX_TEXT) throw new OutOfFuel();
+          return { k: "str", v: a.v + b.v };
+        }
         break;
       case "not":
         return not(a!);

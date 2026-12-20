@@ -4,7 +4,7 @@
 
 import type { Diagnostic } from "../diag/diagnostic.ts";
 import type { Span } from "../kernel/term.ts";
-import { Reject, reject, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
+import { Reject, reject, tooDeep, type Decl, type Expr, type Module, type ParamExpr, type Stmt, type TypeExpr } from "./ast.ts";
 import { isApiFile } from "./api.ts";
 import { lex, type Tok } from "./lexer.ts";
 
@@ -679,6 +679,12 @@ const changesOf = (chunk: readonly Tok[]): readonly string[] => {
   return [...out];
 };
 
+/** What `const name = callee(...)` calls. */
+const calleeOf = (chunk: readonly Tok[]): string | undefined => {
+  const eq = chunk.findIndex((t) => t.kind === "punct" && t.text === "=");
+  return eq >= 0 && chunk[eq + 1]?.kind === "id" && chunk[eq + 2]?.text === "(" ? chunk[eq + 1]!.text : undefined;
+};
+
 const callsOf = (chunk: readonly Tok[]): ReadonlySet<string> => {
   const out = new Set<string>();
   chunk.forEach((t, j) => {
@@ -796,11 +802,10 @@ const parseDecl = (file: string, chunk: readonly Tok[]): Decl => {
     }
     return bad({ code: "S0129", title: "top-level statements are outside the verifiable subset", at: p.at(kw), label: "a verified module only declares types and constants", notes: [], help: [] });
   } catch (e) {
+    if (e instanceof RangeError) return bad(tooDeep(whole), calleeOf(chunk));
     if (!(e instanceof Reject)) throw e;
     // `const name = callee(...`: remember the callee, so a law or proof that fails to parse is reported as one.
-    const eq = chunk.findIndex((t) => t.kind === "punct" && t.text === "=");
-    const callee = eq >= 0 && chunk[eq + 1]?.kind === "id" && chunk[eq + 2]?.text === "(" ? chunk[eq + 1]!.text : undefined;
-    return bad(e.diag, callee);
+    return bad(e.diag, calleeOf(chunk));
   }
 };
 

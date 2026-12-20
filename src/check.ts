@@ -10,7 +10,7 @@ import { explainResult } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
 import { dataOf, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
-import { Reject } from "./syntax/ast.ts";
+import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
@@ -294,8 +294,8 @@ export const check = (files: ReadonlyMap<string, string>, options: CheckOptions 
       const status: Status = result.errors.length ? "invalid-proof" : result.holes.length ? "open" : "proved";
       prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status, deps: result.deps, diags: [...result.errors, ...result.holes].map(fromFailure) });
     } catch (e) {
-      if (!(e instanceof Reject)) throw e;
-      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status: "invalid-proof", deps: [], diags: [e.diag] });
+      if (!(e instanceof Reject || e instanceof RangeError)) throw e;
+      prelims.push({ ...base, decl: law, models, statement, statementHash, proof, status: "invalid-proof", deps: [], diags: [e instanceof Reject ? e.diag : tooDeep(source.at)] });
     }
   }
 

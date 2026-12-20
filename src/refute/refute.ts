@@ -3,7 +3,7 @@
 // evaluate the statement. The order is fixed and nothing is random, so the
 // same law always yields the same counterexample.
 
-import { OutOfFuel, normalizer } from "../kernel/norm.ts";
+import { gaveUp, normalizer } from "../kernel/norm.ts";
 import { CONS, LIST, NIL, dataOf, type LawDecl, type Program, type Term, type Type } from "../kernel/term.ts";
 import { ctorFields } from "../kernel/types.ts";
 
@@ -111,7 +111,7 @@ export const refute = (prog: Program, law: LawDecl): Counterexample | null => {
         const result = n.norm(law.body, env);
         if (result.k === "bool" && !result.v) return { values: law.params.map((p, i) => [p.name, args[i]!] as const) };
       } catch (e) {
-        if (!(e instanceof OutOfFuel)) throw e;
+        if (!gaveUp(e)) throw e;
       } finally {
         spent += INSTANCE_FUEL - Math.max(0, budget.fuel);
       }

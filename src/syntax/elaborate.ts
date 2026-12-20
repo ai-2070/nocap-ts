@@ -17,6 +17,7 @@ import {
   tList,
   tNum,
   tStr,
+  childrenOf,
   refsOf,
   type Arm,
   type Ctor,
@@ -32,7 +33,7 @@ import {
 } from "../kernel/term.ts";
 import { ctorFields, substType } from "../kernel/types.ts";
 import { hasApiName } from "./api.ts";
-import { Reject, reject, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
+import { MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, type Module, type Stmt, type TypeExpr } from "./ast.ts";
 
 export const API_NAMES = new Set(["law", "axiom", "prove", "model", "refl", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
@@ -204,6 +205,16 @@ export const bind = (sc: Scope, name: string, info: Local): Scope => {
   for (const [k, val] of sc) if (k !== name && !k.startsWith(name + ".")) out.set(k, val);
   out.set(name, info);
   return out;
+};
+
+/** Refuses a term that is nested too deeply for the passes that follow. */
+const shallow = (term: Term, at: Span): Term => {
+  let level: readonly Term[] = [term];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > MAX_NESTING) throw new Reject(tooDeep(at));
+    level = level.flatMap(childrenOf);
+  }
+  return term;
 };
 
 const IGNORED = "'ignored";
@@ -1077,7 +1088,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
           rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
-          laws.push({ decl: { name: key, params, body: E.bodyOf(arrow, inner), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });
+          laws.push({ decl: { name: key, params, body: shallow(E.bodyOf(arrow, inner), d.nameAt), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });
           continue;
         }
         if (which === "prove" && d.init.k === "call") {
@@ -1102,19 +1113,20 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               `write \`(${fn.params.map((p) => p.name).join(", ")}): R => ...\``,
             ]);
           const result = resolveType(m.file, fn.ret!, tvars);
-          defs.set(key, { name: key, tparams: fn.tparams, params, result, body: G.bodyOf(fn, inner), at: d.nameAt });
+          defs.set(key, { name: key, tparams: fn.tparams, params, result, body: shallow(G.bodyOf(fn, inner), d.nameAt), at: d.nameAt });
           if (which === "model") models.add(key);
           continue;
         }
         if (!d.type) reject("S0115", d.nameAt, `the constant \`${d.name}\` needs a type annotation`, "nothing is inferred in the verifiable subset", [`write \`const ${d.name}: T = ...\``]);
         if (isMutable(m.file, d.type!))
           reject("S0136", d.nameAt, `the constant \`${d.name}\` has a type that can be changed`, "other code could change the value in place", ["write `readonly` before every field and array in its type: `readonly T[]`, `{ readonly field: T }`"]);
-        defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: E.expr(d.init, new Map()), at: d.nameAt });
+        defs.set(key, { name: key, tparams: [], params: null, result: resolveType(m.file, d.type!, new Set()), body: shallow(E.expr(d.init, new Map()), d.nameAt), at: d.nameAt });
       } catch (e) {
-        if (!(e instanceof Reject)) throw e;
-        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag: e.diag, axiom: which === "axiom" });
-        else if (which === "prove") badProofs.push({ file: m.file, diag: e.diag });
-        else rejected.set(key, e.diag);
+        if (!(e instanceof Reject || e instanceof RangeError)) throw e;
+        const diag = e instanceof Reject ? e.diag : tooDeep(d.nameAt);
+        if (which === "law" || which === "axiom") badLaws.push({ name: key, short: d.name, file: m.file, at: d.nameAt, diag, axiom: which === "axiom" });
+        else if (which === "prove") badProofs.push({ file: m.file, diag });
+        else rejected.set(key, diag);
       }
     }
   }
