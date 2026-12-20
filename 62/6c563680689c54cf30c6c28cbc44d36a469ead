@@ -1,0 +1,29 @@
+src/calculus-id.ts
+  s_ce77cafc86cdfb::t_6fc4c7f960ffa1 4
+src/syntax/ast.ts
+  s_ce77cafc86cdfb::t_6c16162f89d14d 46-47
+src/syntax/elaborate.ts
+  s_ce77cafc86cdfb::t_a12e834f335fe7 67-69,908,929
+src/syntax/parser.ts
+  s_ce77cafc86cdfb::t_d7cf01b4ebb173 499-502,505,508-519,524,526-536,538-541
+tests/check/soundness.test.ts
+  s_ce77cafc86cdfb::t_60d2a0917f17e8 137-157,203
+tests/syntax/frontend.test.ts
+  s_ce77cafc86cdfb::t_c07e6f727446d4 84-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "626c563680689c54cf30c6c28cbc44d36a469ead",
+  "prompts": {},
+  "sessions": {
+    "s_ce77cafc86cdfb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4073ba14-1712-4b2f-92ef-c43242bb1e3c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
