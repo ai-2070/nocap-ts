@@ -113,4 +113,5 @@ and that evaluation matches JavaScript are tested, not proved.
 Pull requests run the type check, lint, all tests, the npm package on Node 24, 25
 and 26, the Lean proof, and the comparison on one fixed seed and one that changes.
 A nightly job compares on 100 seeds. A failing comparison prints the command that
-repeats it. A release needs all of these but lint to pass; how to make one is in [`README.md`](README.md#development).
+repeats it. A release needs all of these but lint to pass; how to make one, step by step, is in
+[`docs/RELEASE_STEPS.md`](docs/RELEASE_STEPS.md).

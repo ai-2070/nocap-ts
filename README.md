@@ -237,6 +237,7 @@ After changing the kernel, change the model in `formal/TsProof` to match, then:
 To release, set the version in `package.json`, then push the tag `v<version>`.
 [`release.yml`](.github/workflows/release.yml) builds the binaries, publishes the
 GitHub Release and publishes the package to npm with the `NPM_TOKEN` secret.
+[`docs/RELEASE_STEPS.md`](docs/RELEASE_STEPS.md) has every step, the release post included.
 
 ## License
 
