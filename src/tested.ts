@@ -11,7 +11,7 @@
 
 import { show } from "./kernel/show.ts";
 import { ctorFields } from "./kernel/types.ts";
-import { CONS, LIST, MAP, NIL, SET, caseOf, dataOf, isLiteralTag, isTupleName, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
+import { CONS, ITERABLE, LIST, MAP, NIL, SET, caseOf, dataOf, isLiteralTag, isTupleName, isOpaque, isSome, termKey, type Param, type Program, type Span, type Term, type Type } from "./kernel/term.ts";
 import { canonical } from "./refute/canonical.ts";
 import { fairProduct, literalsOf, valuesOf, type Literals } from "./refute/refute.ts";
 import { elaborate, resolveImport, type Resolutions } from "./syntax/elaborate.ts";
@@ -176,6 +176,7 @@ export const toJs = (t: Term): unknown => {
       if (t.tag === "?undefined") return undefined;
       if (isSome(t.tag)) return toJs(t.fields[0]![1]);
       if (isTupleName(t.tag)) return t.fields.map(([, f]) => toJs(f));
+      if (t.tag === ITERABLE) return itemsOf(t.fields[0]![1]).map(toJs);
       if (t.tag === SET) return new Set(itemsOf(t.fields[0]![1]).map(toJs));
       if (t.tag === MAP) {
         const values = itemsOf(t.fields[1]![1]);

@@ -13,7 +13,6 @@ import type { Diagnostic } from "./diagnostic.ts";
 const PURE = "verified code is made of pure functions";
 const NO_STATE = "a value never changes once it has a name";
 const METHODS: Readonly<Record<string, string>> = {
-  push: "build a new array instead: `[x, ...xs]`",
   pop: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
   shift: "take the array apart with `xs.length === 0`, `xs[0]` and `xs.slice(1)`",
   unshift: "build a new array instead: `[x, ...xs]`",
@@ -104,7 +103,7 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     if (t.kind === "id" && field && is(i + 1, "(") && Object.hasOwn(METHODS, t.text)) add(i, ["S0110", `the method \`${t.text}\` is outside the verifiable subset`, "methods are not defined in the calculus", METHODS[t.text]]);
     if (t.kind === "id" && !field && !key) {
       // `as const` and `as readonly T[]` are read.
-      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && is(i + 1, "Set", "Map")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
+      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && is(i + 1, "Set", "Map")) && !(t.text === "for" && is(i + 1, "(") && is(i + 2, "const")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
       if (["==", "!="].some((op) => is(i + 1, op)) && !is(i + 2, "null", "undefined")) add(i + 1, ["S0114", `\`${tok(i + 1)!.text}\` ${OUTSIDE}`, "loose equality converts its operands", `use \`${tok(i + 1)!.text}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
       if ((t.text === "any" || t.text === "unknown") && is(i - 1, ":", "<", "|", "=>", "readonly")) add(i, WORDS[t.text]!);
       if (EFFECTS.has(t.text)) add(i, ["S0111", `\`${t.text}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", "do input and output outside the functions that laws mention, and pass the data in as arguments"]);

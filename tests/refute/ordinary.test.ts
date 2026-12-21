@@ -46,7 +46,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
   "{ id: string; n: number }": [["id", "string"], ["n", "number"]],
 };
 const OBJECTS = Object.keys(FIELDS);
-const T = [...OBJECTS, "Role", "string", "number", "boolean", "string | null", "Role | undefined", "User | null", "Base | undefined", "Shape | null", "number | null", "string[]", "Role[]", "User[]", "Base | null | undefined", "string | null | undefined", "ReadonlySet<string>", "ReadonlyMap<string, number>", "readonly [string, number]"];
+const T = [...OBJECTS, "Role", "string", "number", "boolean", "string | null", "Role | undefined", "User | null", "Base | undefined", "Shape | null", "number | null", "string[]", "Role[]", "User[]", "Base | null | undefined", "string | null | undefined", "ReadonlySet<string>", "ReadonlyMap<string, number>", "readonly [string, number]", "number | undefined"];
 /** What functions give: the types with the most ways to be made are in it more often. */
 const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string"];
 type V = { readonly n: string; readonly t: string };
@@ -84,6 +84,10 @@ const test1 = (d: number, vs: readonly V[]): string => {
     case 12: return `eq(${val(d - 1, p.t, vs)}, ${p.n})`;
     case 14: return `${val(d - 1, "string", vs)} ${pick(["<", ">", "<=", ">="])} ${val(d - 1, "string", vs)}`;
     case 15: return pick([`/^[a-c]x?/.test(${val(d - 1, "string", vs)})`, `WORD.test(${val(d - 1, "string", vs)})`, `${val(d - 1, "string", vs)}.${pick(["startsWith", "endsWith", "includes"])}(${pick(lits)})`, `Number.${pick(["isInteger", "isFinite", "isNaN", "isSafeInteger"])}(${val(d - 1, "number", vs)})`]);
+    case 17: {
+      const maybe = vs.filter((v) => v.t === "number | undefined" && !v.n.includes("?."));
+      return maybe.length ? `${pick(maybe).n}! ${pick(["<", ">=", ">", "<="])} ${val(d - 1, "number", vs)}` : `${val(d - 1, "number | undefined", vs)} ${pick(["===", "!=="])} ${val(d - 1, "number | undefined", vs)}`;
+    }
     case 16: return pick([`${val(d - 1, "ReadonlySet<string>", vs)}.has(${val(d - 1, "string", vs)})`, `${val(d - 1, "ReadonlyMap<string, number>", vs)}.has(${val(d - 1, "string", vs)})`, `NUMS.has(${val(d - 1, "number", vs)})`, `new Set([${val(d - 1, "number", vs)}, ${val(d - 1, "number", vs)}]).has(${val(d - 1, "number", vs)})`, `eq(${val(d - 1, "ReadonlySet<string>", vs)}, ${val(d - 1, "ReadonlySet<string>", vs)})`]);
     case 13: return `${val(d - 1, "User[]", vs)}.some(({ role, nick = "z" }) => ${test1(d - 1, [...vs.filter((v) => v.n !== "role" && v.n !== "nick"), { n: "role", t: "Role" }, { n: "nick", t: "string" }])})`;
     default: return `(${p.n}) ${pick(["===", "!=="])} ${val(d - 1, p.t, vs)}`;
@@ -139,7 +143,7 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
 let names = 0;
 const stmt = (d: number, t: string, vs: readonly V[]): string => {
   const p = path(vs);
-  switch (ri(d <= 0 ? 1 : 8)) {
+  switch (ri(d <= 0 ? 1 : 10)) {
     case 1: return `if (${test1(1, vs)}) { ${stmt(d - 1, t, vs)} } ${stmt(d - 1, t, vs)}`;
     case 2: return `if (${test1(1, vs)}) return ${val(1, t, vs)}; ${stmt(d - 1, t, vs)}`;
     case 3: {
@@ -154,6 +158,21 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
       const [f, u] = pick(FIELDS[o.t]!);
       const n = `k${names++}`;
       return `const { ${f}: ${n}${u.includes("undefined") && ri(2) ? ` = ${val(0, base(u), vs)}` : ""} } = ${o.n}; ${stmt(d - 1, t, [...vs, { n, t: u }])}`;
+    }
+    case 8: {
+      // A loop that may leave early.
+      const x = `k${names++}`;
+      const inner = [...vs, { n: x, t: "string" }];
+      const exit = pick([`if (${test1(1, inner)}) continue;`, `if (${test1(1, inner)}) break;`, ""]);
+      return `for (const ${x} of ${val(1, "string[]", vs)}) { ${exit} if (${test1(1, inner)}) return ${val(1, t, inner)}; } ${stmt(d - 1, t, vs)}`;
+    }
+    case 9: {
+      // A set and a map filled in by a loop, read through their methods.
+      const [acc, m, x] = [`k${names++}`, `k${names++}`, `k${names++}`];
+      const inner = [...vs, { n: x, t: "string" }];
+      const body = pick([`if (${test1(1, inner)}) ${acc}.add(${val(1, "string", inner)});`, `${acc}.add(${x}); ${m}.set(${x}, (${m}.get(${x}) ?? 0) + ${val(1, "number", inner)});`, `if (${test1(1, inner)}) break; ${acc}.delete(${x}); ${acc}.add(${val(1, "string", inner)});`]);
+      const seen = [{ n: `[...${acc}]`, t: "string[]" }, { n: `${acc}.size`, t: "number" }, { n: `[...${m}.keys()]`, t: "string[]" }, { n: `${m}.size`, t: "number" }, { n: `${acc}.has("a")`, t: "boolean" }];
+      return `const ${acc} = new Set<string>(); const ${m} = new Map<string, number>(); for (const ${x} of ${val(1, "string[]", vs)}) { ${body} } ${stmt(d - 1, t, [...vs, ...seen])}`;
     }
     case 6: {
       const n = `k${names++}`;
@@ -218,7 +237,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "[0]", "[1]", "const [", " as Role", " as readonly"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));

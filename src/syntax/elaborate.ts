@@ -10,6 +10,7 @@ import {
   FALSE,
   LIST,
   LIST_DECL,
+  ITERABLE,
   MAP,
   MISSING,
   SET,
@@ -151,7 +152,7 @@ export type ModuleScope = {
  * `name` is the variable that holds the value, when it is not the one called
  * like the path: once `x` is known not to be `null`, `x` means what is inside.
  */
-export type Local = { readonly type?: Type; readonly narrowed?: string; readonly name?: string };
+export type Local = { readonly type?: Type; readonly narrowed?: string; readonly name?: string; /** A set, a map or an array that this function fills in. */ readonly changing?: true };
 export type Scope = ReadonlyMap<string, Local>;
 
 /** A law, or an axiom: a statement of the same shape that is assumed instead of proved. */
@@ -299,6 +300,134 @@ const unbind = (sc: Scope, names: readonly string[]): Scope => new Map([...sc].f
 /** The names a block declares itself. They are not visible after it. */
 const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k === "const" ? [s.name] : s.k === "open" ? s.pattern.map((p) => p.name) : []));
 
+/** The names that `acc.add(x);` and the like change, here and in the blocks inside. */
+const changedIn = (stmts: readonly Stmt[]): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const go = (ss: readonly Stmt[]): void => {
+    for (const s of ss)
+      if (s.k === "change") out.add(s.target);
+      else if (s.k === "if") {
+        go(s.then);
+        if (s.else) go(s.else);
+      } else if (s.k === "switch") {
+        for (const c of s.cases) go(c.body);
+        if (s.fallback) go(s.fallback.body);
+      } else if (s.k === "for") go(s.body);
+  };
+  go(stmts);
+  return out;
+};
+
+/**
+ * Where a collection that is filled in is used other than through its own methods,
+ * `[...acc]`, `return acc` or `for (const x of acc)`: anything else could keep the old
+ * value, or see the new one, where the model would not. Inside an arrow function it may
+ * not be used at all, as the function can run after the next change.
+ */
+const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
+  let found: Span | null = null;
+  const at = (span: Span): void => {
+    found ??= span;
+  };
+  const ex = (e: Expr | undefined, inArrow: boolean): void => {
+    if (!e || found) return;
+    switch (e.k) {
+      case "id":
+        if (e.name === name) at(e.at);
+        return;
+      case "member":
+        if (e.obj.k === "id" && e.obj.name === name) return inArrow ? at(e.at) : undefined;
+        return ex(e.obj, inArrow);
+      case "array":
+        for (const item of e.items)
+          if (item.spread && item.e.k === "id" && item.e.name === name) {
+            if (inArrow) at(item.e.at);
+          } else ex(item.e, inArrow);
+        return;
+      case "arrow":
+        for (const p of e.params) {
+          ex(p.init, true);
+          for (const f of p.pattern ?? []) ex(f.init, true);
+        }
+        return Array.isArray(e.body) ? st(e.body as readonly Stmt[], true) : ex(e.body as Expr, true);
+      case "unary":
+        return ex(e.arg, inArrow);
+      case "binary":
+        ex(e.l, inArrow);
+        return ex(e.r, inArrow);
+      case "cond":
+        ex(e.c, inArrow);
+        ex(e.t, inArrow);
+        return ex(e.e, inArrow);
+      case "call":
+        ex(e.fn, inArrow);
+        return e.args.forEach((a) => ex(a, inArrow));
+      case "new":
+        return e.args.forEach((a) => ex(a, inArrow));
+      case "template":
+        return e.values.forEach((v) => ex(v, inArrow));
+      case "object":
+        return e.props.forEach((p) => ex(p.value, inArrow));
+      case "index":
+        ex(e.obj, inArrow);
+        return ex(e.index, inArrow);
+      case "chain":
+      case "as":
+      case "nonnull":
+        return ex(e.e, inArrow);
+      default:
+        return;
+    }
+  };
+  const st = (ss: readonly Stmt[], inArrow: boolean): void => {
+    for (const s of ss) {
+      if (found) return;
+      switch (s.k) {
+        case "const":
+          ex(s.init, inArrow);
+          break;
+        case "open":
+          ex(s.init, inArrow);
+          for (const f of s.pattern) ex(f.init, inArrow);
+          break;
+        case "return":
+          // Nothing changes it once the function returns.
+          if (inArrow) ex(s.value, inArrow);
+          break;
+        case "if":
+          ex(s.cond, inArrow);
+          st(s.then, inArrow);
+          if (s.else) st(s.else, inArrow);
+          break;
+        case "switch":
+          ex(s.subject, inArrow);
+          for (const c of s.cases) {
+            c.tests.forEach((t) => ex(t, inArrow));
+            st(c.body, inArrow);
+          }
+          if (s.fallback) st(s.fallback.body, inArrow);
+          break;
+        case "for":
+          // Going through a set while adding to it would go through what is added too.
+          if (s.of.k === "id" && s.of.name === name) {
+            if (inArrow || changedIn(s.body).has(name)) at(s.of.at);
+          } else ex(s.of, inArrow);
+          for (const f of s.pattern ?? []) ex(f.init, inArrow);
+          st(s.body, inArrow);
+          break;
+        case "change":
+          if (s.target === name && inArrow) at(s.at);
+          s.args.forEach((a) => ex(a, inArrow));
+          break;
+        default:
+          break;
+      }
+    }
+  };
+  st(stmts, false);
+  return found;
+};
+
 const T: Type = { k: "tvar", name: "T" };
 const UNDEFINED_T: Type = { k: "data", name: MISSING.undefined, args: [T] };
 const local = (name: string): Term => ({ k: "var", name });
@@ -365,10 +494,15 @@ const sets = (): Program => (setProgram ??= elaborate([parseModule(SETS, SET_SOU
 
 /** A set or a map: its fields are not the fields of an object, and only its own methods read them. */
 export const isCollection = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && (t.name === SET || t.name === MAP);
+/** The function that a `for` loop is read as. No name in a program has a quote in it. */
+const isLoop = (key: string): boolean => key.includes(":'loop");
 /** A tuple: an array of a fixed length, with a type for each element. */
 export const isTuple = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && isTupleName(t.name);
 /** Data that is no object of the program: its fields are nothing a source can read as fields. */
-const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t);
+const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t) || isIterable(t);
+export const isIterable = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && t.name === ITERABLE;
+/** Whether a type mentions `Iterable`, which a law cannot hold for: a real one may never end, or change as it is read. */
+const mentionsIterable = (t: Type): boolean => (t.k === "data" ? t.name === ITERABLE || t.args.some(mentionsIterable) : t.k === "fn" ? [...t.params, t.result].some(mentionsIterable) : false);
 /** The names of their fields, which no source can write. */
 const ITEMS = "'items";
 const KEYS = "'keys";
@@ -1008,6 +1142,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "Array":
               if (te.args.length === 1) return tList(sub(te.args[0]!));
               return reject("S0125", te.at, `\`${te.name}\` takes one type argument`);
+            case "Iterable":
+              if (te.args.length === 1) {
+                if (!datas.has(ITERABLE)) datas.set(ITERABLE, { name: ITERABLE, tparams: ["T"], ctors: [{ tag: ITERABLE, fields: [{ name: ITEMS, type: tList(T) }] }] });
+                return { k: "data", name: ITERABLE, args: [sub(te.args[0]!)] };
+              }
+              return reject("S0125", te.at, "`Iterable` takes one type argument");
             case "ReadonlySet":
             case "Set":
               if (te.args.length === 1) return setType(sub(te.args[0]!), te.at);
@@ -1164,7 +1304,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     if (declaredOpaque.has(key)) return opaqueSignature(key);
     const file = key.slice(0, key.lastIndexOf(":"));
     const d = scopes.get(file)?.own.get(key.slice(file.length + 1));
-    if (!scopes.has(file)) return defs.get(key) ?? null;
+    if (!scopes.has(file) || isLoop(key)) return defs.get(key) ?? null;
     if (d?.k !== "const") return null;
     const arrow = d.init.k === "arrow" ? d.init : d.init.k === "call" && d.init.args[0]?.k === "arrow" ? d.init.args[0] : null;
     if (!arrow) return { name: key, tparams: [], params: null, result: d.type ? resolveType(file, d.type, new Set()) : inferredConstant(file, d), body: TRUE };
@@ -1552,6 +1692,21 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return e.op === "===" ? there : { k: "unary", op: "!", arg: there, at: e.at };
     };
 
+    const isConjunction = (e: Expr): boolean => e.k === "binary" && e.op === "&&";
+    /** `a || b || c`, which JavaScript groups to the left, as its parts. */
+    const disjuncts = (e: Expr): readonly Expr[] => (e.k === "binary" && e.op === "||" ? [...disjuncts(e.l), e.r] : [e]);
+    /**
+     * The value of `d0 || d1 || ...`, where `d0` is a boolean. That a test failed says how things are in what
+     * follows; that `a && b` failed says nothing for certain about either. So what follows one is read once,
+     * and not once for each way it can fail, which multiplies along a chain of them.
+     */
+    const anyOf = (ds: readonly Expr[], i: number, sc: Scope): Term => {
+      const d = ds[i]!;
+      if (i === ds.length - 1) return expr(d, sc);
+      piece(d.at);
+      if (isConjunction(d)) return { k: "if", cond: expr(d, sc), then: TRUE, else: anyOf(ds, i + 1, sc), at: d.at };
+      return cond(d, sc, () => TRUE, (s) => anyOf(ds, i + 1, s));
+    };
     const cond = (e: Expr, sc: Scope, yes: (sc: Scope) => Term, no: (sc: Scope) => Term): Term => {
       piece(e.at);
       const asked = typeTest(e, sc);
@@ -1959,6 +2114,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const listed = e.k === "call" && e.fn.k === "member" && !e.fn.optional && e.args.length === 0 && ["keys", "values"].includes(e.fn.name) ? e.fn : null;
       const from = listed ? listed.obj : e;
       const type = typeOfExpr(from, sc);
+      if (isIterable(type) && !listed) return part(expr(from, sc), type, ITEMS, e.at);
       if (!isCollection(type)) return null;
       if (type.name === MAP && !listed) return reject("S0118", e.at, "spreading a map is outside the verifiable subset", "it gives pairs, and arrays of a fixed length are not read", ["spread `m.keys()` or `m.values()`"]);
       return part(expr(from, sc), type, type.name === SET ? ITEMS : listed!.name === "keys" ? KEYS : VALUES, e.at);
@@ -2079,6 +2235,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (!cases.every((c) => declOf(want)!.ctors.some((w) => w.tag === c.tag))) return t;
         return { k: "match", scrut: t, arms: cases.map((c) => ({ tag: c.tag, binders: [], body: { k: "ctor", tag: c.tag, fields: [] } as Term })), at };
       }
+      // An array, a set or a map given where an `Iterable` is wanted: what it would go through.
+      if (isIterable(want) && have.k === "data" && (have.name === LIST || isCollection(have))) {
+        const elems = have.name === LIST ? { list: t, of: have.args[0]! } : have.name === SET ? { list: part(t, have, ITEMS, at), of: have.args[0]! } : { list: setCall("pairs", [part(t, have, KEYS, at), part(t, have, VALUES, at)], at), of: tupleType([have.args[0]!, have.args[1]!]) };
+        return typed({ k: "ctor", tag: ITERABLE, fields: [[ITEMS, convert(elems.list, tList(elems.of), tList(want.args[0]!))]], at }, want);
+      }
       if (isCollection(have) && isCollection(want) && have.name === want.name) {
         // Literals read as strings stay apart, so nothing comes together and the order stays.
         const decl = declOf(have)!;
@@ -2175,6 +2336,30 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return { terms: [a, b], type: ta };
     };
 
+    /** `a === b` for values of a type with `null` or `undefined` around numbers, as JavaScript has it. */
+    const sameOrMissing = (a: Term, b: Term, type: Type & { k: "data" }, at: Span): Term => {
+      const inner = type.args[0]!;
+      const some = `${type.name}.some`;
+      const [x, y] = [`'l${type.name}`, `'r${type.name}`];
+      const both = isMaybe(inner) ? sameOrMissing({ k: "var", name: x }, { k: "var", name: y }, inner, at) : ({ k: "prim", op: "feq", args: [{ k: "var", name: x }, { k: "var", name: y }], at } as Term);
+      const side = (missing: Term, there: Term): Term => ({ k: "match", scrut: b, arms: [{ tag: type.name, binders: [], body: missing }, { tag: some, binders: [["value", y]], body: there }], at });
+      return { k: "match", scrut: a, arms: [{ tag: type.name, binders: [], body: side(TRUE, FALSE) }, { tag: some, binders: [["value", x]], body: side(FALSE, both) }], at };
+    };
+
+    /**
+     * `x! < y` where `x` may be `undefined`: JavaScript compares `NaN` then, which is never
+     * less, nor more, nor equal. So it is `x !== undefined && x < y`. Not for `null`, which is `0`.
+     */
+    const pastMissing = (e: Expr & { k: "binary" }, sc: Scope): Expr | null => {
+      const side = e.l.k === "nonnull" ? "l" : e.r.k === "nonnull" ? "r" : null;
+      if (side === null) return null;
+      const bare = (e[side] as Expr & { k: "nonnull" }).e;
+      const type = typeOfExpr(bare, sc);
+      if (!isMaybe(type) || type.name !== MISSING.undefined || isMaybe(type.args[0]) || place(bare, sc) === null) return null;
+      const there: Expr = { k: "binary", op: "!==", l: bare, r: { k: "id", name: "undefined", at: e.at }, at: e.at, opAt: e.opAt };
+      return { k: "binary", op: "&&", l: there, r: { ...e, [side]: bare }, at: e.at, opAt: e.opAt };
+    };
+
     /** `===` between two values. It compares objects by identity, so for data only `eq` will do. */
     const equal = (e: Expr & { k: "binary" }, sc: Scope, numeric: boolean): Term => {
       const missing = missingOf(e.l, sc) ?? missingOf(e.r, sc);
@@ -2184,9 +2369,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const inner = isMaybe(type) ? (isMaybe(type.args[0]) ? type.args[0].args[0] : type.args[0]) : undefined;
       if (missing && !inner) return reject("S0116", e.at, `this is never \`${missing}\``, type ? `its type does not include \`${missing}\`` : "its type is not known here");
       if (!inner) return { k: "prim", op: numeric ? "feq" : isLiteralType(type) ? "eq" : "eqPrim", args: terms, at: e.at };
-      // With `null` on one side it does not matter what the value is.
-      if (!missing && inner.k === "num")
-        return reject("S0116", e.at, "compare these once both are known not to be missing", "`===` on numbers and `eq` differ for `NaN` and `-0`", ["test for `null` or `undefined` first, or use `eq(a, b)` if they should be the same value"]);
+      // Numbers that may be missing: missing is only missing of the same kind, and numbers are compared by IEEE `===`.
+      if (!missing && inner.k === "num") return sameOrMissing(terms[0], terms[1], type as Type & { k: "data" }, e.at);
       if (!missing && inner.k === "data" && !isLiteralType(inner)) return reject("T0141", e.at, "`===` compares object identity in JavaScript", undefined, ["use `eq(a, b)` from nocap-ts for structural equality"]);
       return { k: "prim", op: "eq", args: terms, at: e.at };
     };
@@ -2272,6 +2456,27 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             const less = opaque(STRING_LESS, down !== orEqual ? [r, l] : [l, r], e.at);
             return orEqual ? { k: "prim", op: "not", args: [less], at: e.at } : less;
           };
+          const compare = (op: string): Term => {
+            switch (op) {
+              case "<":
+                if (ofStrings()) return order(false);
+                return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
+              case "<=":
+                if (ofStrings()) return order(true);
+                return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
+              case ">": {
+                if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
+                if (ofStrings()) return order(false);
+                const [l, r] = two();
+                return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
+              }
+              default: {
+                if (ofStrings()) return order(true);
+                const [l, r] = two();
+                return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
+              }
+            }
+          };
           switch (e.op) {
             case "&&":
               // The value is the left side when that counts as false: `undefined`, for one, and not `false`.
@@ -2279,7 +2484,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               return cond(e.l, sc, (s) => expr(e.r, s), () => FALSE);
             case "||": {
               const l = leftOf(e, sc);
-              return l.k === "bool" ? cond(e.l, sc, () => TRUE, (s) => expr(e.r, s)) : orElse(e, l, sc, want);
+              return l.k === "bool" ? anyOf(disjuncts(e), 0, sc) : orElse(e, l, sc, want);
             }
             case "===":
             case "!==": {
@@ -2318,22 +2523,14 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             case "*":
               return { k: "prim", op: numeric() ? "fmul" : "mul", args: two(), at: e.at };
             case "<":
-              if (ofStrings()) return order(false);
-              return { k: "prim", op: numeric() ? "flt" : "lt", args: two(), at: e.at };
             case "<=":
-              if (ofStrings()) return order(true);
-              return { k: "prim", op: numeric() ? "fle" : "le", args: two(), at: e.at };
-            case ">": {
-              if (narrowingTest(e, sc)) return cond(e, sc, () => TRUE, () => FALSE);
-              if (ofStrings()) return order(false);
-              const [l, r] = two();
-              return { k: "prim", op: numeric() ? "flt" : "lt", args: [r, l], at: e.at };
-            }
+            case ">":
             case ">=": {
-              if (ofStrings()) return order(true);
-              const [l, r] = two();
-              return { k: "prim", op: numeric() ? "fle" : "le", args: [r, l], at: e.at };
+              const checked = pastMissing(e, sc);
+              if (checked) return expr(checked, sc, want);
+              return compare(e.op);
             }
+
             case "/":
             case "%":
               if (numeric()) return { k: "prim", op: e.op === "/" ? "fdiv" : "fmod", args: two(), at: e.at };
@@ -2924,6 +3121,140 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       (sc: Scope): Term =>
         block(rest, unbind(sc, constsOf(inner)), at, next);
 
+    /** The loops around what is read: what `break`, `continue` and `return` come to in each. */
+    const frames: { readonly end: (sc: Scope) => Term; readonly next: (sc: Scope) => Term; readonly wrap: (value: Term) => Term }[] = [];
+
+    /** `acc.add(x);`: from here on, `acc` is the set with `x` in it. */
+    const change = (s: Stmt & { k: "change" }, sc: Scope, then: (sc: Scope) => Term): Term => {
+      const info = sc.get(s.target);
+      const type = info?.type;
+      if (!info?.changing || !type)
+        return reject("S0104", s.at, `calling \`${s.method}\` as a statement is outside the verifiable subset`, "only a set, a map or an array that this function makes can be filled in", [`make it in this function: \`const ${s.target} = new Set<T>();\` or \`[]\``]);
+      const now: Term = { k: "var", name: varOf(s.target, sc), at: s.at };
+      const arity = (n: number): void => {
+        if (s.args.length !== n) reject("S0130", s.at, `\`${s.method}\` takes ${n} argument${n === 1 ? "" : "s"} here, found ${s.args.length}`);
+      };
+      const no = (): never => reject("S0104", s.at, `\`${s.method}\` on this value is outside the verifiable subset`, "read are `add`, `delete` and `clear` on a set, `set`, `delete` and `clear` on a map, and `push` on an array");
+      let value: Term;
+      if (type.k === "data" && type.name === LIST) {
+        if (s.method !== "push") return no();
+        value = call("concat", [now, s.args.reduceRight<Term>((tail, a) => ({ k: "ctor", tag: CONS, fields: [["head", expr(a, sc, type.args[0])], ["tail", tail]] }), NIL_TERM)], s.at);
+      } else if (isCollection(type)) {
+        const key = type.args[0]!;
+        const n = forNumbers(key);
+        if (type.name === SET) {
+          const items = part(now, type, ITEMS, s.at);
+          if (s.method === "clear") arity(0);
+          else arity(1);
+          const x = s.method === "clear" ? undefined : expr(s.args[0]!, sc, key);
+          const list = s.method === "add" ? setCall(`add${n}`, [items, x!], s.at) : s.method === "delete" ? setCall(`remove${n}`, [items, x!], s.at) : s.method === "clear" ? NIL_TERM : no();
+          value = typed({ k: "ctor", tag: SET, fields: [[ITEMS, list]], at: s.at }, type);
+        } else {
+          const [keys, values] = [part(now, type, KEYS, s.at), part(now, type, VALUES, s.at)];
+          if (s.method === "set") arity(2);
+          else if (s.method === "delete") arity(1);
+          else if (s.method === "clear") arity(0);
+          else return no();
+          const k = s.method === "clear" ? undefined : expr(s.args[0]!, sc, key);
+          const fields: readonly (readonly [string, Term])[] =
+            s.method === "set"
+              ? [[KEYS, setCall(`add${n}`, [keys, k!], s.at)], [VALUES, setCall(`put${n}`, [keys, values, k!, expr(s.args[1]!, sc, type.args[1])], s.at)]]
+              : s.method === "delete"
+                ? [[KEYS, setCall(`remove${n}`, [keys, k!], s.at)], [VALUES, setCall(`dropValue${n}`, [keys, values, k!], s.at)]]
+                : [[KEYS, NIL_TERM], [VALUES, NIL_TERM]];
+          value = typed({ k: "ctor", tag: MAP, fields, at: s.at }, type);
+        }
+      } else return no();
+      const fresh = `${s.target}'${s.at.start}`;
+      return { k: "let", name: fresh, type, value, body: then(bind(sc, s.target, { type, name: fresh, changing: true })), at: s.at };
+    };
+
+    /** What a `for` loop goes through: an array, the elements of a set, or the keys, values or pairs of a map. */
+    const iterable = (e: Expr, sc: Scope): { readonly items: Term; readonly elem: Type } => {
+      const listed = e.k === "call" && e.fn.k === "member" && !e.fn.optional && e.args.length === 0 && ["keys", "values", "entries"].includes(e.fn.name) ? e.fn : null;
+      const from = listed && isCollection(typeOfExpr(listed.obj, sc)) ? listed.obj : e;
+      const t = expr(from, sc);
+      const type = typeOf(t, sc);
+      if (type?.k === "data" && type.name === LIST) return { items: t, elem: type.args[0]! };
+      if (type?.k === "data" && (type.name === SET || type.name === ITERABLE)) return { items: part(t, type, ITEMS, e.at), elem: type.args[0]! };
+      if (type?.k === "data" && type.name === MAP) {
+        const how = from === e ? "entries" : listed!.name;
+        if (how === "keys") return { items: part(t, type, KEYS, e.at), elem: type.args[0]! };
+        if (how === "values") return { items: part(t, type, VALUES, e.at), elem: type.args[1]! };
+        const pair = tupleType([type.args[0]!, type.args[1]!]);
+        return { items: setCall("pairs", [part(t, type, KEYS, e.at), part(t, type, VALUES, e.at)], e.at), elem: pair };
+      }
+      return reject("S0103", e.at, "a `for ... of` loop is read over arrays, sets and maps", type?.k === "str" ? "over a string it goes through characters" : "this is none of them");
+    };
+
+    /** `?Step`: what a loop comes to, a value that the function returns or the collections that it filled in. */
+    const stepType = (result: Type, state: readonly Type[]): Type & { k: "data" } => {
+      const name = `?Step${state.length}`;
+      if (!datas.has(name)) {
+        const params = state.map((_, i) => `S${i}`);
+        datas.set(name, { name, tparams: ["R", ...params], ctors: [{ tag: `?Return${state.length}`, fields: [{ name: "value", type: { k: "tvar", name: "R" } }] }, { tag: `?End${state.length}`, fields: params.map((p, i) => ({ name: `s${i}`, type: { k: "tvar", name: p } as Type })) }] });
+      }
+      return { k: "data", name, args: [result, ...state] };
+    };
+
+    /**
+     * `for (const x of xs) ...` as a function of its own, which goes through the rest of
+     * `xs` and is given every local name: so recursion on the rest ends, as any does. It
+     * returns what the function returns, or how the collections it filled in are at its end.
+     */
+    const loop = (s: Stmt & { k: "for" }, sc: Scope, after: (sc: Scope) => Term): Term => {
+      const result = returns;
+      if (!result) return reject("S0103", s.at, "a function with a loop needs a result type", "the loop is read as a function of its own, which has to say what it gives", ["write the result type: `(...): R => {`"]);
+      const { items, elem } = iterable(s.of, sc);
+      const changed = changedIn(s.body);
+      const state = [...sc].filter(([path, info]) => info.changing && info.type && changed.has(path)).map(([path, info]) => ({ path, type: info.type! }));
+      const seen = new Set<string>();
+      const captured: { readonly path: string; readonly name: string; readonly type: Type }[] = [];
+      for (const [path, info] of sc) {
+        const name = info.name ?? path;
+        if (!info.type || seen.has(name)) continue;
+        seen.add(name);
+        captured.push({ path, name, type: info.type });
+      }
+      const key = `${file}:'loop${s.at.start}`;
+      const step = stepType(result, state.map((x) => x.type));
+      const n = state.length;
+      const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, { k: "var", name: varOf(x.path, c) }] as const), at: s.at }, step);
+      const callWith = (list: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
+      const [head, tail] = [`'item${s.at.start}`, `'rest${s.at.start}`];
+      const names = s.pattern ? s.pattern.map((f) => f.name) : [s.name];
+      for (const name of names) if (sc.has(name) || scope.values.has(name) || GLOBAL_VALUES.has(name)) reject("S0133", s.at, `\`${name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
+      frames.push({ end, next: (c) => callWith({ k: "var", name: tail }, c), wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
+      let body: Term;
+      try {
+        const inner = bind(sc, head, { type: elem });
+        const rest = (c: Scope): Term => block(s.body, c, s.at, (d) => callWith({ k: "var", name: tail }, d));
+        body = s.pattern ? takeApart(s.pattern, { k: "id", name: head, at: s.at }, inner, rest) : { k: "let", name: s.name, type: elem, value: { k: "var", name: head }, body: rest(bind(inner, s.name, { type: elem })), at: s.at };
+      } finally {
+        frames.pop();
+      }
+      defs.set(key, {
+        name: key,
+        tparams: [...tvars],
+        params: [{ name: "'items", type: tList(elem) }, ...captured.map((x) => ({ name: x.name, type: x.type }))],
+        result: step,
+        body: { k: "match", scrut: { k: "var", name: "'items" }, arms: [{ tag: NIL, binders: [], body: end(sc) }, { tag: CONS, binders: [["head", head], ["tail", tail]], body }], at: s.at },
+        at: s.at,
+      });
+      const outer = frames[frames.length - 1];
+      const returned: Term = { k: "var", name: `'returned${s.at.start}` };
+      const ended = state.reduce((c, x, i) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, changing: true }), sc);
+      return {
+        k: "match",
+        scrut: callWith(items, sc),
+        arms: [
+          { tag: `?Return${n}`, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned },
+          { tag: `?End${n}`, binders: state.map((x, i) => [`s${i}`, `${x.path}'end${s.at.start}`] as const), body: after(ended) },
+        ],
+        at: s.at,
+      };
+    };
+
     /** `next` elaborates what follows the block, when control can run off its end. */
     const block = (stmts: readonly Stmt[], sc: Scope, at: Span, next?: (sc: Scope) => Term): Term => {
       const [s, ...rest] = stmts;
@@ -2931,9 +3262,23 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (!s && next) return next(sc);
       if (!s) return reject("S0122", at, "this path does not return a value", "every path through a function must end in `return`");
       switch (s.k) {
-        case "return":
+        case "return": {
           if (rest.length) reject("S0122", rest[0]!.at, "this statement can never run", "it comes after a `return`");
-          return expr(s.value, sc, returns);
+          const value = expr(s.value, sc, returns);
+          // Inside a loop, what is returned is passed out of the function that the loop is.
+          return frames.length ? frames[frames.length - 1]!.wrap(value) : value;
+        }
+        case "break":
+        case "continue": {
+          const frame = frames[frames.length - 1];
+          if (!frame) return reject("S0103", s.at, `\`${s.k}\` outside a loop`);
+          if (rest.length) reject("S0122", rest[0]!.at, "this statement can never run", `it comes after \`${s.k}\``);
+          return s.k === "break" ? frame.end(sc) : frame.next(sc);
+        }
+        case "change":
+          return change(s, sc, (inner) => block(rest, inner, s.at, next));
+        case "for":
+          return loop(s, sc, (inner) => block(rest, inner, s.at, next));
         case "const": {
           // In JavaScript the new name already hides the old one in its own initializer and earlier in the block.
           if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
@@ -2941,7 +3286,15 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const type = s.type ? resolveType(file, s.type, tvars) : undefined;
           const value = expr(s.init, sc, type);
           const known = type ?? typeOf(value, sc);
-          return { k: "let", name: s.name, ...(type ? { type } : {}), value, body: block(rest, bind(sc, s.name, known ? { type: known } : {}), s.at, next), at: s.at };
+          const filled = changedIn(rest).has(s.name);
+          if (filled) {
+            const fresh = s.init.k === "new" || s.init.k === "array";
+            if (!fresh || !(isCollection(known) || (known?.k === "data" && known.name === LIST)))
+              return reject("S0102", s.at, `\`${s.name}\` is changed, and is no set, map or array made here`, "only one that this function makes can be filled in: no other code has it", [`make it here: \`const ${s.name} = new Set<T>();\` or \`[]\``]);
+            const loose = looseUse(rest, s.name);
+            if (loose) return reject("S0102", loose, `\`${s.name}\` is filled in, and used here other than through its methods`, "anything else could keep the value it had, or an arrow function see the one it will have", ["read it with its methods, `[...x]`, or `return x`"]);
+          }
+          return { k: "let", name: s.name, ...(type ? { type } : {}), value, body: block(rest, bind(sc, s.name, known ? { type: known, ...(filled ? { changing: true as const } : {}) } : {}), s.at, next), at: s.at };
         }
         case "open": {
           for (const f of s.pattern)
@@ -2956,7 +3309,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return cond(
             s.cond,
             sc,
-            (c) => block(s.then, c, s.at),
+            // A branch that does not return goes on with what follows, as one that changes something can.
+            (c) => block(s.then, c, s.at, follow(s.then, rest, s.at, next)),
             (c) => (s.else ? block(s.else, c, s.at, follow(s.else, rest, s.at, next)) : block(rest, c, s.at, next)),
           );
         case "switch": {
@@ -3080,6 +3434,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (odd) reject("L0110", odd.at, "the parameters of a law have plain names, without defaults", "they are the values that it holds for");
           if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
+          const endless = arrow.params.find((_, i) => mentionsIterable(params[i]!.type));
+          if (endless) reject("L0110", endless.at, `${which === "law" ? "a law" : "an axiom"} over any \`Iterable\` is outside the verifiable subset`, "a real one may never end, or give other values when it is read again", ["state it for an array: `readonly T[]`"]);
           known = { params };
           rejected.set(key, { code: "L0111", title: `\`${d.name}\` is ${which === "law" ? "a law" : "an axiom"}, not a function`, at: d.nameAt, notes: [], help: ["use it in a proof as a fact: `rewrite(laws.name(args), ...)`"] });
           laws.push({ decl: { name: key, params, body: shallow(E.bodyOf(arrow, inner, tBool), d.nameAt), at: d.nameAt }, file: m.file, short: d.name, axiom: which === "axiom" });

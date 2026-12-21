@@ -148,7 +148,7 @@ const hidden = (name: string) => {
   return n > 0;
 };
 export function shown(name: string): boolean {
-  for (const w of WORDS) if (name === w) return true;
+  for (let i = 0; i < WORDS.length; i++) if (name === WORDS[i]) return true;
   return false;
 }
 export const stamped = (name: string): string => \`\${name}\${Date.now()}\`;

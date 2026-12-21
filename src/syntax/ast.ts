@@ -80,6 +80,11 @@ export type Expr =
 
 export type Stmt =
   | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
+  /** `for (const x of xs) ...`, or with a pattern: `for (const [k, v] of pairs)`. */
+  | { readonly k: "for"; readonly name: string; readonly pattern?: readonly PatternField[]; readonly of: Expr; readonly body: readonly Stmt[]; readonly at: Span }
+  | { readonly k: "break" | "continue"; readonly at: Span }
+  /** `acc.add(x);`: a set, a map or an array of this function that is filled in. */
+  | { readonly k: "change"; readonly target: string; readonly method: string; readonly args: readonly Expr[]; readonly at: Span }
   /** `const { a, b: c } = init;` */
   | { readonly k: "open"; readonly pattern: readonly PatternField[]; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
   | { readonly k: "return"; readonly value: Expr; readonly at: Span }
