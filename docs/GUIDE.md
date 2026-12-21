@@ -180,7 +180,8 @@ Taking data apart:
 
 Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `includes` (strings, bigints and
 booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `length`, which is a
-`number`. They are given a function of the element alone, without the index. Each is an
+`number`. They are given a function of the element alone, without the index, or
+`Boolean`: `xs.filter(Boolean)` keeps what `if (x)` would take. Each is an
 ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
