@@ -10,7 +10,8 @@ parameters the statement evaluates to `true`, in the semantics of the core
 language the kernel checks.
 
 It says nothing about time, memory, or what happens when a function overflows
-the stack at run time. A verdict of `refuted` is as reliable as `proved`: the
+the stack at run time. JavaScript throws then, and when a string or an array would be
+too long; a proof leaves that out, also where a `try` would catch it. A verdict of `refuted` is as reliable as `proved`: the
 counterexample is a concrete input on which the statement evaluates to `false`.
 
 ## What is trusted
@@ -24,12 +25,13 @@ counterexample is a concrete input on which the statement evaluates to `false`.
   produces. If it misreads TypeScript, a law is proved about the wrong
   program. It reads string unions, `null` and optional fields as data, which is a
   larger step than the rest, and so is what it makes of `?.`, `||`, spread, defaults,
-  conditions that are not booleans and array methods: random programs over all of
-  them are run in both. A test compares the core interpreter with Bun on the examples and
+  conditions that are not booleans, array methods, `let`, and what may throw and
+  what `try` catches: random programs over all of them are run in both. A test compares the core interpreter with Bun on the examples and
   the prelude; the match is tested, not proved.
 - **That opaque functions are functions.** What `trim` or `toLowerCase` gives is not known to
   a proof, but it is taken for granted that they always return, and give the same for the
-  same arguments. A function that the program declares with `opaque(...)` is trusted
+  same arguments. Those that may throw, such as `decodeURIComponent` and `new URL`, are
+  taken to give the same value, or throw, for the same arguments. A function that the program declares with `opaque(...)` is trusted
   for the same without being read, and every law that reaches it lists it.
 - **The statements.** A law can say less than it seems to. Read the laws.
 - **The pipeline** (`src/check.ts`, `src/claim/`): which proof belongs to

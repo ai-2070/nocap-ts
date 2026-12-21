@@ -74,7 +74,8 @@ test("a wrong proof is invalid, and the message points at the step", () => {
 
 test("proof files are data: malformed proofs are reported, never run", () => {
   const cases: [string, string][] = [
-    ["export const p = prove(laws.addZero, (x) => { throw new Error('boom'); });", "S0106"],
+    // Read as a statement, and still no proof: it is never run.
+    ["export const p = prove(laws.addZero, (x) => { throw new Error('boom'); });", "L0301"],
     ["export const p = prove(laws.addZero, (x) => process.exit(0));", "L0301"],
     ["export const p = prove(laws.addZero, (x) => refl());", "L0303"],
     ["export const p = prove(laws.addZero, (x) => rewrite(x, refl));", "L0302"],
@@ -97,7 +98,7 @@ test("proof files are data: malformed proofs are reported, never run", () => {
 });
 
 test("a law over code outside the subset is unsupported, with the reason", () => {
-  const nat = NAT + "export const bad = (a: Nat): Nat => { let n = a; return n; };\n";
+  const nat = NAT + "export const bad = (a: Nat): Nat => { var n = a; return n; };\n";
   const laws = `import { eq, law } from "./nocap-ts.ts";\nimport { bad, type Nat } from "./nat.ts";\nexport const usesBad = law((x: Nat): boolean => eq(bad(x), x));\n`;
   const x = only(project({ "nat.ts": nat, "laws.ts": laws, "proofs.ts": proofs("") }));
   expect(x.status).toBe("unsupported");

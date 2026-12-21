@@ -72,6 +72,16 @@ export const fairProduct = <T>(lists: readonly (readonly T[])[], cap: number): T
 /** Values that a law and the definitions it mentions name, in the order they are met. */
 export type Literals = { readonly ints: readonly bigint[]; readonly strings: readonly string[]; readonly numbers: readonly number[] };
 
+/** Strings on which a function that may throw does, and does not. */
+const TELLING: Readonly<Record<string, readonly string[]>> = {
+  "=decodeURIComponent": ["%", "%41"],
+  "=decodeURI": ["%", "%41"],
+  "=encodeURIComponent": ["\uD800"],
+  "=encodeURI": ["\uD800"],
+  "=URL": ["https://a.b/c", "http://x"],
+  "=URL#2": ["/c", "https://a.b/"],
+};
+
 /** For a number also its neighbours: the bug may be on either side of a limit. */
 export const literalsOf = (prog: Program, law: LawDecl): Literals => {
   const ints = new Set<bigint>();
@@ -85,6 +95,7 @@ export const literalsOf = (prog: Program, law: LawDecl): Literals => {
       const t = stack.pop()!;
       if (t.k === "int") for (const v of [t.v, t.v - 1n, t.v + 1n]) ints.add(v);
       else if (t.k === "str") strings.add(t.v);
+      else if (t.k === "var" && Object.hasOwn(TELLING, t.name)) for (const v of TELLING[t.name]!) strings.add(v);
       else if (t.k === "num") for (const v of [t.v, t.v - 1, t.v + 1]) numbers.set(termKey({ k: "num", v }), v);
       else if (t.k === "ref" && !seen.has(t.name)) {
         seen.add(t.name);

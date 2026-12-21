@@ -17,6 +17,8 @@ const BINARY: Record<string, number> = {
   "<<": 9, "+": 10, "-": 10, "*": 11, "/": 11, "%": 11, "**": 12,
 };
 
+/** The errors of the language, which `throw new X(...)` may make. */
+const ERRORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "URIError", "ReferenceError", "EvalError"]);
 const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", "&=", "|=", "^=", "&&=", "||=", "??="]);
 
 /** Names that mean a built-in type. */
@@ -451,8 +453,8 @@ const parser = (file: string, toks: readonly Tok[]) => {
         }
         if (is("=>", 1)) return parseArrow(false)!;
         if (t.text === "function") reject("S0127", at(t), "`function` expressions are outside the verifiable subset", "one way to write a function keeps things uniform", ["use an arrow function: `(x: T): R => ...`"]);
-        if (t.text === "new" && peek(1).kind === "id" && (peek(1).text === "Set" || peek(1).text === "Map")) {
-          const name = peek(1).text as "Set" | "Map";
+        if (t.text === "new" && peek(1).kind === "id" && (peek(1).text === "Set" || peek(1).text === "Map" || peek(1).text === "URL")) {
+          const name = peek(1).text as "Set" | "Map" | "URL";
           i += 2;
           const targs: TypeExpr[] = [];
           if (eat("<")) {
@@ -675,9 +677,18 @@ const parser = (file: string, toks: readonly Tok[]) => {
           eat(";");
           return { k: "const", name: name.text, ...(type ? { type } : {}), init, at: span(start, prevEnd()) };
         }
-        case "let":
+        case "let": {
+          i++;
+          if (is("{") || is("[")) return reject("S0101", at(t), "`let` with a pattern is outside the verifiable subset", "each name that changes is declared on its own", ["write `let x: T = ...;`, or `const` for the names that do not change"]);
+          const name = ident();
+          const type = eat(":") ? parseType() : undefined;
+          const init = eat("=") ? parseExpr() : undefined;
+          if (is(",")) reject("S0121", at(peek()), "declare one name per `let`");
+          eat(";");
+          return { k: "let", name: name.text, ...(type ? { type } : {}), ...(init ? { init } : {}), at: span(start, prevEnd()) };
+        }
         case "var":
-          return reject("S0101", at(t), `\`${t.text}\` is outside the verifiable subset`, "a mutable binding can change after it is named", ["use `const`; to accumulate a result, recurse with it as a parameter"]);
+          return reject("S0101", at(t), "`var` is outside the verifiable subset", "it reaches out of the block it is declared in", ["use `const`, or `let` for a name that is given new values"]);
         case "return": {
           i++;
           if (is(";") || is("}")) reject("S0122", at(t), "`return` needs a value", "every function returns a value");
@@ -777,11 +788,47 @@ const parser = (file: string, toks: readonly Tok[]) => {
           return reject("S0103", at(t), `\`${t.text}\` loops are outside the verifiable subset`, "a loop needs state that changes", [
             "write the loop as a recursive function over a tagged union or an array",
           ]);
-        case "throw":
-        case "try":
-          return reject("S0106", at(t), `\`${t.text}\` is outside the verifiable subset`, "verified functions return a value for every input", [
-            "return a tagged union such as `{ tag: \"err\", message }` instead of throwing",
-          ]);
+        case "try": {
+          i++;
+          const body = parseBlock();
+          if (is("finally")) return reject("S0106", at(peek()), "`finally` is outside the verifiable subset", "it runs on every way out of the block, which is not read", ["put what it does after the `try`, or in both blocks"]);
+          if (!eat("catch")) return reject("S0106", at(peek()), "`try` without `catch` is outside the verifiable subset", "`finally` runs on every way out of the block, which is not read", ["catch what is thrown: `try { ... } catch { ... }`"]);
+          // What was thrown may be named, and is not looked at.
+          let caught: Tok | undefined;
+          if (eat("(")) {
+            caught = peek();
+            ident();
+            if (eat(":")) parseType();
+            expect(")");
+          }
+          const from = i;
+          const handler = parseBlock();
+          const named = caught && toks.slice(from, i).some((x, j) => x.kind === "id" && x.text === caught.text && !isPunct(toks[from + j - 1], ".", "?."));
+          if (is("finally")) return reject("S0106", at(peek()), "`finally` is outside the verifiable subset", "it runs on every way out of the block, which is not read", ["put what it does after the `try`, or in both blocks"]);
+          if (named && caught) return reject("S0106", at(caught), "what a `catch` caught is not read", "a proof does not know what was thrown, or what JavaScript throws", ["leave it out: `catch { ... }`"]);
+          return { k: "try", body, handler, at: span(start, prevEnd()) };
+        }
+        case "throw": {
+          i++;
+          if (peek().nl) reject("S0106", at(t), "`throw` needs its value on the same line", "JavaScript would end the statement here");
+          // `new Error(...)`, and its kin of the language: what they are made of is all there is to them.
+          if (is("new") && peek(1).kind === "id" && ERRORS.has(peek(1).text) && !is(".", 2)) {
+            i += 2;
+            const parts: Expr[] = [];
+            if (eat("(")) {
+              while (!is(")")) {
+                parts.push(parseExpr());
+                if (!eat(",")) break;
+              }
+              expect(")");
+            }
+            eat(";");
+            return { k: "throw", parts, at: span(start, prevEnd()) };
+          }
+          const value = parseExpr();
+          eat(";");
+          return { k: "throw", parts: [value], at: span(start, prevEnd()) };
+        }
         case "function":
         case "class":
           return reject("S0127", at(t), `nested \`${t.text}\` declarations are outside the verifiable subset`, undefined, ["declare a `const` arrow function instead"]);
@@ -790,6 +837,16 @@ const parser = (file: string, toks: readonly Tok[]) => {
       }
     }
     if (is("{")) reject("S0001", at(t), "nested blocks are outside the verifiable subset", "a block here would only scope names");
+    // `x = value;` and `x += value;`: whether `x` is a `let` is for the elaborator to see.
+    if (t.kind === "id" && peek(1).kind === "punct" && ASSIGN.has(peek(1).text)) {
+      const op = peek(1);
+      i += 2;
+      const r = parseExpr();
+      eat(";");
+      // `x += y` is `x = x + y`: reading `x` has no effect, so neither does reading it once more.
+      const value: Expr = op.text === "=" ? r : { k: "binary", op: op.text.slice(0, -1), l: { k: "id", name: t.text, at: at(t) }, r, at: span(start, prevEnd()), opAt: at(op) };
+      return { k: "assign", target: t.text, value, at: span(start, prevEnd()) };
+    }
     const e = parseExpr();
     // Filling in a set, a map or an array of the function. Whether it is one is for the elaborator to see.
     if (e.k === "call" && e.fn.k === "member" && e.fn.obj.k === "id" && !e.fn.optional && ["add", "set", "push", "delete", "clear"].includes(e.fn.name)) {

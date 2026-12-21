@@ -55,6 +55,10 @@ declared with `type` or `interface`, or written in place:
   out is the same thing, also for `eq`.
 - `Readonly`, `Partial`, `Required`, `Pick`, `Omit`, `A & B` of object types, `keyof T`,
   `T["field"]`, and `Record<K, V>` where `K` is made of string literals.
+- `Exclude` and `Extract` of string literals, and of a union of objects by the field that
+  tells its cases apart: `Exclude<Sender, { kind: "system" }>`. A value that a test has
+  narrowed to a case that is left can be given for one, as TypeScript allows.
+- `const c = test ? x : null` without a type is `null`, or of the type of `x`.
 - `(typeof NAMES)[number]` for `const NAMES = ["a", "b"] as const`, also
   `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`. `Parameters<typeof f>[0]` and
   `ReturnType<typeof f>`, which are handy in laws.
@@ -97,8 +101,16 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
   to missing of the same kind, and numbers are compared as numbers, so `0 === -0`.
 
 Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
-`switch (x.kind) { case "a": return ...; }`, `return e;`, and `for (const x of xs) ...` with
-`break` and `continue`. Every path returns.
+`switch (x.kind) { case "a": return ...; }`, `return e;`, `for (const x of xs) ...` with
+`break` and `continue`, `let x: T = e;` with `x = e;` and `x += e;`,
+`try { ... } catch { ... }`, and `throw new Error(...)`. Every path returns or throws.
+
+A `let` is a name that is given new values: from `x = e;` on, `x` is the new value. One
+declared without a value, `let x: T;`, needs a type, and cannot be read until something
+gives it one. A loop or a `try` that changes it passes the change on. It may be read in
+an arrow function that an array method calls at once (`xs.map((y) => y + x)`), but
+not in one that could run later, and only the function it is declared in gives it new
+values.
 
 A `for ... of` loop goes through an array, a set, or a map's `keys()`, `values()` or pairs
 (`for (const [k, v] of m)`). It is read as a recursive function of its own, so it ends as
@@ -112,7 +124,46 @@ Once the function returns, nothing changes it, so `return keep(out)` may use it 
 `Iterable<T>` is read as what a loop or `[...x]` goes through: an array, a set or a map can be
 given for one. A law cannot hold for any `Iterable`, as a real one may never end.
 `while`, `do`, `for (let ...)` and `for ... in` are not read.
-A `const` cannot reuse a name that is already in scope.
+A `const` or a `let` cannot reuse a name that is already in scope.
+
+`throw` throws: `throw new Error(...)`, or another error of the language (`TypeError`,
+`RangeError`, ...), or any value. What is thrown is not kept, but what it is made of is
+worked out first. A law about a function that checks its arguments says where it holds:
+
+    export const between = (a: string, b: string): string => {
+      if (!isRank(a)) throw new Error(`Not a rank: ${a}`);
+      ...
+    };
+    export const above = law((a: string, b: string): boolean => !isRank(a) || !isRank(b) || between(a, b) > a);
+
+Some of JavaScript's own functions throw for some arguments: `decodeURIComponent`,
+`encodeURIComponent`, `decodeURI`, `encodeURI` and `new URL(text)`. They are opaque (see
+below), and may throw: a proof holds whatever they give, and wherever they throw. A
+function that calls one, or calls a function that does, may throw too, and a law that
+throws for some input is false there, as it does not return `true`. `||`, `&&`, `??`
+and `?:` only work out the side they take, so `decoded(s) === null || decoded(s) ===
+decodeURIComponent(s)` does not throw.
+
+`try { ... } catch { ... }` catches what the block throws. The block is read as a
+function of its own, as a loop is, so the function it is in needs a result type, and
+`break` and `continue` cannot leave it. What was thrown is not read: `catch (e)` is
+allowed only when `e` is not used, and `finally` is not read. In `catch`, a `let` that the
+block gives a new value has no known value: the block may have thrown before or after.
+
+    export const hostOf = (text: string): string | null => {
+      try {
+        const url = new URL(text);
+        return url.protocol === "https:" ? url.hostname : null;
+      } catch {
+        return null;
+      }
+    };
+
+A `URL` is read as its parts, each a string: `href`, `origin`, `protocol`, `username`,
+`password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash`, and `toString()`.
+It is not changed, compared with `===` or `eq`, nor the parameter of a law. JavaScript
+throws in other places too: when a string would be too long, or the stack runs out. A
+proof leaves those out, also inside a `try`.
 
 Taking data apart:
 
@@ -158,9 +209,9 @@ type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
 ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
-Not in the subset: `let`, assignment, loops other than `for ... of`, classes, `this`, `throw`, `async`,
+Not in the subset: `var`, assignment to anything but a `let`, loops other than `for ... of`, classes, `this`, `async`,
 methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
-other than `new Set` and `new Map`,
+other than `new Set`, `new Map` and `new URL`, what a `catch` caught, `finally`,
 `/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every
 global (`console`, `Date`, ...) except the part of `Math` listed below. The error says what to
 write instead.
@@ -183,6 +234,8 @@ Whether a string is empty is known without them: `s === ""`, `if (s)`, `s.length
   `/.../.test(s)`, where neither has a flag that makes one call depend on the last.
 - `${n}`, `String(n)` and `n.toFixed(2)` for numbers, `Number(s)`, `parseFloat(s)` and
   `parseInt(s, 10)`. `Number.isInteger` and the like are read exactly.
+- `decodeURIComponent`, `encodeURIComponent`, `decodeURI`, `encodeURI` and the parts of
+  `new URL(text)`, which may also throw.
 
 A function of your own can be opaque too, whatever it is written with. Say so next
 to the laws:
@@ -194,7 +247,8 @@ function, the error says whether it can be opaque, and what it needs first: to b
 or a result type. Every law that reaches one lists it
 under `axioms`, because the law rests on it being a function of its arguments that
 always returns and never throws. Nothing checks that, except that the function does not
-itself mention `throw`, `await`, `Date`, `Math.random` and the like. `--deny-axioms` refuses
+itself mention `throw`, `await`, `Date`, `Math.random` and the like, and is not read to
+call one that may throw. `--deny-axioms` refuses
 such laws. An axiom cannot be about an opaque function: give the law a premise.
 
 Counterexamples are looked for with what JavaScript's own functions really give. Where a

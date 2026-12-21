@@ -31,3 +31,15 @@ export const reserved = ([a, b, c]: readonly number[]): boolean =>
 
 export const reservedHigh = law((b: number, c: number): boolean => reserved([230, b, c]) && !reserved([100, b, c]));
 export const reservedHighProof = prove(reservedHigh, () => auto);
+
+// `c ? x : null` without a type is `null`, or what `x` is.
+export type Team = { readonly leadId: string | null; readonly members: ReadonlySet<string> };
+export const leadOf = (team: Team): string | null => {
+  const lead = team.leadId && team.members.has(team.leadId) ? team.leadId : null;
+  return lead;
+};
+export const leadIsMember = law((team: Team): boolean => {
+  const lead = leadOf(team);
+  return lead === null || team.members.has(lead);
+});
+export const leadIsMemberProof = prove(leadIsMember, () => auto);

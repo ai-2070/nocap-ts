@@ -11,13 +11,14 @@ import { explainResult, type ExplainInput } from "./diag/explain.ts";
 import { admit, checkLawProof, checkStatement, closureOf } from "./kernel/check.ts";
 import type { Proof, ProofResult } from "./kernel/proof.ts";
 import { show, showType, shortName } from "./kernel/show.ts";
-import { dataOf, isOpaque, refsOf, type LawDecl, type Program, type Type } from "./kernel/term.ts";
+import { dataOf, isOpaque, refsOf, type LawDecl, type Program, type Term, type Type } from "./kernel/term.ts";
 import { Reject, tooDeep } from "./syntax/ast.ts";
 import { elaborate, type LawSource, type ProofSource, type Resolutions } from "./syntax/elaborate.ts";
 import { parseModule } from "./syntax/parser.ts";
 import { elaborateProof } from "./syntax/proofs.ts";
 import { expand, unfinished } from "./auto.ts";
-import { refute, searchKey } from "./refute/refute.ts";
+import { evaluated, refute, searchKey } from "./refute/refute.ts";
+import { THROWN } from "./syntax/throws.ts";
 
 export type Status = "proved" | "refuted" | "open" | "unsupported" | "invalid-proof";
 
@@ -151,7 +152,20 @@ const datasOf = (prog: Program, law: LawDecl): ReadonlySet<string> => {
 
 /** The parameters that a law is written with, without those that stand for opaque functions. */
 const written = (law: LawDecl): LawDecl["params"] => law.params.filter((p) => !isOpaque(p.name));
-const statementText = (law: LawDecl): string => `(${written(law).map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(law.body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
+/** Does the statement throw for these values, rather than give `false`? Only said, never relied on. */
+const throwsFor = (prog: Program, law: LawDecl, values: readonly (readonly [string, Term])[]): boolean => {
+  const b = law.body;
+  if (b.k !== "match" || !b.arms.some((a) => a.tag === THROWN)) return false;
+  try {
+    const { value } = evaluated(prog, { fuel: 200_000 }, b.scrut, new Map(values));
+    return value.k === "ctor" && value.tag === THROWN;
+  } catch {
+    return false;
+  }
+};
+
+/** `body` is the statement as it is written, where that is not what is checked. */
+const statementText = (law: LawDecl, body: Term = law.body): string => `(${written(law).map((p) => `${p.name}: ${showType(p.type)}`).join(", ")}) => ${show(body, false, new Set(law.params.filter((p) => p.type.k === "num").map((p) => p.name)))}`;
 
 /**
  * `check`, for tools that check nearly the same files again. `known` holds keys
@@ -301,7 +315,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
       axiomInfo.set(law.name, { src, status: "unsupported" });
       continue;
     }
-    const info: AxiomInfo = { src, status: "assumed", statement: statementText(law), hash: hashes.statementHash(law) };
+    const info: AxiomInfo = { src, status: "assumed", statement: statementText(law, src.written), hash: hashes.statementHash(law) };
     axiomInfo.set(law.name, info);
     // Always searched: a false axiom that goes unnoticed would let laws count as proved.
     const found = refute(prog, law);
@@ -335,7 +349,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
       continue;
     }
 
-    const statement = statementText(law);
+    const statement = statementText(law, src.written);
     const models: Assumption[] = [...closureOf(E.prog, refsOf(law.body))]
       .filter((name) => E.models.has(name))
       .sort()
@@ -494,7 +508,7 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
         code: "R0001",
         title: `law \`${p.law}\` is false`,
         ...(p.decl.at ? { at: p.decl.at } : {}),
-        label: "the statement evaluates to `false` for the values below",
+        label: throwsFor(prog, p.decl, found.values) ? "the statement throws for the values below, so it does not return `true`" : "the statement evaluates to `false` for the values below",
         notes: [{ label: "statement", text: p.statement ?? "" }, ...values.map(([name, value]) => ({ label: name, text: value }))],
         help: ["no proof exists: fix the definitions the law mentions, or correct the law"],
       },

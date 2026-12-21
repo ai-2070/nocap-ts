@@ -47,11 +47,14 @@ When the request is as short as "add proof, nocap":
   `invalid-proof`, `unsupported` and `refuted` are all failures.
 - Put helper lemmas in the proofs file as their own `law` + `prove` pairs.
 - Do not rewrite code to fit the verifier before trying it: interfaces, `kind`
-  fields, `?.`, defaults, spread, array methods and `ReadonlySet`/`ReadonlyMap` of
-  strings or numbers are read as they are.
+  fields, `?.`, defaults, spread, array methods, `ReadonlySet`/`ReadonlyMap` of
+  strings or numbers, `for ... of` loops, `let`, `throw new Error(...)`, and `try { ... } catch { ... }`
+  around `new URL` or `decodeURIComponent` are read as they are.
 - Where a function that a law reaches cannot be read and its result does not matter to
   the law, `export const assumed = opaque(thatFunction);` next to the laws keeps it out of the
   way. Say that you did: the law then rests on it being pure and never throwing.
+- A law that throws for some input is false there. Where a function may throw, the
+  law says where it does not: `decoded(s) === null || ...`.
 - Do not use `any`, mutation or globals in code that laws mention;
   the diagnostic for each says what to write instead.
 - Do not add an `axiom(...)` to get a law through. An axiom is a statement

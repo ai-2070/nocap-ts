@@ -19,11 +19,8 @@ test("everything that keeps a function out is reported at once", () => {
   return xs.trim() as any;
 }`),
   ).toEqual([
-    "3: `let` is outside the verifiable subset",
-    "4: assignment is outside the verifiable subset",
+    "4: a `for ... of` loop is read over arrays, sets and maps",
     "5: `==` is outside the verifiable subset",
-    "5: `throw` is outside the verifiable subset",
-    "5: `new` is outside the verifiable subset",
     "6: `any` is outside the verifiable subset",
   ]);
 });
@@ -36,7 +33,7 @@ test("an arrow function with a parameter that is not accepted says which, not `e
 
 test("the search for problems uses the words of the reader, and is quiet about good code", () => {
   const bodies = [
-    "let y = x; return y;", "var y = x; return y;", "for (;;) {}", "while (true) {}", "throw x;", "try { return x; } finally {}", "return await x;", "return new F(x);", "return this;",
+    "let [y] = [x]; return y;", "var y = x; return y;", "for (;;) {}", "while (true) {}", "throw new Foo(x);", "try { return x; } finally {}", "return await x;", "return new F(x);", "return this;",
     "return typeof x;", "return /x/;", "x = y; return x;", "return x == x ? x : x;", "return x++;", "return ((y: string): string => y)(...x);",
   ];
   for (const body of bodies) {

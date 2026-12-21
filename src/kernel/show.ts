@@ -32,6 +32,9 @@ export const showType = (t: Type): string => {
       if (t.name === SET || t.name === MAP) return `Readonly${t.name.slice(1)}<${t.args.map(showType).join(", ")}>`;
       if (isTupleName(t.name)) return `readonly [${t.args.map(showType).join(", ")}]`;
       if (t.name === ITERABLE) return `Iterable<${t.args.map(showType).join(", ")}>`;
+      if (t.name === "?URL") return "URL";
+      // What a function that may throw gives.
+      if (t.name === "?Throws") return `${showType(t.args[0] ?? { k: "never" })}, or a throw`;
       if (t.name === MISSING.null || t.name === MISSING.undefined) {
         const inner = t.args[0] ? showType(t.args[0]) : "never";
         return `${t.args[0]?.k === "fn" ? `(${inner})` : inner} | ${t.name.slice(1)}`;
@@ -126,6 +129,8 @@ export const show = (term: Term, ts = false, numbers: ReadonlySet<string> = new 
         if (isLiteralTag(t.tag)) return t.tag;
         if (t.tag === MISSING.null || t.tag === MISSING.undefined) return t.tag.slice(1);
         if (isTupleName(t.tag)) return `[${t.fields.map(([, f]) => go(f, P.Cond)).join(", ")}]`;
+        if (t.tag === "?Thrown" && t.fields.length === 0) return "thrown";
+        if (t.tag === "?Ok" && t.fields.length === 1) return `ok(${go(t.fields[0]![1], P.Cond)})`;
         if (t.tag === ITERABLE && t.fields.length === 1) return go(t.fields[0]![1], min);
         if (t.tag === SET && t.fields.length === 1) {
           const items = t.fields[0]![1];
