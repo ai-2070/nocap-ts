@@ -1768,7 +1768,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (!missingOf(other, sc)) return no();
       let type = typeAt(subject, sc) ?? typeOfExpr(subject, sc);
       if (!type) return no();
-      if (!isMaybe(type)) return reject("S0116", e.at, "this is never `null` or `undefined`", "its type includes neither");
+      if (!isMaybe(type)) {
+        // A test on the way here has ruled both out: the answer is known.
+        const path = place(subject, sc);
+        if (path !== null && sc.get(path)?.gone?.length) return { k: "bool", v: e.op !== "==", at: e.at };
+        return reject("S0116", e.at, "this is never `null` or `undefined`", "its type includes neither");
+      }
       const tests: Expr[] = [];
       for (; isMaybe(type); type = type.args[0]!) tests.push({ k: "binary", op: "===", l: subject, r: { k: "id", name: plainTag(type.name), at: other.at }, at: e.at, opAt: e.opAt });
       const any = tests.reduce((l, r): Expr => ({ k: "binary", op: "||", l, r, at: e.at, opAt: e.opAt }));
@@ -2671,7 +2676,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
               const l = expr(e.l, sc);
               const type = typeOf(l, sc);
               // A field or an element may be there for certain only because of a test above. Then the other side is not used.
-              if (type && !isMaybe(type) && e.l.k !== "id") return want ? expr(e.l, sc, want) : l;
+              // So may a name, once a test has ruled out what it could be missing as.
+              const ruledOut = e.l.k === "id" && (sc.get(e.l.name)?.gone?.length ?? 0) > 0;
+              if (type && !isMaybe(type) && (e.l.k !== "id" || ruledOut)) return want ? expr(e.l, sc, want) : l;
               if (!isMaybe(type)) return reject("S0116", e.l.at, type ? "this is never `null` or `undefined`" : "the type of this value is not known here", type ? "so what follows `??` is never used" : "`??` needs to know what may be missing");
               // Both `null` and `undefined` give the right side.
               const inner = isMaybe(type.args[0]) ? type.args[0] : undefined;
