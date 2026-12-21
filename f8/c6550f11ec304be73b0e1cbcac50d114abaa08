@@ -1,0 +1,23 @@
+docs/RELEASE_STEPS.md
+  s_76e9218a6ba5d3::t_cf47f116b5a47f 1-146
+AGENTS.md
+  s_76e9218a6ba5d3::t_6a3f03ca33817e 116-117
+README.md
+  s_76e9218a6ba5d3::t_b7868fc9185d2c 240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f8c6550f11ec304be73b0e1cbcac50d114abaa08",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
