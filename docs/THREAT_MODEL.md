@@ -121,7 +121,8 @@ the same answer every time, on the engine, and on the types saying all a value c
 - **An axiom is trusted by whoever accepts the report.** Nothing checks it
   beyond a search for a counterexample, on small values and the literals in the
   code, which finds only some false axioms. A false axiom makes every law provable. Every law that rests
-  on an axiom lists it; `--deny-axioms` refuses them all.
+  on an axiom lists it; `--deny-axioms` refuses them all. `--allow-opaque` lets named
+  opaque functions through it, never an axiom.
 - **Numbers are computed by the host.** The kernel evaluates number arithmetic
   and the admitted `Math` functions by calling JavaScript's own, on the
   assumption that the language fixes their results exactly. That was checked

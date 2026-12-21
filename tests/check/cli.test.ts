@@ -28,6 +28,9 @@ test("usage errors exit 2; guide and version print", async () => {
   expect((await run("check", "no-such-file.ts")).code).toBe(2);
   expect((await run("check", "scripts")).err).toBe("nocap-ts: no files called laws.ts, proofs.ts, *.laws.ts or *.proofs.ts in scripts\n");
   expect((await run("check", "--text", "--json")).code).toBe(2);
+  // Without `--deny-axioms` every opaque function is allowed already; without names it allows nothing.
+  expect((await run("check", "--allow-opaque", "f")).code).toBe(2);
+  expect((await run("check", "--deny-axioms", "--allow-opaque")).code).toBe(2);
   expect((await run("frobnicate")).code).toBe(2);
   expect((await run("guide")).out).toStartWith("# nocap-ts guide");
   const [name, calculus] = (await run("version")).out.split("\n");

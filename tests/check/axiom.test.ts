@@ -28,6 +28,13 @@ test("the text report shows what is assumed and counts it apart", () => {
   expect(lines.at(-1)).toStartWith("ok: 3 proved, 2 of them under assumptions; 1 file read (calculus");
 });
 
+test("--allow-opaque does not let an axiom through, also by its name", () => {
+  const r = check(project(), { denyAxioms: true, allowOpaque: ["addZero"] });
+  expect(r.ok).toBe(false);
+  expect(by(r).addZeroTwice!.diagnostics[0]!.code).toBe("A0001");
+  expect(r.diagnostics.map((d) => d.code)).toContain("A0005");
+});
+
 test("--deny-axioms makes any use of an axiom an error", () => {
   const r = check(project(), { denyAxioms: true });
   expect(r.ok).toBe(false);
