@@ -185,6 +185,14 @@ booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `lengt
 ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
+`nocap-ts/prelude/filter.ts` has laws about `filter` and `includes` on arrays of strings,
+proved already, so that a proof can cite one instead of doing the induction itself:
+
+    import * as filter from "nocap-ts/prelude/filter.ts";
+    // filter.filteredPassed(xs, keep, x): implies(xs.filter(keep).includes(x), keep(x))
+    // filter.passedKept(xs, keep, x):     implies(xs.includes(x) && keep(x), xs.filter(keep).includes(x))
+    // filter.filteredFrom(xs, keep, x):   implies(xs.filter(keep).includes(x), xs.includes(x))
+    have(implies(tools.filter(allowed).includes(t), allowed(t)), rewrite(filter.filteredPassed(tools, allowed, t), refl), () => auto)
 
 Tuples: `readonly [A, B]`, also with names, `readonly [key: string, value: number]`.
 `t[0]`, `t.length`, `[a, b]` where a tuple is expected, and `const [a, b] = t`. Taking apart
