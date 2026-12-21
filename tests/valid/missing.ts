@@ -43,3 +43,18 @@ export const leadIsMember = law((team: Team): boolean => {
   return lead === null || team.members.has(lead);
 });
 export const leadIsMemberProof = prove(leadIsMember, () => auto);
+
+// After `if (a && x === undefined) return`, `x` is there where `a` held, and may not be where
+// it did not. `??` and `== null` are read on both ways.
+export const labelOf = (strict: boolean, x: string | undefined): string => {
+  if (strict && x === undefined) return "none";
+  return x ?? "missing";
+};
+export const looseLabel = (strict: boolean, x: string | null): string => {
+  if (strict && x == null) return "none";
+  return x == null ? "missing" : x;
+};
+export const guarded = law((strict: boolean, x: string | undefined, y: string | null): boolean =>
+  labelOf(strict, x) === (x === undefined ? (strict ? "none" : "missing") : x) &&
+  looseLabel(strict, y) === (y === null ? (strict ? "none" : "missing") : y));
+export const guardedProof = prove(guarded, () => auto);
