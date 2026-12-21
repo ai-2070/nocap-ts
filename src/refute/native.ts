@@ -3,6 +3,7 @@
 // a law about `trim` is only false if it is false for the real one.
 
 import { CONS, MISSING, NIL, isOpaque, type Term } from "../kernel/term.ts";
+import { OK, THROWN, URL_PARTS, URL_TYPE } from "../syntax/throws.ts";
 
 const str = (v: string): Term => ({ k: "str", v });
 const num = (v: number): Term => ({ k: "num", v });
@@ -26,6 +27,21 @@ export const native = (name: string, args: readonly Term[]): Term | null => {
     values.push(a.v);
   }
   const [first, ...rest] = values;
+  // Those that may throw give `?Ok` or `?Thrown`.
+  const URI: Readonly<Record<string, (s: string) => string>> = { "=decodeURIComponent": decodeURIComponent, "=encodeURIComponent": encodeURIComponent, "=decodeURI": decodeURI, "=encodeURI": encodeURI };
+  if (Object.hasOwn(URI, name) || name === "=URL" || name === "=URL#2") {
+    let made: Term;
+    try {
+      if (Object.hasOwn(URI, name)) made = str(URI[name]!(first as string));
+      else {
+        const url = name === "=URL" ? new URL(first as string) : new URL(first as string, rest[0] as string);
+        made = { k: "ctor", tag: URL_TYPE, fields: URL_PARTS.map((p) => [`'${p}`, str(url[p])] as const) };
+      }
+    } catch {
+      return { k: "ctor", tag: THROWN, fields: [] };
+    }
+    return { k: "ctor", tag: OK, fields: [["value", made]] };
+  }
   try {
     if (name === "<") return bool((first as string) < (rest[0] as string));
     if (name === "=String" || name === "=String<bigint>") return str(String(first));

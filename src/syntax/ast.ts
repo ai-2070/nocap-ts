@@ -74,12 +74,18 @@ export type Expr =
   | { readonly k: "index"; readonly obj: Expr; readonly index: Expr; readonly at: Span }
   | { readonly k: "object"; readonly props: readonly { readonly name: string; readonly value: Expr; /** `...value`, without a name */ readonly spread?: boolean; readonly at: Span }[]; readonly at: Span }
   | { readonly k: "array"; readonly items: readonly { readonly spread: boolean; readonly e: Expr }[]; readonly at: Span }
-  /** `new Set(...)` and `new Map(...)`, the only `new` that is read: what they hold is a value. */
-  | { readonly k: "new"; readonly name: "Set" | "Map"; readonly targs: readonly TypeExpr[]; readonly args: readonly Expr[]; readonly at: Span }
+  /** `new Set(...)` and `new Map(...)`, whose contents are a value, and `new URL(...)`, read as its parts. */
+  | { readonly k: "new"; readonly name: "Set" | "Map" | "URL"; readonly targs: readonly TypeExpr[]; readonly args: readonly Expr[]; readonly at: Span }
   | { readonly k: "arrow"; readonly tparams: readonly string[]; readonly params: readonly ParamExpr[]; readonly ret?: TypeExpr; readonly body: Expr | readonly Stmt[]; readonly at: Span };
 
 export type Stmt =
   | { readonly k: "const"; readonly name: string; readonly type?: TypeExpr; readonly init: Expr; readonly at: Span }
+  /** `let x: T = init;`, or without a value yet: `let x: T;`. */
+  | { readonly k: "let"; readonly name: string; readonly type?: TypeExpr; readonly init?: Expr; readonly at: Span }
+  /** `x = value;` for a `let` of this function. */
+  | { readonly k: "assign"; readonly target: string; readonly value: Expr; readonly at: Span }
+  /** `try { ... } catch { ... }`. What was thrown is not looked at. */
+  | { readonly k: "try"; readonly body: readonly Stmt[]; readonly handler: readonly Stmt[]; readonly at: Span }
   /** `for (const x of xs) ...`, or with a pattern: `for (const [k, v] of pairs)`. */
   | { readonly k: "for"; readonly name: string; readonly pattern?: readonly PatternField[]; readonly of: Expr; readonly body: readonly Stmt[]; readonly at: Span }
   | { readonly k: "break" | "continue"; readonly at: Span }

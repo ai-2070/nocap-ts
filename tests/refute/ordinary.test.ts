@@ -8,6 +8,7 @@ import { admit } from "../../src/kernel/check.ts";
 import { show } from "../../src/kernel/show.ts";
 import { CONS, MAP, NIL, SET, caseOf, isLiteralTag, isTupleName, isOpaque, isSome, type Term } from "../../src/kernel/term.ts";
 import { canonical } from "../../src/refute/canonical.ts";
+import { OK, THROWN } from "../../src/syntax/throws.ts";
 import { evaluated, valuesOf } from "../../src/refute/refute.ts";
 import { elaborate } from "../../src/syntax/elaborate.ts";
 import { parseModule } from "../../src/syntax/parser.ts";
@@ -65,10 +66,10 @@ const path = (vs: readonly V[]): V => {
   }
   return v;
 };
-const lits = ['"a"', '"b"', '"c"', '""', '"box"', '"d"'];
+const lits = ['"a"', '"b"', '"c"', '""', '"box"', '"d"', '"%"', '"http://x/"'];
 const test1 = (d: number, vs: readonly V[]): string => {
   const p = path(vs);
-  switch (d > 0 && ri(3) === 0 ? 10 + ri(6) : ri(d <= 0 ? 7 : 18)) {
+  switch (d > 0 && ri(3) === 0 ? 10 + ri(6) : ri(d <= 0 ? 7 : 19)) {
     case 0: return p.n;
     case 1: return `!${p.n}`;
     case 2: return `${p.n} ${pick(["===", "!=="])} ${pick(lits)}`;
@@ -83,10 +84,11 @@ const test1 = (d: number, vs: readonly V[]): string => {
     case 11: return `${val(d - 1, "string[]", vs)}.${pick(["some", "every"])}((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`;
     case 12: return `eq(${val(d - 1, p.t, vs)}, ${p.n})`;
     case 14: return `${val(d - 1, "string", vs)} ${pick(["<", ">", "<=", ">="])} ${val(d - 1, "string", vs)}`;
-    case 15: return pick([`/^[a-c]x?/.test(${val(d - 1, "string", vs)})`, `WORD.test(${val(d - 1, "string", vs)})`, `${val(d - 1, "string", vs)}.${pick(["startsWith", "endsWith", "includes"])}(${pick(lits)})`, `Number.${pick(["isInteger", "isFinite", "isNaN", "isSafeInteger"])}(${val(d - 1, "number", vs)})`]);
-    case 17: {
+    case 15: return pick([`/^[a-c]x?/.test(${val(d - 1, "string", vs)})`, `WORD.test(${val(d - 1, "string", vs)})`, `${val(d - 1, "string", vs)}.${pick(["startsWith", "endsWith", "includes"])}(${pick(lits)})`, `${val(d - 1, "string", vs)}.startsWith(${val(d - 1, "string", vs)})`, `Number.${pick(["isInteger", "isFinite", "isNaN", "isSafeInteger"])}(${val(d - 1, "number", vs)})`]);
+    case 17:
+    case 18: {
       const maybe = vs.filter((v) => v.t === "number | undefined" && !v.n.includes("?."));
-      return maybe.length ? `${pick(maybe).n}! ${pick(["<", ">=", ">", "<="])} ${val(d - 1, "number", vs)}` : `${val(d - 1, "number | undefined", vs)} ${pick(["===", "!=="])} ${val(d - 1, "number | undefined", vs)}`;
+      return maybe.length ? `${pick(maybe).n}! ${pick(["<", ">=", ">", "<=", ">", "<"])} ${val(d - 1, "number", vs)}` : `${val(d - 1, "number | undefined", vs)} ${pick(["===", "!=="])} ${val(d - 1, "number | undefined", vs)}`;
     }
     case 16: return pick([`${val(d - 1, "ReadonlySet<string>", vs)}.has(${val(d - 1, "string", vs)})`, `${val(d - 1, "ReadonlyMap<string, number>", vs)}.has(${val(d - 1, "string", vs)})`, `NUMS.has(${val(d - 1, "number", vs)})`, `new Set([${val(d - 1, "number", vs)}, ${val(d - 1, "number", vs)}]).has(${val(d - 1, "number", vs)})`, `eq(${val(d - 1, "ReadonlySet<string>", vs)}, ${val(d - 1, "ReadonlySet<string>", vs)})`]);
     case 13: return `${val(d - 1, "User[]", vs)}.some(({ role, nick = "z" }) => ${test1(d - 1, [...vs.filter((v) => v.n !== "role" && v.n !== "nick"), { n: "role", t: "Role" }, { n: "nick", t: "string" }])})`;
@@ -112,11 +114,11 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
   const go = (u: string): string => val(d - 1, u, vs);
   switch (b) {
     case "Role": return pick(['"a"', '"b"', '"c"', '("b" as const)', "ROLES[0]"]);
-    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? pick([`${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}.length`]) : "8", d > 0 ? pick([`${go("ReadonlySet<string>")}.size`, `${go("ReadonlyMap<string, number>")}.size`, `(${go("ReadonlyMap<string, number>")}.get(${go("string")}) ?? ${go("number")})`, `[...${go("ReadonlyMap<string, number>")}.values()].length`]) : "6", d > 0 ? pick([`${go("string")}.length`, `${go("string")}.indexOf("b")`, `Number(${go("string")})`, `parseInt(${go("string")}, 10)`]) : "7", d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
+    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? `${go("readonly [string, number]")}[1]` : "9", d > 0 ? pick([`${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}.length`]) : "8", d > 0 ? pick([`${go("ReadonlySet<string>")}.size`, `${go("ReadonlyMap<string, number>")}.size`, `(${go("ReadonlyMap<string, number>")}.get(${go("string")}) ?? ${go("number")})`, `[...${go("ReadonlyMap<string, number>")}.values()].length`]) : "6", d > 0 ? pick([`${go("string")}.length`, `${go("string")}.indexOf("b")`, `Number(${go("string")})`, `parseInt(${go("string")}, 10)`]) : "7", d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
     case "boolean": return d > 0 ? pick([test1(d - 1, vs), "true", "false"]) : "true";
     case "string":
       if (d <= 0) return pick(lits);
-      return pick([pick(lits), `${go("readonly [string, number]")}[0]`, `("a" as Role)`, `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean", "number", "number | null"]))})`, `${go("string")}.${pick(["trim()", "toUpperCase()", "slice(1)", "slice(-1)", "slice(0, 2)", "replace(\"a\", \"$&!\")", "replace(/[ab]/g, \"-\")", "padStart(3, \"0\")", "charAt(0)"])}`, `\`n\${${go("number")}}\``, `(${go("number")}).toFixed(1)`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`]);
+      return pick([pick(lits), `${go("readonly [string, number]")}[0]`, `("a" as Role)`, `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean", "number", "number | null"]))})`, `${go("string")}.${pick(["trim()", "toUpperCase()", "slice(1)", "slice(-1)", "slice(0, 2)", "replace(\"a\", \"$&!\")", "replace(/[ab]/g, \"-\")", "padStart(3, \"0\")", "charAt(0)"])}`, `\`n\${${go("number")}}\``, `(${go("number")}).toFixed(1)`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`, ri(3) ? pick(lits) : pick([`${pick(["decodeURIComponent", "encodeURIComponent"])}(${go("string")})`, `new URL(${go("string")}).${pick(["hostname", "pathname", "href", "protocol"])}`])]);
     case "string[]":
       if (d <= 0) return pick(["[]", '["a"]', '["", "b"]']);
       return pick([`[...${go("ReadonlySet<string>")}]`, `[...${go("ReadonlyMap<string, number>")}.keys()]`, `[${go("string")}, ...${go("string[]")}]`, `[...${go("string[]")}, ${go("string")}]`, `${go("string[]")}.map((s) => ${val(d - 1, "string", [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.filter((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("User[]")}.map((u) => ${val(d - 1, "string", [...vs, { n: "u", t: "User" }])})`, `${go("string[]")}.concat(${go("string[]")})`, `${go("string[]")}.slice(1)`, `${go("string")}.split(${pick(['"a"', '""', "/x|b/"])})`, `${go("string[]")}.flatMap((s) => [s, ${go("string")}])`]);
@@ -143,7 +145,7 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
 let names = 0;
 const stmt = (d: number, t: string, vs: readonly V[]): string => {
   const p = path(vs);
-  switch (ri(d <= 0 ? 1 : 10)) {
+  switch (ri(d <= 0 ? 1 : 12)) {
     case 1: return `if (${test1(1, vs)}) { ${stmt(d - 1, t, vs)} } ${stmt(d - 1, t, vs)}`;
     case 2: return `if (${test1(1, vs)}) return ${val(1, t, vs)}; ${stmt(d - 1, t, vs)}`;
     case 3: {
@@ -186,13 +188,32 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
       const s = shapes.length ? `${pick(shapes).n}.kind` : p.n;
       return `switch (${s}) { case ${shapes.length ? '"box"' : pick(lits)}: ${stmt(d - 1, t, vs)} ${ri(2) && shapes.length ? `case "dot":` : "default:"} ${stmt(d - 1, t, vs)} }`;
     }
+    case 10: {
+      // A `let` that a `try` may give a value, and a `catch` another.
+      const n = `k${names++}`;
+      if (ri(4) === 0) return `try { return ${val(1, t, vs)}; } catch { ${stmt(d - 1, t, vs)} }`;
+      const into = pick([`${n} = ${val(0, "string", vs)};`, `${n} = decodeURIComponent(${val(0, "string", vs)});`, `${n} += new URL(${val(0, "string", vs)}).hostname;`]);
+      const out = pick([`${n} = ${pick(lits)};`, `return ${val(0, t, vs)};`]);
+      return `let ${n}${ri(2) ? ": string" : ""} = ${pick(lits)}; try { ${into} ${ri(3) ? "" : `if (${n} === ${pick(lits)}) return ${val(0, t, vs)};`} } catch { ${out} } ${stmt(d - 1, t, [...vs, { n, t: "string" }])}`;
+    }
+    case 11: {
+      // A `let` that a loop changes.
+      const [n, x] = [`k${names++}`, `k${names++}`];
+      const inner = [...vs, { n: x, t: "string" }, { n, t: "number" }];
+      const body = pick([`${n} += ${x}.length;`, `if (${x} === ${pick(lits)}) ${n} = ${val(0, "number", inner)};`, `${n} = ${n} + 1; if (${x} === ${pick(lits)}) break;`, `try { ${n} += decodeURIComponent(${x}).length; } catch { continue; }`]);
+      return `let ${n} = ${pick(["0", "1", "-0"])}; for (const ${x} of ${pick(['["a", "%", "b"]', "[]", '["%41", ""]', ...vs.filter((v) => v.t === "string[]").map((v) => v.n)])}) { ${body} } ${stmt(d - 1, t, [...vs, { n, t: "number" }])}`;
+    }
     default: return `return ${val(2, t, vs)};`;
   }
 };
+/** What a function comes to that throws: never a value. */
+const THREW = Symbol("threw");
 
 const toJs = (t: Term): unknown => {
   if (t.k === "int" || t.k === "bool" || t.k === "str" || t.k === "num") return t.v;
   if (t.k !== "ctor") throw new Error(`not a value: ${show(t)}`);
+  if (t.tag === OK) return toJs(t.fields[0]![1]);
+  if (t.tag === THROWN) return THREW;
   if (isLiteralTag(t.tag)) return JSON.parse(t.tag);
   if (t.tag === "?null") return null;
   if (t.tag === "?undefined") return undefined;
@@ -214,7 +235,7 @@ const thin = (x: unknown): unknown =>
 
 const strip = new Bun.Transpiler({ loader: "ts", deadCodeElimination: false, inline: false });
 
-const SEEDS = (process.env["ORDINARY_SEEDS"] ?? "1,2,3,4,5,6,7,8,9,10,11,12").split(",").map(Number);
+const SEEDS = (process.env["ORDINARY_SEEDS"] ?? "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16").split(",").map(Number);
 
 test("what is accepted of ordinary TypeScript computes what Bun computes", () => {
   let kept = 0;
@@ -229,7 +250,9 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
         const last = ri(4);
         const head = ps.map((p, j) => (j < ps.length - 1 || last > 1 ? `${p.n}: ${p.t}` : last === 0 && !p.t.includes("undefined") ? `${p.n}?: ${p.t}` : `${p.n}: ${p.t} = ${val(1, p.t, ps.slice(0, j).length ? ps.slice(0, j) : [{ n: "ROLES", t: "string[]" }])}`)).join(", ");
         const scope = ps.map((p, j) => (j === ps.length - 1 && last === 0 && !p.t.includes("undefined") ? { n: p.n, t: `${p.t} | undefined` } : p));
-        return { name: `f${i}`, src: `export const f${i} = (${head})${ri(5) ? `: ${t}` : ""} => { ${stmt(3, t, scope)} };` };
+        const body = stmt(3, t, scope);
+        // A loop or a `try` is read as a function of its own, which needs the result type.
+        return { name: `f${i}`, src: `export const f${i} = (${head})${ri(5) || /try \{|for \(const/.test(body) ? `: ${t}` : ""} => { ${body} };` };
       });
       const { prog } = admit(elaborate([parseModule("m.ts", HEAD + fns.map((f) => f.src).join("\n"))]).prog);
       const good = fns.filter((f) => prog.defs.has(`m.ts:${f.name}`));
@@ -237,7 +260,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += "]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));
@@ -249,9 +272,15 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
           const args = made as Term[];
           const core = toJs(evaluated(prog, { fuel: 400_000 }, { k: "app", fn: { k: "ref", name: def.name }, args: [...args, ...opaque] }, new Map()).value);
           const given = args.map((a) => thin(toJs(a)));
-          const real = mod[f.name]!(...given);
-          const text = (x: unknown): string => JSON.stringify(x, (_, v: unknown) => (v instanceof Set ? { set: [...v] } : v instanceof Map ? { map: [...v] } : v));
-          if (typeof core !== typeof real || !eq(core, real)) throw new Error(`${f.src}\nfor ${text(given)}: core gives ${text(core)}, Bun gives ${text(real)}`);
+          let real: unknown;
+          try {
+            real = mod[f.name]!(...given);
+          } catch {
+            real = THREW;
+          }
+          const text = (x: unknown): string => JSON.stringify(x, (_, v: unknown) => (v instanceof Set ? { set: [...v] } : v instanceof Map ? { map: [...v] } : v === THREW ? "(threw)" : v));
+          const same = core === THREW || real === THREW ? core === real : typeof core === typeof real && eq(core, real);
+          if (!same) throw new Error(`${f.src}\nfor ${text(given)}: core gives ${text(core)}, Bun gives ${text(real)}`);
         }
       }
     }

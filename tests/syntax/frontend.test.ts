@@ -38,7 +38,10 @@ test("the gate names what is outside the subset", () => {
   const cases: [string, string][] = [
     ["export const f = (x: bigint): bigint => x + 1n;", "ok"],
     ["export const f = (x: number): number => x + 1;", "ok"],
-    ["export const f = (x: bigint): bigint => { let y = x; y += 1n; return y; };", "S0101"],
+    // A `let` is read, and so is a new value for it; `var` reaches out of its block.
+    ["export const f = (x: bigint): bigint => { let y = x; y += 1n; return y; };", "ok"],
+    ["export const f = (x: bigint): bigint => { var y = x; return y; };", "S0101"],
+    ["export const f = (x: bigint): bigint => { x = 1n; return x; };", "S0102"],
     // An array that the function makes can be filled in; one that it is given cannot: the caller would see the change.
     ["export const f = (xs: readonly bigint[]): readonly bigint[] => { const out: bigint[] = []; out.push(1n); return out; };", "ok"],
     ["export const f = (xs: bigint[]): bigint => { xs.push(1n); return 1n; };", "S0104"],

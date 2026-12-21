@@ -29,13 +29,12 @@ type Found = readonly [code: string, title: string, label?: string, help?: strin
 
 const OUTSIDE = "is outside the verifiable subset";
 const WORDS: Readonly<Record<string, Found>> = {
-  let: ["S0101", `\`let\` ${OUTSIDE}`, "a mutable binding can change after it is named", "use `const`; to accumulate a result, recurse with it as a parameter"],
-  var: ["S0101", `\`var\` ${OUTSIDE}`, "a mutable binding can change after it is named", "use `const`; to accumulate a result, recurse with it as a parameter"],
+  var: ["S0101", `\`var\` ${OUTSIDE}`, "it reaches out of the block it is declared in", "use `const`, or `let` for a name that is given new values"],
   for: ["S0103", "`for` loops are outside the verifiable subset", "a loop needs state that changes", "write the loop as a recursive function over a tagged union or an array"],
   while: ["S0103", "`while` loops are outside the verifiable subset", "a loop needs state that changes", "write the loop as a recursive function over a tagged union or an array"],
   do: ["S0103", "`do` loops are outside the verifiable subset", "a loop needs state that changes", "write the loop as a recursive function over a tagged union or an array"],
   throw: ["S0106", `\`throw\` ${OUTSIDE}`, "verified functions return a value for every input", 'return a tagged union such as `{ tag: "err", message }` instead of throwing'],
-  try: ["S0106", `\`try\` ${OUTSIDE}`, "verified functions return a value for every input", 'return a tagged union such as `{ tag: "err", message }` instead of throwing'],
+  finally: ["S0106", `\`finally\` ${OUTSIDE}`, "it runs on every way out of the block, which is not read", "put what it does after the `try`, or in both blocks"],
   await: ["S0107", `\`await\` ${OUTSIDE}`, PURE, "keep asynchronous code outside the functions that laws mention"],
   yield: ["S0107", `\`yield\` ${OUTSIDE}`, PURE, "keep asynchronous code outside the functions that laws mention"],
   async: ["S0107", "`async` functions are outside the verifiable subset", PURE, "keep asynchronous code outside the functions that laws mention"],
@@ -95,6 +94,16 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     return is(j, "===", "!==");
   };
 
+  // A `let` can be given new values, and nothing else can.
+  const lets = new Set(toks.flatMap((t, i) => (t.kind === "id" && t.text === "let" && tok(i + 1)?.kind === "id" ? [tok(i + 1)!.text] : [])));
+  const assigned = (i: number): void => {
+    const target = tok(i - 1);
+    const whole = target?.kind === "id" && !is(i - 2, ".", "?.", "]");
+    if (whole && lets.has(target.text)) return;
+    if (whole) add(i - 1, ["S0102", `\`${target.text}\` cannot be given a new value`, "only a `let` of this function can", `declare it with \`let\``]);
+    else add(i, ["S0102", "assignment is outside the verifiable subset", NO_STATE, "bind a new name with `const`, or return a new value"]);
+  };
+
   toks.forEach((t, i) => {
     const field = is(i - 1, ".", "?.");
     const key = is(i + 1, ":") && (is(i - 1, "{", ",", ";", "readonly") || (t.nl && is(inside[i]!, "{")));
@@ -103,11 +112,12 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     if (t.kind === "id" && field && is(i + 1, "(") && Object.hasOwn(METHODS, t.text)) add(i, ["S0110", `the method \`${t.text}\` is outside the verifiable subset`, "methods are not defined in the calculus", METHODS[t.text]]);
     if (t.kind === "id" && !field && !key) {
       // `as const` and `as readonly T[]` are read.
-      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && is(i + 1, "Set", "Map")) && !(t.text === "for" && is(i + 1, "(") && is(i + 2, "const")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
+      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && is(i + 1, "Set", "Map", "URL")) && !(t.text === "for" && is(i + 1, "(") && is(i + 2, "const")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
       if (["==", "!="].some((op) => is(i + 1, op)) && !is(i + 2, "null", "undefined")) add(i + 1, ["S0114", `\`${tok(i + 1)!.text}\` ${OUTSIDE}`, "loose equality converts its operands", `use \`${tok(i + 1)!.text}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
       if ((t.text === "any" || t.text === "unknown") && is(i - 1, ":", "<", "|", "=>", "readonly")) add(i, WORDS[t.text]!);
       if (EFFECTS.has(t.text)) add(i, ["S0111", `\`${t.text}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", "do input and output outside the functions that laws mention, and pass the data in as arguments"]);
       if (t.text === "Math" && is(i + 1, ".") && is(i + 2, "random")) add(i, ["S0111", "`Math.random` has effects, which are outside the verifiable subset", "verified functions depend only on their arguments", "pass the random value in as an argument"]);
+      if (t.text === "let" && is(i + 1, "{", "[")) add(i, ["S0101", "`let` with a pattern is outside the verifiable subset", "each name that changes is declared on its own", "write `let x: T = ...;`, or `const` for the names that do not change"]);
       if (t.text === "class") add(i, ["S0105", "classes are outside the verifiable subset", undefined, "model the data as a tagged union and the methods as functions over it"]);
       if (t.text === "function" && inside[i]! >= 0) add(i, ["S0127", "nested functions written with `function` are outside the verifiable subset", undefined, "use an arrow function: `(x: T): R => ...`"]);
     }
@@ -117,14 +127,17 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     if (t.kind !== "punct") return;
     const params = inside[i]! >= 0 && holdsParams(inside[i]!);
     if (Object.hasOwn(PUNCTUATION, t.text)) add(i, PUNCTUATION[t.text]!);
-    else if (ASSIGNS.has(t.text)) add(i, ["S0102", "assignment is outside the verifiable subset", NO_STATE, "bind a new name with `const`, or return a new value"]);
+    else if (ASSIGNS.has(t.text)) assigned(i);
     else if (t.text === "..." && params) add(i, ["S0128", "rest parameters are outside the verifiable subset", "every parameter is named and typed"]);
     else if (t.text === "=") {
-      if (!params && inside[i]! >= 0) {
+      // `const [a = 1] = ...` and `{ a = 1 }` in a pattern: a default, not an assignment.
+      const bracket = inside[i]!;
+      const inPattern = bracket >= 0 && (is(bracket, "[") || (is(bracket, "{") && is(bracket - 1, "const", "let", "(", ","))) && tok(i - 1)?.kind === "id" && is(i - 2, "[", ",", "{");
+      if (!params && !inPattern && inside[i]! >= 0) {
         // Back to where the statement starts: one that declares something is no assignment.
         let j = i;
         while (j - 1 > inside[i]! && !(inside[j - 1] === inside[i] && is(j - 1, ";", "}")) && !(tok(j)!.nl && inside[j] === inside[i])) j--;
-        if (!is(j, "const", "let", "var", "type")) add(i, ["S0102", "assignment is outside the verifiable subset", NO_STATE, "bind a new name with `const`, or return a new value"]);
+        if (!is(j, "const", "let", "var", "type")) assigned(i);
       }
     }
   });

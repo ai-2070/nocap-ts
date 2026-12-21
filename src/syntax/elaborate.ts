@@ -56,6 +56,7 @@ import { EFFECTS, MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, ty
 import { lift, type FnType, type Lifted } from "./lift.ts";
 import { parseModule } from "./parser.ts";
 import { BIGINT_TEXT, NUMBER_TEXT, PARSERS, STRING_LENGTH, STRING_LESS, TO_FIXED, isStringMethod, regexMethod, stringMethod, type Opaque } from "./strings.ts";
+import { OK, THROWING, THROWN, THROWS, THROWS_DECL, URL_DECL, URL_PARTS, URL_TYPE, refusalOf, thrown, thrownType } from "./throws.ts";
 
 export const API_NAMES = new Set(["law", "axiom", "prove", "model", "opaque", "refl", "auto", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
@@ -152,11 +153,28 @@ export type ModuleScope = {
  * `name` is the variable that holds the value, when it is not the one called
  * like the path: once `x` is known not to be `null`, `x` means what is inside.
  */
-export type Local = { readonly type?: Type; readonly narrowed?: string; readonly name?: string; /** A set, a map or an array that this function fills in. */ readonly changing?: true };
+export type Local = {
+  readonly type?: Type;
+  readonly narrowed?: string;
+  readonly name?: string;
+  /** A set, a map or an array that this function fills in. */
+  readonly changing?: true;
+  /** A `let`: it can be given new values. */
+  readonly mutable?: true;
+  /** Has no value here: a `let` without one yet, or one that a `try` may have changed before something was thrown. */
+  readonly unset?: string;
+};
 export type Scope = ReadonlyMap<string, Local>;
 
 /** A law, or an axiom: a statement of the same shape that is assumed instead of proved. */
-export type LawSource = { readonly decl: LawDecl; readonly file: string; readonly short: string; readonly axiom: boolean };
+export type LawSource = {
+  readonly decl: LawDecl;
+  readonly file: string;
+  readonly short: string;
+  readonly axiom: boolean;
+  /** The statement as it is written, when what is checked passes throws on. */
+  readonly written?: Term;
+};
 export type ProofSource = { readonly file: string; readonly name: string; readonly law: Expr; readonly body: Expr; readonly at: Span; readonly span: Span };
 
 export type Elaborated = {
@@ -298,15 +316,28 @@ const ignored = (value: Term, then: Term): Term =>
 const unbind = (sc: Scope, names: readonly string[]): Scope => new Map([...sc].filter(([k]) => !names.some((n) => k === n || k.startsWith(n + "."))));
 
 /** The names a block declares itself. They are not visible after it. */
-const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k === "const" ? [s.name] : s.k === "open" ? s.pattern.map((p) => p.name) : []));
+const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k === "const" || s.k === "let" ? [s.name] : s.k === "open" ? s.pattern.map((p) => p.name) : []));
 
-/** The names that `acc.add(x);` and the like change, here and in the blocks inside. */
+/** Does every way through these statements end in `return`? Unsure is no. */
+const returnsAlways = (stmts: readonly Stmt[]): boolean => {
+  const last = stmts[stmts.length - 1];
+  if (!last) return false;
+  if (last.k === "return") return true;
+  if (last.k === "if") return last.else !== undefined && returnsAlways(last.then) && returnsAlways(last.else);
+  if (last.k === "try") return returnsAlways(last.body) && returnsAlways(last.handler);
+  return false;
+};
+
+/** The names that `acc.add(x);`, `x = ...;` and the like change, here and in the blocks inside. */
 const changedIn = (stmts: readonly Stmt[]): ReadonlySet<string> => {
   const out = new Set<string>();
   const go = (ss: readonly Stmt[]): void => {
     for (const s of ss)
-      if (s.k === "change") out.add(s.target);
-      else if (s.k === "if") {
+      if (s.k === "change" || s.k === "assign") out.add(s.target);
+      else if (s.k === "try") {
+        go(s.body);
+        go(s.handler);
+      } else if (s.k === "if") {
         go(s.then);
         if (s.else) go(s.else);
       } else if (s.k === "switch") {
@@ -324,32 +355,38 @@ const changedIn = (stmts: readonly Stmt[]): ReadonlySet<string> => {
  * value, or see the new one, where the model would not. Inside an arrow function it may
  * not be used at all, as the function can run after the next change.
  */
-const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
+/** Outside any arrow function, in one that an array method calls at once, or in one that may run later. */
+type Where = 0 | 1 | 2;
+const CALLBACKS = new Set(["map", "flatMap", "filter", "some", "every", "find", "reduce"]);
+const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): Span | null => {
   let found: Span | null = null;
   const at = (span: Span): void => {
     found ??= span;
   };
-  const ex = (e: Expr | undefined, inArrow: boolean): void => {
+  const inside = (e: Expr & { k: "arrow" }, where: Where): void => {
+    for (const p of e.params) {
+      ex(p.init, 2);
+      for (const f of p.pattern ?? []) ex(f.init, 2);
+    }
+    return Array.isArray(e.body) ? st(e.body as readonly Stmt[], where) : ex(e.body as Expr, where);
+  };
+  const ex = (e: Expr | undefined, inArrow: Where): void => {
     if (!e || found) return;
     switch (e.k) {
       case "id":
-        if (e.name === name) at(e.at);
+        if (e.name === name && (inArrow === 2 || !onlyInArrows)) at(e.at);
         return;
       case "member":
-        if (e.obj.k === "id" && e.obj.name === name) return inArrow ? at(e.at) : undefined;
+        if (e.obj.k === "id" && e.obj.name === name) return inArrow === 2 ? at(e.at) : undefined;
         return ex(e.obj, inArrow);
       case "array":
         for (const item of e.items)
           if (item.spread && item.e.k === "id" && item.e.name === name) {
-            if (inArrow) at(item.e.at);
+            if (inArrow === 2) at(item.e.at);
           } else ex(item.e, inArrow);
         return;
       case "arrow":
-        for (const p of e.params) {
-          ex(p.init, true);
-          for (const f of p.pattern ?? []) ex(f.init, true);
-        }
-        return Array.isArray(e.body) ? st(e.body as readonly Stmt[], true) : ex(e.body as Expr, true);
+        return inside(e, 2);
       case "unary":
         return ex(e.arg, inArrow);
       case "binary":
@@ -359,9 +396,12 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
         ex(e.c, inArrow);
         ex(e.t, inArrow);
         return ex(e.e, inArrow);
-      case "call":
+      case "call": {
         ex(e.fn, inArrow);
-        return e.args.forEach((a) => ex(a, inArrow));
+        // A `let` may be read in a function that an array method calls at once and keeps not.
+        const now = onlyInArrows && e.fn.k === "member" && CALLBACKS.has(e.fn.name);
+        return e.args.forEach((a) => (now && a.k === "arrow" ? inside(a, inArrow === 2 ? 2 : 1) : ex(a, inArrow)));
+      }
       case "new":
         return e.args.forEach((a) => ex(a, inArrow));
       case "template":
@@ -379,12 +419,23 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
         return;
     }
   };
-  const st = (ss: readonly Stmt[], inArrow: boolean): void => {
+  const st = (ss: readonly Stmt[], inArrow: Where): void => {
     for (const s of ss) {
       if (found) return;
       switch (s.k) {
         case "const":
           ex(s.init, inArrow);
+          break;
+        case "let":
+          ex(s.init, inArrow);
+          break;
+        case "assign":
+          if (s.target === name && inArrow !== 0) at(s.at);
+          ex(s.value, inArrow);
+          break;
+        case "try":
+          st(s.body, inArrow);
+          st(s.handler, inArrow);
           break;
         case "open":
           ex(s.init, inArrow);
@@ -392,7 +443,7 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
           break;
         case "return":
           // Nothing changes it once the function returns.
-          if (inArrow) ex(s.value, inArrow);
+          if (inArrow || onlyInArrows) ex(s.value, inArrow);
           break;
         case "if":
           ex(s.cond, inArrow);
@@ -410,13 +461,13 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
         case "for":
           // Going through a set while adding to it would go through what is added too.
           if (s.of.k === "id" && s.of.name === name) {
-            if (inArrow || changedIn(s.body).has(name)) at(s.of.at);
+            if (inArrow === 2 || changedIn(s.body).has(name)) at(s.of.at);
           } else ex(s.of, inArrow);
           for (const f of s.pattern ?? []) ex(f.init, inArrow);
           st(s.body, inArrow);
           break;
         case "change":
-          if (s.target === name && inArrow) at(s.at);
+          if (s.target === name && inArrow !== 0) at(s.at);
           s.args.forEach((a) => ex(a, inArrow));
           break;
         default:
@@ -424,7 +475,7 @@ const looseUse = (stmts: readonly Stmt[], name: string): Span | null => {
       }
     }
   };
-  st(stmts, false);
+  st(stmts, 0);
   return found;
 };
 
@@ -499,7 +550,8 @@ const isLoop = (key: string): boolean => key.includes(":'loop");
 /** A tuple: an array of a fixed length, with a type for each element. */
 export const isTuple = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && isTupleName(t.name);
 /** Data that is no object of the program: its fields are nothing a source can read as fields. */
-const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t) || isIterable(t);
+const isBuiltin = (t: Type | undefined): t is Type & { k: "data" } => isCollection(t) || isTuple(t) || isIterable(t) || isUrl(t);
+export const isUrl = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && t.name === URL_TYPE;
 export const isIterable = (t: Type | undefined): t is Type & { k: "data" } => t?.k === "data" && t.name === ITERABLE;
 /** Whether a type mentions `Iterable`, which a law cannot hold for: a real one may never end, or change as it is read. */
 const mentionsIterable = (t: Type): boolean => (t.k === "data" ? t.name === ITERABLE || t.args.some(mentionsIterable) : t.k === "fn" ? [...t.params, t.result].some(mentionsIterable) : false);
@@ -935,6 +987,20 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   };
 
   /** `ReadonlySet<elem>`. What it holds has to be compared by value. */
+  /** Does a value of this type hold a `URL`, also in a field? */
+  const mentionsUrl = (t: Type, seen: ReadonlySet<string> = new Set()): boolean => {
+    if (t.k === "fn") return [...t.params, t.result].some((x) => mentionsUrl(x, seen));
+    if (t.k !== "data") return false;
+    if (t.name === URL_TYPE) return true;
+    if (t.args.some((x) => mentionsUrl(x, seen))) return true;
+    if (seen.has(t.name)) return false;
+    const more = new Set([...seen, t.name]);
+    return (datas.get(t.name)?.ctors ?? []).some((c) => c.fields.some((f) => mentionsUrl(f.type, more)));
+  };
+  const urlType = (): Type => {
+    if (!datas.has(URL_TYPE)) datas.set(URL_TYPE, URL_DECL);
+    return { k: "data", name: URL_TYPE, args: [] };
+  };
   const setType = (elem: Type, at: Span): Type => {
     held(elem, at, "set");
     if (!datas.has(SET)) datas.set(SET, { name: SET, tparams: ["T"], ctors: [{ tag: SET, fields: [{ name: ITEMS, type: tList(T) }] }] });
@@ -1148,6 +1214,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
                 return { k: "data", name: ITERABLE, args: [sub(te.args[0]!)] };
               }
               return reject("S0125", te.at, "`Iterable` takes one type argument");
+            case "URL":
+              if (te.args.length === 0) return urlType();
+              return reject("S0125", te.at, "`URL` takes no type arguments");
             case "ReadonlySet":
             case "Set":
               if (te.args.length === 1) return setType(sub(te.args[0]!), te.at);
@@ -1207,7 +1276,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         if (t.args.some((a) => isMutable(file, a, seen))) return true;
         const target = aliasFor(file, t.name);
         // `Readonly<Set<T>>` still has `add`.
-        if (!target) return (t.name === "Array" && !held) || t.name === "Set" || t.name === "Map";
+        // A `URL` can be changed through its parts.
+        if (!target) return (t.name === "Array" && !held) || t.name === "Set" || t.name === "Map" || t.name === "URL";
         const key = `${keyOf(target.file, target.decl.name)}${held ? "!" : ""}`;
         return !seen.has(key) && isMutable(target.file, target.decl.type, new Set([...seen, key]), held);
       }
@@ -1764,6 +1834,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
      */
     const valueAt = (path: string, sc: Scope, at: Span): Term => {
       const info = sc.get(path);
+      if (info?.unset !== undefined) return reject("S0102", at, `\`${path}\` has no value here`, info.unset, [`give it a value first: \`${path} = ...;\``]);
       const decl = declOf(info?.type);
       const ctor = info?.narrowed !== undefined ? decl?.ctors.find((c) => c.tag === info.narrowed) : undefined;
       if (!ctor || ctor.from === undefined) return { k: "var", name: varOf(path, sc), at };
@@ -1923,6 +1994,13 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const body = name === "isNaN" ? ({ k: "prim", op: "not", args: [same(n, n)] } as Term) : name === "isFinite" ? finite : name === "isInteger" ? whole : ({ k: "prim", op: "fsafe", args: [n, n] } as Term);
         return { k: "let", name: "'n", type: tNum, value: t, body, at: e.at };
       }
+      const uri = `=${name}`;
+      if (!inNumber && Object.hasOwn(THROWING, uri) && !name.startsWith("URL")) {
+        if (second) return reject("S0130", e.at, `\`${name}\` takes one argument, found ${e.args.length}`);
+        const { t, type } = arg();
+        if (type?.k !== "str" && !isLiteralType(type)) return reject("S0131", e.at, `\`${name}\` is only read on strings`);
+        return opaque({ name: uri, type: THROWING[uri]! }, [convert(t, type, tStr)], e.at);
+      }
       const parser = Object.hasOwn(PARSERS, name) && (name !== "Number" || !inNumber) ? PARSERS[name]! : null;
       if (!parser) return null;
       const { t, type } = arg();
@@ -1986,6 +2064,19 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
 
     /** `new Set(...)` and `new Map(...)`. */
     const built = (e: Expr & { k: "new" }, sc: Scope, want: Type | undefined): Term => {
+      if (e.name === "URL") {
+        if (e.targs.length) return reject("S0125", e.at, "`URL` takes no type arguments");
+        if (e.args.length < 1 || e.args.length > 2) return reject("S0130", e.at, `\`new URL\` takes one or two arguments, found ${e.args.length}`);
+        const args = e.args.map((a) => {
+          const t = expr(a, sc);
+          const type = typeOf(t, sc);
+          if (type?.k !== "str" && !isLiteralType(type)) return reject("S0131", a.at, "`new URL` is only read on strings", "a `URL` given to it would be read as its text", ["pass `url.href`"]);
+          return convert(t, type, tStr);
+        });
+        urlType();
+        const name = e.args.length === 1 ? "=URL" : "=URL#2";
+        return opaque({ name, type: THROWING[name]! }, args, e.at);
+      }
       const name = e.name === "Set" ? SET : MAP;
       const wanted = want?.k === "data" && want.name === name ? want : undefined;
       const count = e.name === "Set" ? 1 : 2;
@@ -2125,6 +2216,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (isTuple(whole)) {
         if (e.name === "length") return ignored(expr(e.obj, sc), { k: "num", v: whole.args.length, at: e.at });
         return reject("S0116", e.at, `a tuple has no field \`${e.name}\` that is read`, "read are `length` and its elements: `t[0]`");
+      }
+      if (isUrl(whole)) {
+        if ((URL_PARTS as readonly string[]).includes(e.name)) return part(expr(e.obj, sc), whole, `'${e.name}`, e.at);
+        return reject("S0116", e.at, `a \`URL\` has no part \`${e.name}\` that is read`, `read are ${URL_PARTS.map((p) => `\`${p}\``).join(", ")}, each a string`);
       }
       if (isCollection(whole)) {
         if (e.name === "size") return setCall("length", [part(expr(e.obj, sc), whole, whole.name === SET ? ITEMS : KEYS, e.at)], e.at);
@@ -2635,7 +2730,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (path !== null) return valueAt(path, sc, e.at);
           const b = bindingOf(e.fn, sc);
           if (b?.k === "api") {
-            if (b.name === "eq" && e.args.length === 2) return { k: "prim", op: "eq", args: alike(e.args[0]!, e.args[1]!, sc).terms, at: e.at };
+            if (b.name === "eq" && e.args.length === 2) {
+              const { terms, type } = alike(e.args[0]!, e.args[1]!, sc);
+              // It has no fields of its own, so JavaScript's `eq` finds every two equal.
+              if (type && mentionsUrl(type)) return reject("T0141", e.at, "`eq` does not look into a `URL`", "in JavaScript it has no fields of its own, so any two are equal to it", ["compare their parts: `a.href === b.href`"]);
+              return { k: "prim", op: "eq", args: terms, at: e.at };
+            }
             const args = e.args.map((a) => expr(a, sc, b.name === "concat" ? tStr : undefined));
             const arity = (n: number): void => {
               if (args.length !== n) reject("S0130", e.at, `\`${b.name}\` takes ${n} arguments, found ${args.length}`);
@@ -2943,6 +3043,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       if ((type?.k === "num" || type?.k === "int" || type?.k === "bool") && name === "toString" && e.args.length === 0) return textOf(object, type, e.at);
       if (isCollection(type)) return ofCollection(e, name, object, type, sc);
+      if (isUrl(type)) {
+        if ((name === "toString" || name === "toJSON") && e.args.length === 0) return part(object, type, "'href", e.at);
+        return reject("S0110", e.at, `the method \`${name}\` of a \`URL\` is outside the verifiable subset`, "a `URL` is read as its parts, which are strings", ["read `url.href`, `url.hostname` and the like"]);
+      }
       if (type?.k !== "data" || type.name !== LIST || !Object.hasOwn(ARRAY_METHODS, name)) return null;
       const elem = type.args[0]!;
       const [first, second] = e.args;
@@ -3187,6 +3291,27 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return reject("S0103", e.at, "a `for ... of` loop is read over arrays, sets and maps", type?.k === "str" ? "over a string it goes through characters" : "this is none of them");
     };
 
+    /**
+     * What a loop or a `try` block, read as a function of its own, is given and gives back:
+     * every local name that has a value, and of those, the ones that it changes.
+     */
+    const carried = (body: readonly Stmt[], sc: Scope, what: "loop" | "try") => {
+      const changed = changedIn(body);
+      const state = [...sc].filter(([path, info]) => (info.changing || info.mutable) && info.type && changed.has(path)).map(([path, info]) => ({ path, type: info.type!, unset: info.unset, how: info.changing ? { changing: true as const } : { mutable: true as const } }));
+      // In a `try`, one without a value yet can get one. A loop would need it in its first round.
+      const empty = what === "loop" ? state.find((x) => x.unset !== undefined) : undefined;
+      if (empty) reject("S0102", body[0]?.at ?? { file, start: 0, end: 0 }, `\`${empty.path}\` is changed in this loop, and has no value before it`, empty.unset, [`give it one before the loop: \`let ${empty.path}: T = ...;\``]);
+      const seen = new Set<string>();
+      const captured: { readonly path: string; readonly name: string; readonly type: Type }[] = [];
+      for (const [path, info] of sc) {
+        const name = info.name ?? path;
+        if (!info.type || info.unset !== undefined || seen.has(name)) continue;
+        seen.add(name);
+        captured.push({ path, name, type: info.type });
+      }
+      return { state, captured };
+    };
+
     /** `?Step`: what a loop comes to, a value that the function returns or the collections that it filled in. */
     const stepType = (result: Type, state: readonly Type[]): Type & { k: "data" } => {
       const name = `?Step${state.length}`;
@@ -3206,20 +3331,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const result = returns;
       if (!result) return reject("S0103", s.at, "a function with a loop needs a result type", "the loop is read as a function of its own, which has to say what it gives", ["write the result type: `(...): R => {`"]);
       const { items, elem } = iterable(s.of, sc);
-      const changed = changedIn(s.body);
-      const state = [...sc].filter(([path, info]) => info.changing && info.type && changed.has(path)).map(([path, info]) => ({ path, type: info.type! }));
-      const seen = new Set<string>();
-      const captured: { readonly path: string; readonly name: string; readonly type: Type }[] = [];
-      for (const [path, info] of sc) {
-        const name = info.name ?? path;
-        if (!info.type || seen.has(name)) continue;
-        seen.add(name);
-        captured.push({ path, name, type: info.type });
-      }
+      const { state, captured } = carried(s.body, sc, "loop");
       const key = `${file}:'loop${s.at.start}`;
       const step = stepType(result, state.map((x) => x.type));
       const n = state.length;
-      const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, { k: "var", name: varOf(x.path, c) }] as const), at: s.at }, step);
+      const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, valueAt(x.path, c, s.at)] as const), at: s.at }, step);
       const callWith = (list: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
       const [head, tail] = [`'item${s.at.start}`, `'rest${s.at.start}`];
       const names = s.pattern ? s.pattern.map((f) => f.name) : [s.name];
@@ -3243,13 +3359,81 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       });
       const outer = frames[frames.length - 1];
       const returned: Term = { k: "var", name: `'returned${s.at.start}` };
-      const ended = state.reduce((c, x, i) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, changing: true }), sc);
+      const ended = state.reduce((c, x) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, ...x.how }), sc);
       return {
         k: "match",
         scrut: callWith(items, sc),
         arms: [
           { tag: `?Return${n}`, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned },
           { tag: `?End${n}`, binders: state.map((x, i) => [`s${i}`, `${x.path}'end${s.at.start}`] as const), body: after(ended) },
+        ],
+        at: s.at,
+      };
+    };
+
+    /**
+     * `try { ... } catch { ... }`: the block as a function of its own, as a loop is, whose
+     * call may throw. It gives back what the function returns, or the names that it
+     * changed. The `catch` block runs where the `try` stands; what the block changes
+     * has no known value there, as it may have thrown before or after the change.
+     */
+    const attempt = (s: Stmt & { k: "try" }, sc: Scope, after: (sc: Scope) => Term): Term => {
+      const result = returns;
+      if (!result) return reject("S0106", s.at, "a function with `try` needs a result type", "the block is read as a function of its own, which has to say what it gives", ["write the result type: `(...): R => {`"]);
+      if (!datas.has(THROWS)) datas.set(THROWS, THROWS_DECL);
+      const { state, captured } = carried(s.body, sc, "try");
+      const key = `${file}:'try${s.at.start}`;
+      const outer = frames[frames.length - 1];
+      const call: Term = { k: "app", fn: { k: "ref", name: key, at: s.at }, args: captured.map((x): Term => ({ k: "var", name: varOf(x.path, sc) })), at: s.at };
+      const unknown = state.reduce((c, x) => bind(c, x.path, { type: x.type, ...x.how, unset: x.unset ?? "the `try` block may have changed it before something was thrown" }), sc);
+      const handler = (): Term => block(s.handler, unknown, s.at, (c) => after(unbind(c, constsOf(s.handler))));
+      if (returnsAlways(s.body)) {
+        // Then it gives what the function returns, and nothing follows it but by `catch`.
+        frames.push({ end: () => reject("S0103", s.at, "`break` inside `try` is outside the verifiable subset"), next: () => reject("S0103", s.at, "`continue` inside `try` is outside the verifiable subset"), wrap: (value) => value });
+        let body: Term;
+        try {
+          body = block(s.body, sc, s.at);
+        } finally {
+          frames.pop();
+        }
+        defs.set(key, { name: key, tparams: [...tvars], params: captured.map((x) => ({ name: x.name, type: x.type })), result, body, at: s.at });
+        const returned: Term = { k: "var", name: `'returned${s.at.start}` };
+        return { k: "match", scrut: call, arms: [{ tag: THROWN, binders: [], body: handler() }, { tag: OK, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned }], at: s.at };
+      }
+      const step = stepType(result, state.map((x) => x.type));
+      const n = state.length;
+      const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, valueAt(x.path, c, s.at)] as const), at: s.at }, step);
+      const outside = (what: string) => (): Term =>
+        reject("S0103", s.at, `\`${what}\` inside \`try\` is outside the verifiable subset`, "the block is read as a function of its own", [`decide in the block, and \`${what}\` after the \`try\``]);
+      frames.push({ end: outside("break"), next: outside("continue"), wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
+      let body: Term;
+      try {
+        body = block(s.body, sc, s.at, end);
+      } finally {
+        frames.pop();
+      }
+      defs.set(key, { name: key, tparams: [...tvars], params: captured.map((x) => ({ name: x.name, type: x.type })), result: step, body, at: s.at });
+      const returned: Term = { k: "var", name: `'returned${s.at.start}` };
+      const ended = state.reduce((c, x) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, ...x.how }), sc);
+      const done = `'step${s.at.start}`;
+      return {
+        k: "match",
+        scrut: call,
+        arms: [
+          { tag: THROWN, binders: [], body: handler() },
+          {
+            tag: OK,
+            binders: [["value", done]],
+            body: {
+              k: "match",
+              scrut: { k: "var", name: done },
+              arms: [
+                { tag: `?Return${n}`, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned },
+                { tag: `?End${n}`, binders: state.map((x, i) => [`s${i}`, `${x.path}'end${s.at.start}`] as const), body: after(ended) },
+              ],
+              at: s.at,
+            },
+          },
         ],
         at: s.at,
       };
@@ -3279,6 +3463,34 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return change(s, sc, (inner) => block(rest, inner, s.at, next));
         case "for":
           return loop(s, sc, (inner) => block(rest, inner, s.at, next));
+        case "try":
+          return attempt(s, sc, (inner) => block(rest, inner, s.at, next));
+        case "let": {
+          if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
+            reject("S0133", s.at, `\`${s.name}\` is already in scope`, "a `let` inside a function cannot reuse a name", ["choose another name"]);
+          const declared = s.type ? resolveType(file, s.type, tvars) : undefined;
+          const seen = looseUse(rest, s.name, true);
+          if (seen) return reject("S0102", seen, `\`${s.name}\` can be given new values, and is used in an arrow function`, "the function could run when it has another value", [`name the value it has: \`const now = ${s.name};\``]);
+          if (!s.init) {
+            if (!declared) return reject("S0121", s.at, `\`let ${s.name}\` without a value needs a type`, undefined, [`write \`let ${s.name}: T;\``]);
+            return block(rest, bind(sc, s.name, { type: declared, mutable: true, unset: "it is declared without one, and nothing has given it one on the way here" }), s.at, next);
+          }
+          let value = expr(s.init, sc, declared);
+          let type = declared ?? typeOf(value, sc);
+          // `let x = "a"` is a `string` to TypeScript, which can be given other strings.
+          if (!declared && isLiteralType(type)) [value, type] = [convert(value, type, tStr), tStr];
+          if (!type) return reject("S0121", s.init.at, "the type of this value is not known here", undefined, [`write \`let ${s.name}: T = ...;\``]);
+          return { k: "let", name: s.name, type, value, body: block(rest, bind(sc, s.name, { type, mutable: true }), s.at, next), at: s.at };
+        }
+        case "assign": {
+          const info = sc.get(s.target);
+          if (!info?.mutable || !info.type)
+            return reject("S0102", s.at, `\`${s.target}\` cannot be given a new value`, "only a `let` of this function can", [sc.has(s.target) ? `declare it with \`let\`` : "declare a `let` in this function, and return what it ends with"]);
+          const type = info.type;
+          const raw = expr(s.value, sc, type);
+          const fresh = `${s.target}'${s.at.start}`;
+          return { k: "let", name: fresh, type, value: convert(raw, typeOf(raw, sc), type), body: block(rest, bind(sc, s.target, { type, mutable: true, name: fresh }), s.at, next), at: s.at };
+        }
         case "const": {
           // In JavaScript the new name already hides the old one in its own initializer and earlier in the block.
           if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
@@ -3434,6 +3646,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (odd) reject("L0110", odd.at, "the parameters of a law have plain names, without defaults", "they are the values that it holds for");
           if (arrow.tparams.length) reject("L0110", arrow.at, `${which === "law" ? "a law" : "an axiom"} cannot have type parameters yet`, "state it for a concrete type");
           const { params, inner } = E.paramsOf(arrow, new Map());
+          const made = arrow.params.find((_, i) => mentionsUrl(params[i]!.type));
+          // A search would try records that no `URL` is, and could call a true law false.
+          if (made) reject("L0110", made.at, `${which === "law" ? "a law" : "an axiom"} over a \`URL\` is outside the verifiable subset`, "only a `URL` that `new URL` made is one", ["state it for the text: `(text: string) => ... new URL(text) ...`"]);
           const endless = arrow.params.find((_, i) => mentionsIterable(params[i]!.type));
           if (endless) reject("L0110", endless.at, `${which === "law" ? "a law" : "an axiom"} over any \`Iterable\` is outside the verifiable subset`, "a real one may never end, or give other values when it is read again", ["state it for an array: `readonly T[]`"]);
           known = { params };
@@ -3583,9 +3798,35 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       badProofs.push({ file: key.slice(0, key.lastIndexOf(":")), diag: e.diag });
     }
 
+  // What may throw gives `?Throws`, and every call of it passes a throw on.
+  if ([...opaqueTypes.keys()].some((name) => name in THROWING)) datas.set(THROWS, THROWS_DECL);
+  const typing: Program = {
+    datas,
+    defs: new Map([...defs, ...[...opaqueTypes].map(([name, t]) => [name, { name, tparams: [], params: t.params.map((type, i) => ({ name: `x${i}`, type })), result: t.result, body: TRUE }] as const)]),
+  };
+  const passed = thrown(typing, defs);
+  for (const [name, r] of passed.refused) rejected.set(name, { code: "S0106", title: r.title, ...(r.at ? { at: r.at } : {}), label: r.label, notes: [], help: [r.help] });
+  defs.clear();
+  for (const [name, def] of passed.defs) if (!passed.refused.has(name)) defs.set(name, def);
+  for (const [name, t] of opaqueTypes) opaqueTypes.set(name, thrownType(name, t));
+  for (const [key, o] of declaredOpaque)
+    if (passed.may.has(key))
+      badProofs.push({ file: o.file, diag: { code: "L0140", title: `\`${o.short}\` cannot be opaque: it may throw`, at: o.at, label: "an opaque function always returns", notes: [], help: ["catch what it throws in it, with `try { ... } catch { ... }`, or leave it to be read"] } });
+  const readLaws = laws.flatMap((l): LawSource[] => {
+    try {
+      const body = passed.statement(l.decl.body, new Map(l.decl.params.map((p) => [p.name, p.type] as const)));
+      return [{ ...l, decl: { ...l.decl, body }, ...(body === l.decl.body ? {} : { written: l.decl.body }) }];
+    } catch (e) {
+      const r = refusalOf(e);
+      if (!r) throw e;
+      badLaws.push({ name: l.decl.name, short: l.short, file: l.file, at: l.decl.at!, whole: l.decl.at!, axiom: l.axiom, params: l.decl.params, diag: { code: "S0106", title: r.title, ...(r.at ? { at: r.at } : {}), label: r.label, notes: [], help: [r.help] } });
+      return [];
+    }
+  });
+
   // Opaque functions become parameters of what reaches them.
   const lifted: Lifted = lift({ datas, defs }, opaqueTypes, opaqueName);
-  const statements = laws.flatMap((l): LawSource[] => {
+  const statements = readLaws.flatMap((l): LawSource[] => {
     const reached = lifted.reached(l.decl);
     if (!l.axiom || reached.length === 0) return [{ ...l, decl: lifted.law(l.decl) }];
     // It would say that it holds for every function there is, and be false.
@@ -3602,7 +3843,13 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const world: World = {
     scopes,
     datas,
-    expr: (file, e, sc, want) => elab(file).expr(e, sc, want),
+    expr: (file, e, sc, want) => {
+      const t = elab(file).expr(e, sc, want);
+      if (passed.may.size === 0 && ![...opaqueTypes.keys()].some((name) => name in THROWING)) return t;
+      const vars = new Map<string, Type>();
+      for (const [path, info] of sc) if (info.type) vars.set(info.name ?? path, info.type);
+      return passed.statement(t, vars);
+    },
     typeOf: (file, e, sc) => elab(file).typeOfExpr(e, sc),
     lifted: (law, proof) => lifted.proof(law, proof, new Map(statements.map((l) => [l.decl.name, l.decl] as const)), anyFunction),
     lawParams: (key) => statements.find((l) => l.decl.name === key)?.decl.params.map((p) => p.type) ?? [],
