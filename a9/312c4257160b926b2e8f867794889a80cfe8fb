@@ -1,0 +1,29 @@
+tests/check/prelude.test.ts
+  s_76e9218a6ba5d3::t_14c60fd95fd224 1-19
+prelude/filter.ts
+  s_76e9218a6ba5d3::t_b89b575495af5f 1-47,54-56
+  s_76e9218a6ba5d3::t_ff84c5cee917ec 48-49
+  s_76e9218a6ba5d3::t_ab32859da6f72c 50-53
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_34b3ea13e88a9d 4
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_34b3ea13e88a9d 188-195
+tests/prelude/uses-filter.ts
+  s_76e9218a6ba5d3::t_e8063291840adb 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9312c4257160b926b2e8f867794889a80cfe8fb",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
