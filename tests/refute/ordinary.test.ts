@@ -30,6 +30,7 @@ export interface User extends Base { nick?: string; boss: Base | null; tags: str
 export type Slim = Pick<User, "id" | "nick">;
 export type Loose = Partial<Base>;
 export type Both = Shape & { extra: boolean };
+export type Box = Exclude<Shape, { kind: "dot" }>;
 const WORD = /b$/i;
 export const NAMES: Readonly<Record<Role, string>> = { a: "Ann", b: "", c: "Cy" };
 export const SEEN: ReadonlySet<string> = new Set(["a", "", "b", "a"]);
@@ -44,6 +45,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
   Slim: [["id", "string"], ["nick", "string | undefined"]],
   Loose: [["id", "string | undefined"], ["role", "Role | undefined"]],
   Both: [["kind", "string"], ["label", "string"], ["extra", "boolean"]],
+  Box: [["kind", "string"], ["label", "string"], ["size", "number"], ["note", "string | undefined"]],
   "{ id: string; n: number }": [["id", "string"], ["n", "number"]],
 };
 const OBJECTS = Object.keys(FIELDS);
@@ -136,6 +138,13 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
   if (b === "Shape" || b === "Both") {
     const extra = b === "Both" ? `, extra: ${val(d - 1, "boolean", vs)}` : "";
     return ri(2) ? `{ kind: "box", size: ${val(d - 1, "number", vs)}, label: ${val(d - 1, "string", vs)}${ri(2) ? `, note: ${val(d - 1, "string | undefined", vs)}` : ""}${extra} }` : `{ kind: "dot", role: ${val(d - 1, "Role", vs)}, label: ${val(d - 1, "string", vs)}${extra} }`;
+  }
+  if (b === "Box") {
+    // A shape that a test has narrowed to a box is one.
+    const shapes = vs.filter((v) => v.t === "Shape" && !v.n.includes("?."));
+    const made = `{ kind: "box", size: ${val(d - 1, "number", vs)}, label: ${val(d - 1, "string", vs)} }`;
+    const shape = shapes.length ? pick(shapes).n : null;
+    return shape ? `(${shape}.kind === "box" ? ${shape} : ${made})` : made;
   }
   if (b === "Result") return ri(2) ? `{ ok: true, value: ${val(d - 1, "string", vs)} }` : `{ ok: false, error: ${val(d - 1, "Role | null", vs)} }`;
   if (b === "Base" && ri(3) === 0) return `{ ${ri(2) ? `id: ${val(d - 1, "string", vs)}, ` : ""}...${val(d - 1, "Loose", vs)}, role: ${val(d - 1, "Role", vs)} }`;
@@ -260,7 +269,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += "]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ']) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));

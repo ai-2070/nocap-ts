@@ -55,6 +55,10 @@ declared with `type` or `interface`, or written in place:
   out is the same thing, also for `eq`.
 - `Readonly`, `Partial`, `Required`, `Pick`, `Omit`, `A & B` of object types, `keyof T`,
   `T["field"]`, and `Record<K, V>` where `K` is made of string literals.
+- `Exclude` and `Extract` of string literals, and of a union of objects by the field that
+  tells its cases apart: `Exclude<Sender, { kind: "system" }>`. A value that a test has
+  narrowed to a case that is left can be given for one, as TypeScript allows.
+- `const c = test ? x : null` without a type is `null`, or of the type of `x`.
 - `(typeof NAMES)[number]` for `const NAMES = ["a", "b"] as const`, also
   `(typeof ITEMS)[number]["key"]`, and `keyof typeof TABLE`. `Parameters<typeof f>[0]` and
   `ReturnType<typeof f>`, which are handy in laws.

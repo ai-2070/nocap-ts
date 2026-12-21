@@ -801,6 +801,43 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const objectOf = (fields: readonly FieldExpr[], at: Span, file: string): Shape => ({ file, key: null, object: { k: "object", fields, at } });
 
   /**
+   * `Exclude<Sender, { kind: "system" }>`: the cases of a union of objects without those
+   * that the second type names by the field that tells them apart, or with only those
+   * for `Extract`. TypeScript leaves out a case that can be given for the second type,
+   * which a case is when that field has one of the values it names.
+   */
+  const casesKept = (file: string, how: "Exclude" | "Extract", of: TypeExpr, named: TypeExpr, seen: ReadonlySet<string>): readonly Shape[] | null => {
+    const shapes = shapesOf(file, of, seen);
+    if (!shapes) return null;
+    const no = (): never =>
+      reject("S0125", named.at, `\`${how}\` on a union of objects is read when the second type names cases by the field that tells them apart`, undefined, ['write it as `{ kind: "a" }`, or `{ kind: "a" } | { kind: "b" }`']);
+    /** The value of a field that is one literal, or null. */
+    const valuesOf = (f: FieldExpr, where: string): readonly (string | boolean)[] | null => {
+      if (f.optional) return null;
+      if (f.type.k === "boollit") return [f.type.value];
+      try {
+        return stringsOf(resolveType(f.from ?? where, f.type, new Set()));
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        return null;
+      }
+    };
+    const names = shapesOf(file, named, seen) ?? no();
+    const field = fieldsIn(names[0] ?? no())[0]?.name ?? no();
+    const values = names.flatMap((n) => {
+      const fields = fieldsIn(n);
+      if (fields.length !== 1 || fields[0]!.name !== field) return no();
+      return valuesOf(fields[0]!, n.file) ?? no();
+    });
+    return shapes.filter((shape) => {
+      const own = fieldsIn(shape).find((f) => f.name === field);
+      const value = own ? valuesOf(own, shape.file) : null;
+      if (value?.length !== 1) return no();
+      return values.includes(value[0]!) === (how === "Extract");
+    });
+  };
+
+  /**
    * The object types that a type is made of, with `A & B`, `Pick` and the like
    * worked out. Null when it is not made of object types.
    */
@@ -839,6 +876,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       }
       case "name": {
         const u = utility(file, t);
+        if (u && (u.name === "Exclude" || u.name === "Extract")) return casesKept(file, u.name, u.args[0]!, u.args[1]!, seen);
         if (u && OF_ANY.has(u.name)) return null;
         if (u) {
           if (u.name === "Record") {
@@ -1176,8 +1214,17 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
             return inner;
           }
           const [all, some] = [stringsOf(from), stringsOf(sub(te.args[1]!))];
-          const left = all && some ? all.filter((s) => some.includes(s) === (te.name === "Extract")) : [];
-          return left.length ? literals(left) : reject("S0125", te.at, `\`${te.name}\` is only read for unions of string literals`);
+          if (all && some) {
+            const left = all.filter((s) => some.includes(s) === (te.name === "Extract"));
+            return left.length ? literals(left) : reject("S0125", te.at, `nothing is left of this union`);
+          }
+          const shapes = te.name === "NonNullable" ? null : shapesOf(file, te);
+          if (shapes?.length) {
+            // What is left keeps the tags it had, also when it is one case: so it is given where the union is wanted.
+            const whole = shapesOf(file, te.args[0]!) ?? [];
+            return anonymous(casesOf(shapes, te.at, tvars, whole.length > 1 ? discriminantOf(whole, new Set()) : null));
+          }
+          return reject("S0125", te.at, `\`${te.name}\` is only read for unions of string literals, and of objects told apart by a field`);
         }
         if (utility(file, te)) {
           if (bound.size) return reject("S0125", te.at, "an object type inside a generic alias is outside the verifiable subset", undefined, ["declare it first, by name"]);
@@ -1311,8 +1358,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     reject("S0125", at, "every case of a union needs a `tag` field", "a field that holds another string, or `true` and `false`, in each case tells them apart", ["add `readonly tag: \"name\"` to this case"]);
 
   /** The cases of object types that are written in place. */
-  const casesOf = (shapes: readonly Shape[], at: Span, tvars: ReadonlySet<string>): readonly Ctor[] => {
-    const told = shapes.length > 1 ? (discriminantOf(shapes, new Set()) ?? untold(shapes[1]?.object.at ?? at)) : null;
+  /** `told` is the field that tells them apart, where the cases are what is left of a larger union. */
+  const casesOf = (shapes: readonly Shape[], at: Span, tvars: ReadonlySet<string>, given: string | null = null): readonly Ctor[] => {
+    const told = given ?? (shapes.length > 1 ? (discriminantOf(shapes, new Set()) ?? untold(shapes[1]?.object.at ?? at)) : null);
     return shapes.flatMap((s) => oneEach(s, told)).map((s) => ctorOf(s, told, tvars));
   };
 
@@ -1839,6 +1887,24 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const ctor = info?.narrowed !== undefined ? decl?.ctors.find((c) => c.tag === info.narrowed) : undefined;
       if (!ctor || ctor.from === undefined) return { k: "var", name: varOf(path, sc), at };
       return { k: "ctor", tag: ctor.tag, fields: ctor.fields.map((f) => [f.name, { k: "var", name: `${path}.${f.name}` } as Term] as const), at };
+    };
+
+    /**
+     * A value that a test has narrowed to one case, given where a union with that case and
+     * fewer others is wanted, as `Exclude<Sender, { kind: "system" }>`: it is that case there.
+     */
+    const narrowedTo = (path: string, sc: Scope, at: Span, want: Type | undefined): Term | null => {
+      const info = sc.get(path);
+      const have = info?.type;
+      if (info?.narrowed === undefined || info.unset !== undefined || want?.k !== "data" || have?.k !== "data" || have.name === want.name || isMaybe(want) || isLiteralType(want) || isBuiltin(want)) return null;
+      const [haveDecl, wantDecl] = [declOf(have), declOf(want)];
+      const from = haveDecl?.ctors.find((c) => c.tag === info.narrowed);
+      const to = wantDecl?.ctors.find((c) => c.tag === info.narrowed);
+      if (!haveDecl || !wantDecl || !from || !to || isSome(from.tag)) return null;
+      const [given, wanted] = [ctorFields(haveDecl, from, have.args), ctorFields(wantDecl, to, want.args)];
+      if (given.length !== wanted.length || !wanted.every((f) => given.some((g) => g.name === f.name))) return null;
+      const fields = wanted.map((f): readonly [string, Term] => [f.name, convert(valueAt(`${path}.${f.name}`, sc, at), given.find((g) => g.name === f.name)!.type, f.type)]);
+      return typed({ k: "ctor", tag: to.tag, fields, at }, want);
     };
 
     const isMath = (e: Expr, sc: Scope): boolean => e.k === "id" && e.name === "Math" && !sc.has("Math") && !scope.values.has("Math");
@@ -2501,7 +2567,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "bool":
           return { k: "bool", v: e.v, at: e.at };
         case "id": {
-          if (sc.has(e.name)) return valueAt(e.name, sc, e.at);
+          if (sc.has(e.name)) return narrowedTo(e.name, sc, e.at, want) ?? valueAt(e.name, sc, e.at);
           const b = scope.values.get(e.name);
           if (b) return useBinding(b, e.name, e.at);
           if (e.name === "undefined" || e.name === "null")
@@ -2646,7 +2712,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         }
         case "member": {
           const path = place(e, sc);
-          if (path !== null) return valueAt(path, sc, e.at);
+          if (path !== null) return narrowedTo(path, sc, e.at, want) ?? valueAt(path, sc, e.at);
           if (isMath(e.obj, sc)) {
             if (Object.hasOwn(MATH_CONSTANTS, e.name)) return { k: "num", v: MATH_CONSTANTS[e.name]!, at: e.at };
             return reject("S0131", e.at, `\`Math.${e.name}\` is outside the verifiable subset`, "only what the language specifies exactly is admitted", [MATH_HELP]);
@@ -3439,6 +3505,24 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       };
     };
 
+    /**
+     * The type that TypeScript gives `c ? x : null` without an annotation: that of `x`, or
+     * `null`. The other way round, and with `undefined`, the same.
+     */
+    const guessed = (init: Expr, sc: Scope): Type | undefined => {
+      if (init.k !== "cond") return undefined;
+      const [missing, other] = missingOf(init.e, sc) ? [missingOf(init.e, sc)!, init.t] : missingOf(init.t, sc) ? [missingOf(init.t, sc)!, init.e] : [null, null];
+      if (!missing || !other || missingOf(other, sc)) return undefined;
+      const type = typeOfExpr(other, sc);
+      if (!type || isLiteralType(type)) return undefined;
+      try {
+        return orMissing(missing, type, init.at);
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        return undefined;
+      }
+    };
+
     /** `next` elaborates what follows the block, when control can run off its end. */
     const block = (stmts: readonly Stmt[], sc: Scope, at: Span, next?: (sc: Scope) => Term): Term => {
       const [s, ...rest] = stmts;
@@ -3495,7 +3579,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           // In JavaScript the new name already hides the old one in its own initializer and earlier in the block.
           if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
             reject("S0133", s.at, `\`${s.name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
-          const type = s.type ? resolveType(file, s.type, tvars) : undefined;
+          const type = s.type ? resolveType(file, s.type, tvars) : guessed(s.init, sc);
           const value = expr(s.init, sc, type);
           const known = type ?? typeOf(value, sc);
           const filled = changedIn(rest).has(s.name);
