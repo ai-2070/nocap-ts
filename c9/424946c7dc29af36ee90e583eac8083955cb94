@@ -1,0 +1,115 @@
+src/refute/refute.ts
+  s_76e9218a6ba5d3::t_22c5de35d71d60 75-84,98
+docs/THREAT_MODEL.md
+  s_76e9218a6ba5d3::t_6d33fea0d07769 13-14,28-29,33-34
+src/syntax/ast.ts
+  s_76e9218a6ba5d3::t_0b3bb5a316559e 77-78,83-88
+src/diag/problems.ts
+  s_76e9218a6ba5d3::t_82e475e4ef95de 32,37,97-106,115,120,130,140
+  s_76e9218a6ba5d3::t_655ba1f0f6be08 133,136
+  s_76e9218a6ba5d3::t_f7b532f2cce899 134-135
+tests/check/check.test.ts
+  s_76e9218a6ba5d3::t_0a5dbe25deb02d 100
+src/kernel/show.ts
+  s_76e9218a6ba5d3::t_383e2bf19f49fd 35-37,132-133
+src/syntax/parser.ts
+  s_76e9218a6ba5d3::t_5c868d2ab8f50c 802,804
+  s_76e9218a6ba5d3::t_f18aeac4747242 806
+  s_76e9218a6ba5d3::t_dab9b34cc5380e 792
+  s_76e9218a6ba5d3::t_82e475e4ef95de 821-823,825,827-828
+  s_76e9218a6ba5d3::t_923fb4e5d0d9b1 454-455,678-687,689,789-791,793-801,803,805,807-808,824,826,829-830
+tests/invalid/throw-loop.ts
+  s_76e9218a6ba5d3::t_a5e510588a748a 4-7,9
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-3,8,10
+src/check.ts
+  s_76e9218a6ba5d3::t_a5a6e5b4cd8fee 167-168,318,352
+  s_76e9218a6ba5d3::t_e909914021bc1a 20-21,155-166,511
+  s_76e9218a6ba5d3::t_332e295c85e2eb 14
+src/refute/native.ts
+  s_76e9218a6ba5d3::t_e2054ec1fc78fe 6,30-44
+skills/nocap-ts/SKILL.md
+  s_76e9218a6ba5d3::t_9b095bd4438ddb 50-52,56-57
+src/calculus-id.ts
+  s_76e9218a6ba5d3::t_9b095bd4438ddb 4
+  s_76e9218a6ba5d3::t_65ffcfa43880e2 13
+tests/invalid/opaque-throws.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-7
+tests/refute/ordinary.test.ts
+  s_76e9218a6ba5d3::t_acf8e94c11f4dd 72,88-89,117
+  s_76e9218a6ba5d3::t_0baa98426f7fde 91,238
+  s_76e9218a6ba5d3::t_7703a2cb75916b 11,69,191-193,198-202,205,209-210,215-216,263,275-283
+  s_76e9218a6ba5d3::t_36e1044208fe75 87
+  s_76e9218a6ba5d3::t_5e4e2713bff2ad 194-197,203-204
+  s_76e9218a6ba5d3::t_829f07e09501db 253-254
+  s_76e9218a6ba5d3::t_9e78733eec8a6b 255
+  s_76e9218a6ba5d3::t_390a6ac10d8cc5 148
+  s_76e9218a6ba5d3::t_bc7de71f67a090 121
+tests/check/throws.test.ts
+  s_76e9218a6ba5d3::t_012c4e86b49a88 15-17
+  s_76e9218a6ba5d3::t_c78ab85d6a698f 1-14,18-22
+src/syntax/elaborate.ts
+  s_76e9218a6ba5d3::t_a5a6e5b4cd8fee 170-177,3817-3818
+  s_76e9218a6ba5d3::t_49ff71ecb9dc57 3294-3299,3301-3314,3334,3338
+  s_76e9218a6ba5d3::t_eb6ec75ab306b8 553-554,1997-2003,2067-2079,2220-2223,3046-3049
+  s_76e9218a6ba5d3::t_b1c3e7d2093468 319,3374-3385,3403-3420,3422,3424-3441,3466-3493
+  s_76e9218a6ba5d3::t_5f1433bc4ca74c 2733-2738,3649-3651
+  s_76e9218a6ba5d3::t_03c778939ed230 3801-3816,3819-3826,3829,3846-3852
+  s_76e9218a6ba5d3::t_6d824761c8dd20 358-360,373,377,380,385,399,401-402,404,422,433,464,470,478
+  s_76e9218a6ba5d3::t_6590888fcd22af 990-994,997-999
+  s_76e9218a6ba5d3::t_9e78733eec8a6b 321-329,3386-3402,3421,3423
+  s_76e9218a6ba5d3::t_0bd0b8fdf550a7 995-996
+  s_76e9218a6ba5d3::t_67dd55b21e2959 1000-1003,1217-1219,1279-1280,1837
+  s_76e9218a6ba5d3::t_f3290b97e48e95 3300,3362
+  s_76e9218a6ba5d3::t_4b35bf75e430f9 59,156-166,331,336-340,361,429-432,434-439,446
+  s_76e9218a6ba5d3::t_e902c27d55c4e1 366-372,389,403
+  s_76e9218a6ba5d3::t_de0946d828366a 320
+tests/invalid/let-callback.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-14
+tests/invalid/try-changed.ts
+  s_76e9218a6ba5d3::t_a5e510588a748a 4-5,7-9,11,14-15
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-3,6,10,12-13,16
+tests/check/doctor.test.ts
+  s_76e9218a6ba5d3::t_dab9b34cc5380e 23
+  s_76e9218a6ba5d3::t_0a5dbe25deb02d 37
+tests/invalid/url-eq.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-15
+docs/GUIDE.md
+  s_76e9218a6ba5d3::t_b76ebd1b0ff599 100-109,123-152,198,200,223-224,236-237
+tests/syntax/frontend.test.ts
+  s_76e9218a6ba5d3::t_0a5dbe25deb02d 41-44
+tests/invalid/throw-uncaught.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-3,6
+  s_76e9218a6ba5d3::t_a5e510588a748a 4-5
+tests/invalid/throw-unused.ts
+  s_76e9218a6ba5d3::t_e68d206e383c56 1,9
+  s_76e9218a6ba5d3::t_00f450f44ea30b 2-8
+tests/invalid/throw-arrow.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-13
+tests/invalid/try-catch-name.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-12
+tests/invalid/let-arrow.ts
+  s_76e9218a6ba5d3::t_00f450f44ea30b 1-11
+src/syntax/throws.ts
+  s_76e9218a6ba5d3::t_22587438755a73 1-14,16,18-111,114-259,261-262,267-273,281-287
+  s_76e9218a6ba5d3::t_827e979bca2325 15,112-113,263-266,274-280
+  s_76e9218a6ba5d3::t_a2cebe8b553d7d 17
+  s_76e9218a6ba5d3::t_31f5587c1a3999 260
+tests/valid/try.ts
+  s_76e9218a6ba5d3::t_3104b71828f092 1-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c9424946c7dc29af36ee90e583eac8083955cb94",
+  "prompts": {},
+  "sessions": {
+    "s_76e9218a6ba5d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "83750b1a-8cd9-4742-b4d0-17d0ef0b1c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "LZL0 <12474488+LZL0@users.noreply.github.com>"
+    }
+  }
+}
