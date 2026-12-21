@@ -3132,7 +3132,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       if (name === "slice" ? !(e.args.length === 1 && first?.k === "num" && first.text === "1") : e.args.length !== takes)
         return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "slice" ? "only `xs.slice(1)` is read" : `it takes ${takes} argument${takes === 1 ? "" : "s"} here`);
       const any: Type = { k: "tvar", name: "'any" };
-      const callback = (f: Expr, params: readonly Type[], result: Type): Term => {
+      const callback = (given: Expr, params: readonly Type[], result: Type): Term => {
+        // `xs.filter(Boolean)` keeps what `if (x)` would take: as `(x) => Boolean(x)`, which is read exactly.
+        const truth = given.k === "id" && given.name === "Boolean" && !sc.has("Boolean") && !scope.values.has("Boolean") && params.length === 1;
+        const f: Expr = truth ? { k: "arrow", tparams: [], params: [{ name: "'b", at: given.at }], body: { k: "call", fn: given, args: [{ k: "id", name: "'b", at: given.at }], at: given.at }, at: given.at } : given;
         const t = expr(f, sc, { k: "fn", params, result });
         const known = typeOf(t, sc);
         // Given a second parameter, the function would see the index.

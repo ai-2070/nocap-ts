@@ -40,6 +40,8 @@ usage:
                                 searched for a counterexample; proofs are always checked again
       --watch                   check again whenever a file that was read changes
       --deny-axioms             make any use of an axiom an error
+      --allow-opaque <names>    with --deny-axioms: let laws rest on these opaque functions, given
+                                by name or as file:name, comma-separated; axioms are still refused
       --against <report.json>   also compare with a saved report: fail if a law it proved
                                 is not proved now, or if it was made under another calculus
   nocap-ts test [path]...       run the laws in these files as ordinary code on many values, also
@@ -157,7 +159,7 @@ const load = (entries: readonly string[]): { files: Map<string, string>; resolut
 const editable = (path: string): boolean => !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !/(^|\/)node_modules\//.test(path);
 
 /** Everything a check needs, so that it can be handed to a worker. `known` is for `checkKnowing`. */
-type Job = { readonly known: ReadonlySet<string>; readonly fix: boolean; readonly doctor?: readonly string[]; readonly test?: boolean; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly saved: string | null; readonly text: boolean };
+type Job = { readonly known: ReadonlySet<string>; readonly fix: boolean; readonly doctor?: readonly string[]; readonly test?: boolean; readonly files: Map<string, string>; readonly resolutions: Map<string, string>; readonly denyAxioms: boolean; readonly allowOpaque?: readonly string[]; readonly saved: string | null; readonly text: boolean };
 type Done = { readonly ok: boolean; readonly out: string; readonly searched?: ReadonlySet<string>; /** Files to write, with their new text. */ readonly write?: ReadonlyMap<string, string>; readonly fixed?: readonly string[] };
 
 const perform = (job: Job): Done => {
@@ -165,7 +167,7 @@ const perform = (job: Job): Done => {
     const report = doctor(job.files, job.doctor, job.resolutions);
     return { ok: true, out: job.text ? renderDoctor(report) : JSON.stringify(report, null, 2) };
   }
-  const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms, autos: new Map() };
+  const options = { resolutions: job.resolutions, denyAxioms: job.denyAxioms, allowOpaque: job.allowOpaque ?? [], autos: new Map() };
   // Every step of `--fix` checks the same laws again.
   const known = new Set(job.known);
   const searched = new Set<string>();
@@ -378,7 +380,15 @@ const main = async (argv: readonly string[]): Promise<number> => {
       const at = rest.indexOf("--against");
       const baseline = at >= 0 ? rest[at + 1] : undefined;
       if (at >= 0 && (baseline === undefined || baseline.startsWith("-"))) fail(`--against needs a file\n\n${USAGE}`);
-      const args = rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1));
+      const allowAt = rest.flatMap((a, i) => (a === "--allow-opaque" ? [i] : []));
+      const allowOpaque = allowAt.flatMap((i) => {
+        const names = rest[i + 1];
+        if (names === undefined || names.startsWith("-")) return fail(`--allow-opaque needs the names of opaque functions\n\n${USAGE}`);
+        return names.split(",").map((n) => n.trim()).filter((n) => n !== "");
+      });
+      if (allowAt.length && !rest.includes("--deny-axioms")) fail("--allow-opaque goes with --deny-axioms: without it, every opaque function is allowed");
+      const taken = new Set([...(at >= 0 ? [at, at + 1] : []), ...allowAt.flatMap((i) => [i, i + 1])]);
+      const args = rest.filter((_, i) => !taken.has(i));
       const unknown = args.find((a) => a.startsWith("-") && !["--text", "--json", "--deny-axioms", "--watch", "--fix", "--cache"].includes(a));
       if (unknown) fail(`unknown option ${unknown}\n\n${USAGE}`);
       if (args.includes("--fix") && args.includes("--watch")) fail("--fix and --watch exclude each other");
@@ -391,6 +401,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
           known,
           fix: args.includes("--fix"),
           denyAxioms: args.includes("--deny-axioms"),
+          allowOpaque,
           saved: baseline === undefined ? null : (read(baseline) ?? fail(`cannot read ${baseline}`)),
           text: asText(args),
         };

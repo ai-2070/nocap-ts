@@ -180,7 +180,8 @@ Taking data apart:
 
 Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `includes` (strings, bigints and
 booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `length`, which is a
-`number`. They are given a function of the element alone, without the index. Each is an
+`number`. They are given a function of the element alone, without the index, or
+`Boolean`: `xs.filter(Boolean)` keeps what `if (x)` would take. Each is an
 ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
 functions of the same kind, whose `length`, `count` and `sum` are bigints that `arith` can read.
@@ -249,7 +250,10 @@ under `axioms`, because the law rests on it being a function of its arguments th
 always returns and never throws. Nothing checks that, except that the function does not
 itself mention `throw`, `await`, `Date`, `Math.random` and the like, and is not read to
 call one that may throw. `--deny-axioms` refuses
-such laws. An axiom cannot be about an opaque function: give the law a premise.
+such laws, and `--deny-axioms --allow-opaque normalize,describe` lets through those that rest
+only on the opaque functions named, by name or as `file.ts:name`, while it still refuses
+every `axiom(...)`. A name that is not declared opaque is an error (`A0005`). An axiom
+cannot be about an opaque function: give the law a premise.
 
 Counterexamples are looked for with what JavaScript's own functions really give. Where a
 law hangs on one of yours, none is found.
@@ -529,7 +533,8 @@ proved now (`K0002`) or if the report was made under other rules (`K0001`).
 - `L....` laws and proof files: missing proof, not a proof, not a law.
 - `R0001` the law is false: a counterexample is given.
 - `A....` axioms: `A0001` used under `--deny-axioms`, `A0002` false, `A0003`
-  proves a false law, `A0004` an opaque function under `--deny-axioms`. `L014.` what
+  proves a false law, `A0004` an opaque function under `--deny-axioms`, `A0005` an
+  `--allow-opaque` name that is not declared opaque. `L014.` what
   cannot be opaque.
 - `P....` proof steps: `P0001` open goal, `P02..` refl, `P03..` rewrite and
   facts, `P04..` induction, `P05..` cases, `P06..` absurd, `P07..` arith, `P08..` auto.

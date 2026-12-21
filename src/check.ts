@@ -91,6 +91,12 @@ export type CheckOptions = {
   readonly autos?: Map<string, Proof>;
   /** Make any use of an axiom, or of a function that is declared opaque, an error. */
   readonly denyAxioms?: boolean;
+  /**
+   * Opaque functions that `denyAxioms` lets through, by name or as `file:name`: each
+   * is taken to be a function, which is all an opaque function is taken to be. Axioms
+   * are still refused.
+   */
+  readonly allowOpaque?: readonly string[];
 };
 
 /** A report, and the keys of the statements that were searched for a counterexample without finding one. */
@@ -592,13 +598,30 @@ export const checkKnowing = (files: ReadonlyMap<string, string>, known: Readonly
       const o = E.opaques.get(x.name);
       return o ? [{ kind: "opaque", name: o.short, file: o.file, hash: sha256Hex(o.text) }] : [];
     });
-  if (options.denyAxioms)
+  const allowed = options.allowOpaque ?? [];
+  const isAllowed = (o: { readonly name: string; readonly file: string }): boolean => allowed.includes(o.name) || allowed.includes(`${o.file}:${o.name}`);
+  if (options.denyAxioms) {
     for (const p of prelims) {
-      const [first] = p.status === "proved" ? opaquesOf(p) : [];
+      const [first] = p.status === "proved" ? opaquesOf(p).filter((o) => !isAllowed(o)) : [];
       if (!first) continue;
       p.status = "invalid-proof";
-      p.diags = [{ code: "A0004", title: `\`${p.law}\` rests on the opaque function \`${first.name}\`, and this run allows none`, at: E.opaques.get(`@${first.file}:${first.name}`)!.at, label: "declared here", notes: [], help: [`write \`${first.name}\` in the verifiable subset, and take it out of \`opaque\``, "or run without `--deny-axioms`"] }];
+      p.diags = [
+        {
+          code: "A0004",
+          title: `\`${p.law}\` rests on the opaque function \`${first.name}\`, and this run ${allowed.length ? "does not allow it" : "allows none"}`,
+          at: E.opaques.get(`@${first.file}:${first.name}`)!.at,
+          label: "declared here",
+          notes: [],
+          help: [`write \`${first.name}\` in the verifiable subset, and take it out of \`opaque\``, `or allow it by name: \`--allow-opaque ${first.name}\``],
+        },
+      ];
     }
+    // A name that is no opaque function would allow nothing, and say nothing: a slip of the pen.
+    const declared = [...E.opaques.values()];
+    for (const name of allowed)
+      if (!declared.some((o) => name === o.short || name === `${o.file}:${o.short}`))
+        top.push({ code: "A0005", title: `\`--allow-opaque\` names \`${name}\`, which is not declared opaque`, notes: [], help: [declared.length ? `declared opaque are ${declared.map((o) => `\`${o.short}\``).join(", ")}` : "declare it next to the laws: `export const assumed = opaque(f);`"] });
+  }
 
   const assumptionsOf = (p: Prelim): Assumption[] => [
     ...(p.models ?? []),

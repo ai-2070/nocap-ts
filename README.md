@@ -125,7 +125,7 @@ A law is about the function it mentions, not the class or handler that wraps it.
 ### From a source checkout
 
     bun install                      # type definitions only
-    bun src/main.ts check [path]... [--text | --json] [--watch] [--fix] [--cache] [--deny-axioms] [--against report.json]
+    bun src/main.ts check [path]... [--text | --json] [--watch] [--fix] [--cache] [--deny-axioms [--allow-opaque names]] [--against report.json]
     bun src/main.ts guide            # the whole language, sized for a model's context
     bun run build                    # dist/nocap-ts, a single executable
 
@@ -162,7 +162,8 @@ Each law gets one verdict:
   and writes the proofs that go through.
 - **Axioms are visible.** `axiom(...)` states something without proof. Every
   law that rests on one lists it, the search for counterexamples runs on it,
-  and `--deny-axioms` refuses them all.
+  and `--deny-axioms` refuses them all. With `--allow-opaque normalize`, it still refuses
+  every axiom, but lets laws rest on the opaque functions named.
 - **Tests where proofs do not reach.** `nocap-ts test` runs every law on many values,
   also one about code that is outside the subset, and says `tested`, `failed` with the
   values, or `untested`. It runs your code and proves nothing; `check` never reads it.

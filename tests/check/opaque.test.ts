@@ -66,6 +66,18 @@ test("a function that is declared opaque is listed with every law that reaches i
   expect(run(ASSUMED.replace("export const assumed = opaque(tidy);\n", "")).verdicts[0]!.status).toBe("unsupported");
 });
 
+test("--allow-opaque lets the opaque functions it names through --deny-axioms, and nothing else", () => {
+  const allowed = (names: string[]) => run(ASSUMED, { denyAxioms: true, allowOpaque: names });
+  for (const names of [["tidy"], ["m.ts:tidy"]]) {
+    const r = allowed(names);
+    expect([r.ok, r.verdicts[0]!.status]).toEqual([true, "proved"]);
+    // It is still an assumption, and still listed.
+    expect(r.verdicts[0]!.axioms.map((a) => [a.kind, a.name])).toEqual([["opaque", "tidy"]]);
+  }
+  const wrong = allowed(["tydi"]);
+  expect([wrong.ok, wrong.verdicts[0]!.status, wrong.verdicts[0]!.diagnostics.map((d) => d.code), wrong.diagnostics.map((d) => d.code)]).toEqual([false, "invalid-proof", ["A0004"], ["A0005"]]);
+});
+
 test("what cannot be a function of its arguments cannot be opaque", () => {
   const codes = (fn: string): string[] => run(`${fn}\nexport const assumed = opaque(g);\nexport const t = law((s: string): boolean => g(s) === g(s));\nexport const p = prove(t, () => refl);\n`).diagnostics.map((d) => d.code);
   for (const body of ["{ return s + Date.now(); }", "{ if (s === \"\") throw new Error(); return s; }", "{ return s.localeCompare(\"a\") > 0 ? s : \"\"; }", "{ return Math.random() > 0.5 ? s : \"\"; }", "{ console.log(s); return s; }"])
