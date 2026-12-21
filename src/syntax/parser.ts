@@ -17,6 +17,8 @@ const BINARY: Record<string, number> = {
   "<<": 9, "+": 10, "-": 10, "*": 11, "/": 11, "%": 11, "**": 12,
 };
 
+/** The errors of the language, which `throw new X(...)` may make. */
+const ERRORS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "URIError", "ReferenceError", "EvalError"]);
 const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", "&=", "|=", "^=", "&&=", "||=", "??="]);
 
 /** Names that mean a built-in type. */
@@ -806,10 +808,27 @@ const parser = (file: string, toks: readonly Tok[]) => {
           if (named && caught) return reject("S0106", at(caught), "what a `catch` caught is not read", "a proof does not know what was thrown, or what JavaScript throws", ["leave it out: `catch { ... }`"]);
           return { k: "try", body, handler, at: span(start, prevEnd()) };
         }
-        case "throw":
-          return reject("S0106", at(t), `\`${t.text}\` is outside the verifiable subset`, "verified functions return a value for every input", [
-            "return a tagged union such as `{ tag: \"err\", message }` instead of throwing",
-          ]);
+        case "throw": {
+          i++;
+          if (peek().nl) reject("S0106", at(t), "`throw` needs its value on the same line", "JavaScript would end the statement here");
+          // `new Error(...)`, and its kin of the language: what they are made of is all there is to them.
+          if (is("new") && peek(1).kind === "id" && ERRORS.has(peek(1).text) && !is(".", 2)) {
+            i += 2;
+            const parts: Expr[] = [];
+            if (eat("(")) {
+              while (!is(")")) {
+                parts.push(parseExpr());
+                if (!eat(",")) break;
+              }
+              expect(")");
+            }
+            eat(";");
+            return { k: "throw", parts, at: span(start, prevEnd()) };
+          }
+          const value = parseExpr();
+          eat(";");
+          return { k: "throw", parts: [value], at: span(start, prevEnd()) };
+        }
         case "function":
         case "class":
           return reject("S0127", at(t), `nested \`${t.text}\` declarations are outside the verifiable subset`, undefined, ["declare a `const` arrow function instead"]);

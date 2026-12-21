@@ -1,6 +1,16 @@
 # Plan: functions that throw
 
-Status: proposed. Nothing here is built yet.
+Status: built, with `try` and `catch`, which this plan first left out. Where it differs
+from what follows, the code and `docs/GUIDE.md` say what is.
+
+- `try { ... } catch { ... }` is read: the block becomes a function of its own, as a loop
+  does, whose `?Thrown` the `catch` takes. What was caught is not read, nor `finally`.
+- What JavaScript's own functions throw is read for `decodeURIComponent`, `encodeURIComponent`,
+  `decodeURI`, `encodeURI` and `new URL`: opaque, and may throw. Running out of stack, or
+  a string that would be too long, is left out, also inside a `try`.
+- A function of the program that may throw cannot be opaque. A function that may throw is
+  only read where it is called, not inside an arrow function.
+- The pass is `src/syntax/throws.ts`. The kernel and its Lean model did not change.
 
 ## Goal
 

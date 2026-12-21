@@ -46,7 +46,9 @@ test("the gate names what is outside the subset", () => {
     ["export const f = (xs: readonly bigint[]): readonly bigint[] => { const out: bigint[] = []; out.push(1n); return out; };", "ok"],
     ["export const f = (xs: bigint[]): bigint => { xs.push(1n); return 1n; };", "S0104"],
     ["export const f = (x: bigint): bigint => { for (;;) {} };", "S0103"],
-    ["export const f = (x: bigint): bigint => { throw new Error('no'); };", "S0106"],
+    // A `throw` is read; what is thrown is not, nor what `finally` does.
+    ["export const f = (x: bigint): bigint => { throw new Error('no'); };", "ok"],
+    ["export const f = (x: bigint): bigint => { try { return x; } finally {} };", "S0106"],
     ["export const f = (x: bigint): bigint => { console.log(x); return x; };", "S0104"],
     ["export const f = (x: bigint): bigint => Date.now() > 0 ? x : x;", "S0111"],
     ["export const f = (x: bigint): bigint => x / 2n;", "S0112"],

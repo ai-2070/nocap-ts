@@ -74,7 +74,8 @@ test("a wrong proof is invalid, and the message points at the step", () => {
 
 test("proof files are data: malformed proofs are reported, never run", () => {
   const cases: [string, string][] = [
-    ["export const p = prove(laws.addZero, (x) => { throw new Error('boom'); });", "S0106"],
+    // Read as a statement, and still no proof: it is never run.
+    ["export const p = prove(laws.addZero, (x) => { throw new Error('boom'); });", "L0301"],
     ["export const p = prove(laws.addZero, (x) => process.exit(0));", "L0301"],
     ["export const p = prove(laws.addZero, (x) => refl());", "L0303"],
     ["export const p = prove(laws.addZero, (x) => rewrite(x, refl));", "L0302"],

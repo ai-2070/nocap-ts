@@ -56,7 +56,7 @@ import { EFFECTS, MAX_NESTING, Reject, reject, tooDeep, type Decl, type Expr, ty
 import { lift, type FnType, type Lifted } from "./lift.ts";
 import { parseModule } from "./parser.ts";
 import { BIGINT_TEXT, NUMBER_TEXT, PARSERS, STRING_LENGTH, STRING_LESS, TO_FIXED, isStringMethod, regexMethod, stringMethod, type Opaque } from "./strings.ts";
-import { OK, THROWING, THROWN, THROWS, THROWS_DECL, URL_DECL, URL_PARTS, URL_TYPE, refusalOf, thrown, thrownType } from "./throws.ts";
+import { OK, THROW, THROWING, THROWN, THROWS, THROWS_DECL, URL_DECL, URL_PARTS, URL_TYPE, refusalOf, thrown, thrownType } from "./throws.ts";
 
 export const API_NAMES = new Set(["law", "axiom", "prove", "model", "opaque", "refl", "auto", "hole", "absurd", "arith", "rewrite", "rewriteBack", "cases", "have", "eq", "implies", "concat"]);
 
@@ -163,6 +163,8 @@ export type Local = {
   readonly mutable?: true;
   /** Has no value here: a `let` without one yet, or one that a `try` may have changed before something was thrown. */
   readonly unset?: string;
+  /** What a test has ruled out here, that the value could be before. */
+  readonly gone?: readonly (keyof typeof MISSING)[];
 };
 export type Scope = ReadonlyMap<string, Local>;
 
@@ -322,7 +324,7 @@ const constsOf = (stmts: readonly Stmt[]): string[] => stmts.flatMap((s) => (s.k
 const returnsAlways = (stmts: readonly Stmt[]): boolean => {
   const last = stmts[stmts.length - 1];
   if (!last) return false;
-  if (last.k === "return") return true;
+  if (last.k === "return" || last.k === "throw") return true;
   if (last.k === "if") return last.else !== undefined && returnsAlways(last.then) && returnsAlways(last.else);
   if (last.k === "try") return returnsAlways(last.body) && returnsAlways(last.handler);
   return false;
@@ -436,6 +438,9 @@ const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): S
         case "try":
           st(s.body, inArrow);
           st(s.handler, inArrow);
+          break;
+        case "throw":
+          s.parts.forEach((p) => ex(p, inArrow));
           break;
         case "open":
           ex(s.init, inArrow);
@@ -1417,6 +1422,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     return out ?? undefined;
   };
   const signed = (key: string): Def | null => {
+    // Where `throw` is: no value comes of it, so it passes for any.
+    if (key === THROW) return { name: key, tparams: [], params: null, result: { k: "never" }, body: TRUE };
     const type = isOpaque(key) ? opaqueTypes.get(key) : undefined;
     if (type) return { name: key, tparams: [], params: type.params.map((t, i) => ({ name: `x${i}`, type: t })), result: type.result, body: TRUE };
     if (declaredOpaque.has(key)) return opaqueSignature(key);
@@ -1635,7 +1642,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const out = new Map<string, Local>();
       for (const [k, val] of sc) if (!k.startsWith(path + ".")) out.set(k, val);
       // Not missing: from here on the path means the value itself.
-      if (isSome(ctor.tag)) return out.set(path, { type: type.args[0]!, name: `${varOf(path, sc)}?` });
+      if (isSome(ctor.tag)) return out.set(path, { type: type.args[0]!, name: `${varOf(path, sc)}?`, gone: [...(sc.get(path)?.gone ?? []), plainTag(type.name) as keyof typeof MISSING] });
       out.set(path, { ...sc.get(path), type, narrowed: ctor.tag });
       for (const f of ctorFields(decl, ctor, type.args)) out.set(`${path}.${f.name}`, { type: f.type });
       return out;
@@ -2525,7 +2532,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const equal = (e: Expr & { k: "binary" }, sc: Scope, numeric: boolean): Term => {
       const missing = missingOf(e.l, sc) ?? missingOf(e.r, sc);
       const other = missing ? typeOfExpr(missingOf(e.l, sc) ? e.r : e.l, sc) : undefined;
-      if (missing && other && !isMaybe(other)) return reject("S0116", e.at, `this is never \`${missing}\``, `its type does not include \`${missing}\``);
+      if (missing && other && !isMaybe(other)) {
+        // A test on the way here has ruled it out: the answer is known.
+        const path = place(missingOf(e.l, sc) ? e.r : e.l, sc);
+        if (path !== null && sc.get(path)?.gone?.includes(missing)) return FALSE;
+        return reject("S0116", e.at, `this is never \`${missing}\``, `its type does not include \`${missing}\``);
+      }
       const { terms, type } = alike(e.l, e.r, sc);
       const inner = isMaybe(type) ? (isMaybe(type.args[0]) ? type.args[0].args[0] : type.args[0]) : undefined;
       if (missing && !inner) return reject("S0116", e.at, `this is never \`${missing}\``, type ? `its type does not include \`${missing}\`` : "its type is not known here");
@@ -3549,6 +3561,12 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           return loop(s, sc, (inner) => block(rest, inner, s.at, next));
         case "try":
           return attempt(s, sc, (inner) => block(rest, inner, s.at, next));
+        case "throw": {
+          if (rest.length) reject("S0122", rest[0]!.at, "this statement can never run", "it comes after a `throw`");
+          if (!datas.has(THROWS)) datas.set(THROWS, THROWS_DECL);
+          // What is thrown is not kept; what it is made of is worked out first, and may throw before.
+          return [...s.parts].reverse().reduce<Term>((then, part) => ignored(expr(part, sc), then), { k: "ref", name: THROW, at: s.at });
+        }
         case "let": {
           if (sc.has(s.name) || scope.values.has(s.name) || GLOBAL_VALUES.has(s.name))
             reject("S0133", s.at, `\`${s.name}\` is already in scope`, "a `let` inside a function cannot reuse a name", ["choose another name"]);
@@ -3886,7 +3904,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   if ([...opaqueTypes.keys()].some((name) => name in THROWING)) datas.set(THROWS, THROWS_DECL);
   const typing: Program = {
     datas,
-    defs: new Map([...defs, ...[...opaqueTypes].map(([name, t]) => [name, { name, tparams: [], params: t.params.map((type, i) => ({ name: `x${i}`, type })), result: t.result, body: TRUE }] as const)]),
+    defs: new Map([
+      ...defs,
+      ...[...opaqueTypes].map(([name, t]) => [name, { name, tparams: [], params: t.params.map((type, i) => ({ name: `x${i}`, type })), result: t.result, body: TRUE }] as const),
+      [THROW, { name: THROW, tparams: [], params: null, result: { k: "never" }, body: TRUE }] as const,
+    ]),
   };
   const passed = thrown(typing, defs);
   for (const [name, r] of passed.refused) rejected.set(name, { code: "S0106", title: r.title, ...(r.at ? { at: r.at } : {}), label: r.label, notes: [], help: [r.help] });

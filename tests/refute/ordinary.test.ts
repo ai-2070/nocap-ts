@@ -51,7 +51,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
 const OBJECTS = Object.keys(FIELDS);
 const T = [...OBJECTS, "Role", "string", "number", "boolean", "string | null", "Role | undefined", "User | null", "Base | undefined", "Shape | null", "number | null", "string[]", "Role[]", "User[]", "Base | null | undefined", "string | null | undefined", "ReadonlySet<string>", "ReadonlyMap<string, number>", "readonly [string, number]", "number | undefined"];
 /** What functions give: the types with the most ways to be made are in it more often. */
-const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string"];
+const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string", "Box"];
 type V = { readonly n: string; readonly t: string };
 const base = (t: string): string => t.replace(/ \| (null|undefined)/g, "");
 const maybe = (t: string): boolean => t !== base(t);
@@ -70,6 +70,9 @@ const path = (vs: readonly V[]): V => {
 };
 const lits = ['"a"', '"b"', '"c"', '""', '"box"', '"d"', '"%"', '"http://x/"'];
 const test1 = (d: number, vs: readonly V[]): string => {
+  // A number that may be missing, compared as JavaScript compares `undefined`.
+  const loose = vs.filter((v) => v.t === "number | undefined" && !v.n.includes("?."));
+  if (d > 0 && loose.length && ri(6) === 0) return `${pick(loose).n}! ${pick([">", "<", ">=", "<="])} ${val(d - 1, "number", vs)}`;
   const p = path(vs);
   switch (d > 0 && ri(3) === 0 ? 10 + ri(6) : ri(d <= 0 ? 7 : 19)) {
     case 0: return p.n;
@@ -156,7 +159,7 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
   const p = path(vs);
   switch (ri(d <= 0 ? 1 : 12)) {
     case 1: return `if (${test1(1, vs)}) { ${stmt(d - 1, t, vs)} } ${stmt(d - 1, t, vs)}`;
-    case 2: return `if (${test1(1, vs)}) return ${val(1, t, vs)}; ${stmt(d - 1, t, vs)}`;
+    case 2: return `if (${test1(1, vs)}) ${ri(3) ? `return ${val(1, t, vs)}` : `throw new ${pick(["Error", "RangeError"])}(${val(0, "string", vs)})`}; ${stmt(d - 1, t, vs)}`;
     case 3: {
       const n = `k${names++}`;
       const u = pick(T);
@@ -188,6 +191,8 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
     case 6: {
       const n = `k${names++}`;
       const m = `k${names++}`;
+      // Past the end of an array there is `undefined`: a number that may be missing.
+      if (ri(3) === 0) return `const [${n}] = ${val(1, "string[]", vs)}.map((s) => s.length); ${stmt(d - 1, t, [...vs, { n, t: "number | undefined" }])}`;
       return ri(2)
         ? `const [${n}, ${m}] = ${val(2, "readonly [string, number]", vs)}; ${stmt(d - 1, t, [...vs, { n, t: "string" }, { n: m, t: "number" }])}`
         : `const [${n} = ${pick(lits)}, , ...${m}] = ${val(2, "string[]", vs)}; ${stmt(d - 1, t, [...vs, { n, t: "string" }, { n: m, t: "string[]" }])}`;
@@ -209,7 +214,7 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
       // A `let` that a loop changes.
       const [n, x] = [`k${names++}`, `k${names++}`];
       const inner = [...vs, { n: x, t: "string" }, { n, t: "number" }];
-      const body = pick([`${n} += ${x}.length;`, `if (${x} === ${pick(lits)}) ${n} = ${val(0, "number", inner)};`, `${n} = ${n} + 1; if (${x} === ${pick(lits)}) break;`, `try { ${n} += decodeURIComponent(${x}).length; } catch { continue; }`]);
+      const body = pick([`${n} += ${x}.length;`, `if (${x} === ${pick(lits)}) ${n} = ${val(0, "number", inner)};`, `${n} = ${n} + 1; if (${x} === ${pick(lits)}) break;`, `try { ${n} += decodeURIComponent(${x}).length; } catch { continue; }`, `if (${x} === ${pick(lits)}) throw new Error(${x}); ${n} += 1;`]);
       return `let ${n} = ${pick(["0", "1", "-0"])}; for (const ${x} of ${pick(['["a", "%", "b"]', "[]", '["%41", ""]', ...vs.filter((v) => v.t === "string[]").map((v) => v.n)])}) { ${body} } ${stmt(d - 1, t, [...vs, { n, t: "number" }])}`;
     }
     default: return `return ${val(2, t, vs)};`;
@@ -269,7 +274,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ']) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ', "throw new"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));

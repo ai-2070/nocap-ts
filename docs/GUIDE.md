@@ -102,8 +102,8 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
 
 Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
 `switch (x.kind) { case "a": return ...; }`, `return e;`, `for (const x of xs) ...` with
-`break` and `continue`, `let x: T = e;` with `x = e;` and `x += e;`, and
-`try { ... } catch { ... }`. Every path returns.
+`break` and `continue`, `let x: T = e;` with `x = e;` and `x += e;`,
+`try { ... } catch { ... }`, and `throw new Error(...)`. Every path returns or throws.
 
 A `let` is a name that is given new values: from `x = e;` on, `x` is the new value. One
 declared without a value, `let x: T;`, needs a type, and cannot be read until something
@@ -125,6 +125,16 @@ Once the function returns, nothing changes it, so `return keep(out)` may use it 
 given for one. A law cannot hold for any `Iterable`, as a real one may never end.
 `while`, `do`, `for (let ...)` and `for ... in` are not read.
 A `const` or a `let` cannot reuse a name that is already in scope.
+
+`throw` throws: `throw new Error(...)`, or another error of the language (`TypeError`,
+`RangeError`, ...), or any value. What is thrown is not kept, but what it is made of is
+worked out first. A law about a function that checks its arguments says where it holds:
+
+    export const between = (a: string, b: string): string => {
+      if (!isRank(a)) throw new Error(`Not a rank: ${a}`);
+      ...
+    };
+    export const above = law((a: string, b: string): boolean => !isRank(a) || !isRank(b) || between(a, b) > a);
 
 Some of JavaScript's own functions throw for some arguments: `decodeURIComponent`,
 `encodeURIComponent`, `decodeURI`, `encodeURI` and `new URL(text)`. They are opaque (see
@@ -199,7 +209,7 @@ type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
 ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
-Not in the subset: `var`, assignment to anything but a `let`, loops other than `for ... of`, classes, `this`, `throw`, `async`,
+Not in the subset: `var`, assignment to anything but a `let`, loops other than `for ... of`, classes, `this`, `async`,
 methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
 other than `new Set`, `new Map` and `new URL`, what a `catch` caught, `finally`,
 `/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every

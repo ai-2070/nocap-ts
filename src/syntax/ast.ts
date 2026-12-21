@@ -84,6 +84,8 @@ export type Stmt =
   | { readonly k: "let"; readonly name: string; readonly type?: TypeExpr; readonly init?: Expr; readonly at: Span }
   /** `x = value;` for a `let` of this function. */
   | { readonly k: "assign"; readonly target: string; readonly value: Expr; readonly at: Span }
+  /** `throw new Error(...)`: what is thrown is not kept, but what it is made of is worked out. */
+  | { readonly k: "throw"; readonly parts: readonly Expr[]; readonly at: Span }
   /** `try { ... } catch { ... }`. What was thrown is not looked at. */
   | { readonly k: "try"; readonly body: readonly Stmt[]; readonly handler: readonly Stmt[]; readonly at: Span }
   /** `for (const x of xs) ...`, or with a pattern: `for (const [k, v] of pairs)`. */
