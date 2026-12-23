@@ -1,6 +1,6 @@
 # Plan: positions in arrays
 
-Status: milestone 1 is built.
+Status: milestones 1 and 2 are built.
 
 ## Goal
 
@@ -28,8 +28,10 @@ They are definitions in `src/syntax/arrays.ts`, in the subset:
   `xs.slice(1)` and `i + 1`. It is used only for a function with two parameters. One with a
   single parameter keeps the definition it has, so that laws proved today keep their
   statements and their proofs.
-- A function given by name with two parameters gets the index too, as in JavaScript,
-  also when the second is optional. One with three, the array, stays out.
+- A function given by name whose second parameter is a `number` gets the index too, as
+  in JavaScript. One whose second parameter can be left out stays out, as before: it
+  would get the index and not its default, which is seldom meant. So does one with
+  three, which would get the array.
 - `reduce` with an index stays out at first.
 - `findIndex(xs, f)` is `-1` for an empty array, `0` when `f(xs[0])`, and else one more
   than in the rest, unless that is `-1`.

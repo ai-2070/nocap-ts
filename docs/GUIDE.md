@@ -182,7 +182,8 @@ Taking data apart:
 Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `findIndex`, `includes` (strings,
 bigints and booleans), `indexOf` (those and numbers), `concat`, `join`, `reduce` with a start value,
 `slice` with whole numbers written out, from 0 up (`xs.slice(0, 3)`; recursion goes over
-`xs.slice(1)` only), and `length`, which is a `number`. They are given a function of the element alone, without the index, or
+`xs.slice(1)` only), and `length`, which is a `number`. They are given a function of the element, or, but for
+`reduce`, of the element and its index (`xs.map((x, i) => ...)`), or
 `Boolean`: `xs.filter(Boolean)` keeps what `if (x)` would take. Each is an
 ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has

@@ -86,7 +86,7 @@ const MAX_CASES = 200;
 /** Array methods that are read, with their number of arguments. */
 const ARRAY_METHODS: Record<string, number> = { map: 1, flatMap: 1, filter: 1, some: 1, every: 1, find: 1, findIndex: 1, includes: 1, indexOf: 1, concat: 1, join: 1, reduce: 2, slice: 2 };
 /** The definitions a method can come to, where that is not the one of its own name. */
-const ARRAY_PARTS: Readonly<Record<string, readonly string[]>> = { slice: ["rest", "take", "drop"], indexOf: ["indexOf", "indexOfNumber"] };
+const ARRAY_PARTS: Readonly<Record<string, readonly string[]>> = { slice: ["rest", "take", "drop"], indexOf: ["indexOf", "indexOfNumber"], ...Object.fromEntries(["map", "flatMap", "filter", "some", "every", "find", "findIndex"].map((name) => [name, [name, `${name}At`]])) };
 
 /**
  * How many statements and conditions one declaration may come to. What follows
@@ -489,24 +489,28 @@ const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): S
 const T: Type = { k: "tvar", name: "T" };
 const UNDEFINED_T: Type = { k: "data", name: MISSING.undefined, args: [T] };
 const local = (name: string): Term => ({ k: "var", name });
-/** Goes through an array, and gives `undefined` at its end. These two cannot be written in the subset, as `T | undefined` is not read for a type parameter. */
-const search = (name: string, extra: Param, found: Term, next: Term): Def => ({
+/** Goes through an array, and gives `undefined` at its end. These cannot be written in the subset, as `T | undefined` is not read for a type parameter. */
+const search = (name: string, extra: readonly Param[], found: Term, next: readonly Term[]): Def => ({
   name: `${ARRAYS}:${name}`,
   tparams: ["T"],
-  params: [{ name: "xs", type: tList(T) }, extra],
+  params: [{ name: "xs", type: tList(T) }, ...extra],
   result: UNDEFINED_T,
   body: {
     k: "match",
     scrut: local("xs"),
     arms: [
       { tag: NIL, binders: [], body: { k: "ctor", tag: MISSING.undefined, fields: [] } },
-      { tag: CONS, binders: [["head", "head"], ["tail", "tail"]], body: { k: "if", cond: found, then: { k: "ctor", tag: `${MISSING.undefined}.some`, fields: [["value", local("head")]] }, else: { k: "app", fn: { k: "ref", name: `${ARRAYS}:${name}` }, args: [local("tail"), next] } } },
+      { tag: CONS, binders: [["head", "head"], ["tail", "tail"]], body: { k: "if", cond: found, then: { k: "ctor", tag: `${MISSING.undefined}.some`, fields: [["value", local("head")]] }, else: { k: "app", fn: { k: "ref", name: `${ARRAYS}:${name}` }, args: [local("tail"), ...next] } } },
     ],
   },
 });
-const FIND = search("find", { name: "f", type: { k: "fn", params: [T], result: tBool } }, { k: "app", fn: local("f"), args: [local("head")] }, local("f"));
-/** An index that is negative, not whole or past the end never comes down to 0 before the array ends. */
-const ELEMENT_AT = search("at", { name: "i", type: tNum }, { k: "prim", op: "feq", args: [local("i"), { k: "num", v: 0 }] }, { k: "prim", op: "fsub", args: [local("i"), { k: "num", v: 1 }] });
+const ONE: Term = { k: "num", v: 1 };
+const SEARCHES: Readonly<Record<string, Def>> = {
+  find: search("find", [{ name: "f", type: { k: "fn", params: [T], result: tBool } }], { k: "app", fn: local("f"), args: [local("head")] }, [local("f")]),
+  findAt: search("findAt", [{ name: "f", type: { k: "fn", params: [T, tNum], result: tBool } }, { name: "i", type: tNum }], { k: "app", fn: local("f"), args: [local("head"), local("i")] }, [local("f"), { k: "prim", op: "fadd", args: [local("i"), ONE] }]),
+  /** An index that is negative, not whole or past the end never comes down to 0 before the array ends. */
+  at: search("at", [{ name: "i", type: tNum }], { k: "prim", op: "feq", args: [local("i"), { k: "num", v: 0 }] }, [{ k: "prim", op: "fsub", args: [local("i"), ONE] }]),
+};
 
 /** The type parameters that a type mentions. */
 const tvarsIn = (t: Type): readonly string[] => (t.k === "tvar" ? [t.name] : t.k === "data" ? t.args.flatMap(tvarsIn) : t.k === "fn" ? [...t.params, t.result].flatMap(tvarsIn) : []);
@@ -3155,10 +3159,18 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const f: Expr = truth ? { k: "arrow", tparams: [], params: [{ name: "'b", at: given.at }], body: { k: "call", fn: given, args: [{ k: "id", name: "'b", at: given.at }], at: given.at }, at: given.at } : given;
         const t = expr(f, sc, { k: "fn", params, result });
         const known = typeOf(t, sc);
-        // Given a second parameter, the function would see the index.
+        // Given another parameter, the function would see the index or the array.
         if (known?.k === "fn" && known.params.length !== params.length)
-          return reject("S0110", f.at, `the function given to \`${name}\` takes ${known.params.length} parameters`, "JavaScript passes the index and the array too, which are not read here", ["give it a function of the element alone"]);
+          return reject("S0110", f.at, `the function given to \`${name}\` takes ${known.params.length} parameters`, "JavaScript passes the index and the array too", [name === "reduce" ? "give it a function of the value so far and the element" : "give it a function of the element, or of the element and its index: `(x, i) => ...`"]);
         return t;
+      };
+      /** A call with a function of the element, or of the element and its index. */
+      const each = (given: Expr, result: Type): Term => {
+        // A second parameter that may be left out would get the index, and not its default: that is seldom meant, and not read.
+        const known = given.k === "arrow" ? undefined : typeOfExpr(given, sc);
+        const indexed = given.k === "arrow" ? given.params.length === 2 : known?.k === "fn" && known.params.length === 2 && known.params[1]!.k === "num";
+        if (!indexed) return call(name, [object, callback(given, [elem], result)], e.at);
+        return call(`${name}At`, [object, callback(given, [elem, tNum], result), { k: "num", v: 0, at: e.at }], e.at);
       };
       switch (name) {
         case "slice": {
@@ -3171,16 +3183,16 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "map":
         case "flatMap": {
           const result = want?.k === "data" && want.name === LIST ? (name === "map" ? want.args[0]! : want) : any;
-          return call(name, [object, callback(first!, [elem], result)], e.at);
+          return each(first!, result);
         }
         case "filter":
         case "some":
         case "every":
         case "findIndex":
-          return call(name, [object, callback(first!, [elem], tBool)], e.at);
+          return each(first!, tBool);
         case "find":
           if (missesAlready(elem)) return reject("S0138", e.at, "`find` on an array that can hold `undefined` is outside the verifiable subset", "one that is found could not be told from none");
-          return call(name, [object, callback(first!, [elem], tBool)], e.at);
+          return each(first!, tBool);
         case "concat":
         case "join":
           return call(name, name === "join" ? [convert(object, type, tList(tStr)), expr(first!, sc, tStr)] : [object, expr(first!, sc, type)], e.at);
@@ -3701,9 +3713,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const useArray = (name: string): void => {
     const key = keyOf(ARRAYS, name);
     if (defs.has(key)) return;
-    if (name === "at" || name === "find") {
+    if (Object.hasOwn(SEARCHES, name)) {
       declareMissing("undefined");
-      defs.set(key, name === "at" ? ELEMENT_AT : FIND);
+      defs.set(key, SEARCHES[name]!);
       return;
     }
     const def = arrays().defs.get(key)!;
