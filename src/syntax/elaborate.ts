@@ -84,7 +84,9 @@ const OF_ANY = new Set(["Readonly", "NonNullable", "Exclude", "Extract"]);
 const MAX_CASES = 200;
 
 /** Array methods that are read, with their number of arguments. */
-const ARRAY_METHODS: Record<string, number> = { map: 1, flatMap: 1, filter: 1, some: 1, every: 1, find: 1, includes: 1, concat: 1, join: 1, reduce: 2, slice: 1 };
+const ARRAY_METHODS: Record<string, number> = { map: 1, flatMap: 1, filter: 1, some: 1, every: 1, find: 1, findIndex: 1, includes: 1, indexOf: 1, concat: 1, join: 1, reduce: 2, slice: 2 };
+/** The definitions a method can come to, where that is not the one of its own name. */
+const ARRAY_PARTS: Readonly<Record<string, readonly string[]>> = { slice: ["rest", "take", "drop"], indexOf: ["indexOf", "indexOfNumber"], ...Object.fromEntries(["map", "flatMap", "filter", "some", "every", "find", "findIndex"].map((name) => [name, [name, `${name}At`]])) };
 
 /**
  * How many statements and conditions one declaration may come to. What follows
@@ -120,7 +122,7 @@ const METHOD_HELP: Record<string, string> = {
   unshift: "build a new array instead: `[x, ...xs]`",
   sort: "write the sort as a recursive function, so that laws can talk about it",
   reverse: "it changes the array: call `reverse(xs)` from the prelude",
-  slice: "of the uses of `slice`, only `xs.slice(1)` on an array is read",
+  slice: "on an array, `slice` is read with whole numbers written out, from 0 up",
   toString: "conversions to string are not in the subset yet",
 };
 
@@ -163,6 +165,8 @@ export type Local = {
   readonly mutable?: true;
   /** Has no value here: a `let` without one yet, or one that a `try` may have changed before something was thrown. */
   readonly unset?: string;
+  /** The index of a loop that counts through the array at `path`: there, `path[index]` is the value called `item`. */
+  readonly counts?: { readonly path: string; readonly item: string };
   /** What a test has ruled out here, that the value could be before. */
   readonly gone?: readonly (keyof typeof MISSING)[];
 };
@@ -276,7 +280,12 @@ const isField = (s: string): boolean => /^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u
 
 export const bind = (sc: Scope, name: string, info: Local): Scope => {
   const out = new Map<string, Local>();
-  for (const [k, val] of sc) if (k !== name && !k.startsWith(name + ".")) out.set(k, val);
+  for (const [k, val] of sc) {
+    if (k === name || k.startsWith(name + ".")) continue;
+    // Another value has the name of the array now, so an index into it is no longer one into this.
+    const { counts, ...other } = val;
+    out.set(k, counts && (counts.path === name || counts.path.startsWith(name + ".")) ? other : val);
+  }
   out.set(name, info);
   return out;
 };
@@ -359,7 +368,7 @@ const changedIn = (stmts: readonly Stmt[]): ReadonlySet<string> => {
  */
 /** Outside any arrow function, in one that an array method calls at once, or in one that may run later. */
 type Where = 0 | 1 | 2;
-const CALLBACKS = new Set(["map", "flatMap", "filter", "some", "every", "find", "reduce"]);
+const CALLBACKS = new Set(["map", "flatMap", "filter", "some", "every", "find", "findIndex", "reduce"]);
 const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): Span | null => {
   let found: Span | null = null;
   const at = (span: Span): void => {
@@ -487,24 +496,28 @@ const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): S
 const T: Type = { k: "tvar", name: "T" };
 const UNDEFINED_T: Type = { k: "data", name: MISSING.undefined, args: [T] };
 const local = (name: string): Term => ({ k: "var", name });
-/** Goes through an array, and gives `undefined` at its end. These two cannot be written in the subset, as `T | undefined` is not read for a type parameter. */
-const search = (name: string, extra: Param, found: Term, next: Term): Def => ({
+/** Goes through an array, and gives `undefined` at its end. These cannot be written in the subset, as `T | undefined` is not read for a type parameter. */
+const search = (name: string, extra: readonly Param[], found: Term, next: readonly Term[]): Def => ({
   name: `${ARRAYS}:${name}`,
   tparams: ["T"],
-  params: [{ name: "xs", type: tList(T) }, extra],
+  params: [{ name: "xs", type: tList(T) }, ...extra],
   result: UNDEFINED_T,
   body: {
     k: "match",
     scrut: local("xs"),
     arms: [
       { tag: NIL, binders: [], body: { k: "ctor", tag: MISSING.undefined, fields: [] } },
-      { tag: CONS, binders: [["head", "head"], ["tail", "tail"]], body: { k: "if", cond: found, then: { k: "ctor", tag: `${MISSING.undefined}.some`, fields: [["value", local("head")]] }, else: { k: "app", fn: { k: "ref", name: `${ARRAYS}:${name}` }, args: [local("tail"), next] } } },
+      { tag: CONS, binders: [["head", "head"], ["tail", "tail"]], body: { k: "if", cond: found, then: { k: "ctor", tag: `${MISSING.undefined}.some`, fields: [["value", local("head")]] }, else: { k: "app", fn: { k: "ref", name: `${ARRAYS}:${name}` }, args: [local("tail"), ...next] } } },
     ],
   },
 });
-const FIND = search("find", { name: "f", type: { k: "fn", params: [T], result: tBool } }, { k: "app", fn: local("f"), args: [local("head")] }, local("f"));
-/** An index that is negative, not whole or past the end never comes down to 0 before the array ends. */
-const ELEMENT_AT = search("at", { name: "i", type: tNum }, { k: "prim", op: "feq", args: [local("i"), { k: "num", v: 0 }] }, { k: "prim", op: "fsub", args: [local("i"), { k: "num", v: 1 }] });
+const ONE: Term = { k: "num", v: 1 };
+const SEARCHES: Readonly<Record<string, Def>> = {
+  find: search("find", [{ name: "f", type: { k: "fn", params: [T], result: tBool } }], { k: "app", fn: local("f"), args: [local("head")] }, [local("f")]),
+  findAt: search("findAt", [{ name: "f", type: { k: "fn", params: [T, tNum], result: tBool } }, { name: "i", type: tNum }], { k: "app", fn: local("f"), args: [local("head"), local("i")] }, [local("f"), { k: "prim", op: "fadd", args: [local("i"), ONE] }]),
+  /** An index that is negative, not whole or past the end never comes down to 0 before the array ends. */
+  at: search("at", [{ name: "i", type: tNum }], { k: "prim", op: "feq", args: [local("i"), { k: "num", v: 0 }] }, [{ k: "prim", op: "fsub", args: [local("i"), ONE] }]),
+};
 
 /** The type parameters that a type mentions. */
 const tvarsIn = (t: Type): readonly string[] => (t.k === "tvar" ? [t.name] : t.k === "data" ? t.args.flatMap(tvarsIn) : t.k === "fn" ? [...t.params, t.result].flatMap(tvarsIn) : []);
@@ -1344,7 +1357,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const ctorOf = (s: Shape, told: string | null, tvars: ReadonlySet<string>): Ctor => {
     const fields = fieldsIn(s);
     let tag = "";
-    const own = fields.find((f) => f.name === (told ?? "tag"));
+    // Where no union tells it apart, a `tag` that is not one string is a field like any other.
+    const own = fields.find((f) => (told === null ? f.name === "tag" && literalIn(f) !== undefined : f.name === told));
     if (own) {
       if (own.optional) return reject("S0125", own.at, `the \`${own.name}\` field cannot be optional`, "the tag tells the cases apart");
       const value = literalIn(own);
@@ -1547,6 +1561,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const decl = datas.get(inner)!;
           includes.push(inner, ...(decl.includes ?? []));
           for (const c of decl.ctors) {
+            if (c.tag === "" && c.fields.some((f) => f.name === "tag"))
+              reject("S0125", member.at, `the \`tag\` of \`${member.name}\` is not one string, so it cannot be a member of a union`, "the cases of a union are told apart by a field that holds another string in each", ["write `readonly tag: \"name\"` in it"]);
             if (c.tag === "") reject("S0125", member.at, `\`${member.name}\` has no \`tag\`, so it cannot be a member of a union`, undefined, ["add `readonly tag: \"name\"` to it"]);
             if (caseOf(c.tag).field !== (told ?? "tag")) reject("S0125", member.at, `the cases of \`${member.name}\` are told apart by \`${caseOf(c.tag).field}\`, and those of this union are not`, undefined, ["use one field for both, such as `tag`"]);
             add({ tag: c.tag, fields: c.fields, from: c.from ?? inner }, c.from ?? inner, member.at);
@@ -1617,9 +1633,19 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return null;
     };
 
+    /** A name, or a field reached from one by names: `a.b.c`. */
+    const written = (e: Expr): string | null => {
+      if (e.k === "id") return e.name;
+      const base = e.k === "member" && !e.optional ? written(e.obj) : null;
+      return base === null || e.k !== "member" ? null : `${base}.${e.name}`;
+    };
+
     /** The scope entry an expression denotes: a local, or a field reached by narrowing. */
     const place = (e: Expr, sc: Scope): string | null => {
       if (e.k === "id") return sc.has(e.name) ? e.name : null;
+      // `xs[i]` in a loop that counts through `xs` with `i`.
+      const counts = e.k === "index" && e.index.k === "id" ? sc.get(e.index.name)?.counts : undefined;
+      if (counts && e.k === "index" && counts.path === written(e.obj)) return counts.item;
       let base: string | null = null;
       let field = "";
       if (e.k === "member") [base, field] = [place(e.obj, sc), e.name];
@@ -2881,7 +2907,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         }
         case "object": {
           if (e.props.some((p) => p.spread)) return spreadObject(e, sc, want);
-          if (!want && !e.props.some((p) => p.name === "tag")) {
+          if (!want && !e.props.some((p) => p.name === "tag" && namesCase(p.value))) {
             // Nothing says what it is for. If one declared type has just these fields it is that, and else a type of its own.
             const names = e.props.map((p) => p.name).sort().join(",");
             const same = [...datas.values()].filter((d) => !d.name.startsWith("{") && d.ctors.length === 1 && d.ctors[0]!.tag === "" && d.ctors[0]!.fields.map((f) => f.name).sort().join(",") === names);
@@ -3066,6 +3092,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       });
     };
 
+    /** Can this be the string that says which case an object is? */
+    const namesCase = (e: Expr): boolean => (e.k === "as" && e.how !== "type" ? namesCase(e.e) : e.k === "str" || e.k === "bool");
+
     /** `{ a: 1, ...rest }`: the fields of each part in turn, where a later one replaces an earlier one. */
     const spreadObject = (e: Expr & { k: "object" }, sc: Scope, want: Type | undefined): Term => {
       type Given = ReadonlyMap<string, Expr>;
@@ -3136,8 +3165,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const elem = type.args[0]!;
       const [first, second] = e.args;
       const takes = ARRAY_METHODS[name]!;
-      if (name === "slice" ? !(e.args.length === 1 && first?.k === "num" && first.text === "1") : e.args.length !== takes)
-        return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "slice" ? "only `xs.slice(1)` is read" : `it takes ${takes} argument${takes === 1 ? "" : "s"} here`);
+      // Negative bounds count from the end, and fractions are cut off: neither is read.
+      const bound = (x: Expr): boolean => x.k === "num" && /^(0|[1-9]\d*)$/.test(x.text) && Number.isSafeInteger(Number(x.text));
+      if (name === "slice" ? e.args.length > takes || !e.args.every(bound) : e.args.length !== takes)
+        return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "slice" ? "its bounds have to be whole numbers written out, from 0 up" : `it takes ${takes} argument${takes === 1 ? "" : "s"} here`);
       const any: Type = { k: "tvar", name: "'any" };
       const callback = (given: Expr, params: readonly Type[], result: Type): Term => {
         // `xs.filter(Boolean)` keeps what `if (x)` would take: as `(x) => Boolean(x)`, which is read exactly.
@@ -3145,26 +3176,40 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         const f: Expr = truth ? { k: "arrow", tparams: [], params: [{ name: "'b", at: given.at }], body: { k: "call", fn: given, args: [{ k: "id", name: "'b", at: given.at }], at: given.at }, at: given.at } : given;
         const t = expr(f, sc, { k: "fn", params, result });
         const known = typeOf(t, sc);
-        // Given a second parameter, the function would see the index.
+        // Given another parameter, the function would see the index or the array.
         if (known?.k === "fn" && known.params.length !== params.length)
-          return reject("S0110", f.at, `the function given to \`${name}\` takes ${known.params.length} parameters`, "JavaScript passes the index and the array too, which are not read here", ["give it a function of the element alone"]);
+          return reject("S0110", f.at, `the function given to \`${name}\` takes ${known.params.length} parameters`, "JavaScript passes the index and the array too", [name === "reduce" ? "give it a function of the value so far and the element" : "give it a function of the element, or of the element and its index: `(x, i) => ...`"]);
         return t;
       };
+      /** A call with a function of the element, or of the element and its index. */
+      const each = (given: Expr, result: Type): Term => {
+        // A second parameter that may be left out would get the index, and not its default: that is seldom meant, and not read.
+        const known = given.k === "arrow" ? undefined : typeOfExpr(given, sc);
+        const indexed = given.k === "arrow" ? given.params.length === 2 : known?.k === "fn" && known.params.length === 2 && known.params[1]!.k === "num";
+        if (!indexed) return call(name, [object, callback(given, [elem], result)], e.at);
+        return call(`${name}At`, [object, callback(given, [elem, tNum], result), { k: "num", v: 0, at: e.at }], e.at);
+      };
       switch (name) {
-        case "slice":
-          return call("rest", [object], e.at);
+        case "slice": {
+          const [from, to] = [first, second].map((x) => (x?.k === "num" ? Number(x.text) : undefined));
+          const count = (n: number): Term => ({ k: "num", v: n, at: e.at });
+          // Recursion goes over `xs.slice(1)`, so that one keeps a definition of its own.
+          const kept = !from ? object : from === 1 ? call("rest", [object], e.at) : call("drop", [object, count(from)], e.at);
+          return to === undefined ? kept : call("take", [kept, count(Math.max(0, to - (from ?? 0)))], e.at);
+        }
         case "map":
         case "flatMap": {
           const result = want?.k === "data" && want.name === LIST ? (name === "map" ? want.args[0]! : want) : any;
-          return call(name, [object, callback(first!, [elem], result)], e.at);
+          return each(first!, result);
         }
         case "filter":
         case "some":
         case "every":
-          return call(name, [object, callback(first!, [elem], tBool)], e.at);
+        case "findIndex":
+          return each(first!, tBool);
         case "find":
           if (missesAlready(elem)) return reject("S0138", e.at, "`find` on an array that can hold `undefined` is outside the verifiable subset", "one that is found could not be told from none");
-          return call(name, [object, callback(first!, [elem], tBool)], e.at);
+          return each(first!, tBool);
         case "concat":
         case "join":
           return call(name, name === "join" ? [convert(object, type, tList(tStr)), expr(first!, sc, tStr)] : [object, expr(first!, sc, type)], e.at);
@@ -3172,6 +3217,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (elem.k !== "str" && elem.k !== "int" && elem.k !== "bool" && !isLiteralType(elem))
             return reject("S0110", e.at, "`includes` is only read on arrays of strings, bigints and booleans", "it compares objects by identity, and numbers in a way of its own", ["use `some` with the comparison written out"]);
           return call(name, [object, expr(first!, sc, elem)], e.at);
+        }
+        case "indexOf": {
+          if (elem.k !== "str" && elem.k !== "int" && elem.k !== "bool" && elem.k !== "num" && !isLiteralType(elem))
+            return reject("S0110", e.at, "`indexOf` is only read on arrays of strings, numbers, bigints and booleans", "it compares objects by identity", ["use `findIndex` with the comparison written out"]);
+          return call(elem.k === "num" ? "indexOfNumber" : name, [object, typed(expr(first!, sc, elem), elem)], e.at);
         }
         case "reduce": {
           const start = expr(second!, sc, want);
@@ -3418,29 +3468,41 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const loop = (s: Stmt & { k: "for" }, sc: Scope, after: (sc: Scope) => Term): Term => {
       const result = returns;
       if (!result) return reject("S0103", s.at, "a function with a loop needs a result type", "the loop is read as a function of its own, which has to say what it gives", ["write the result type: `(...): R => {`"]);
+      const path = s.counts ? written(s.of) : null;
+      if (s.counts) {
+        const changed = changedIn(s.body);
+        if (path === null) return reject("S0103", s.of.at, "a loop that counts goes through an array with a name", "it is looked at again in every round", ["give it a name first: `const xs = ...;`"]);
+        if (changed.has(s.name)) return reject("S0102", s.at, `\`${s.name}\` is changed inside the loop that counts with it`, "the loop might not end then", ["go through all of the array, and use `continue` to pass over an element"]);
+        if (changed.has(path.split(".")[0]!)) return reject("S0102", s.at, `\`${path}\` is changed in the loop that counts through it`, "the loop might not end then", ["fill in another array"]);
+        const type = typeOfExpr(s.of, sc);
+        if (type && !(type.k === "data" && type.name === LIST)) return reject("S0103", s.of.at, "a loop that counts is read over arrays", type.k === "str" ? "over a string it goes through parts of characters" : "this is none");
+      }
       const { items, elem } = iterable(s.of, sc);
       const { state, captured } = carried(s.body, sc, "loop");
       const key = `${file}:'loop${s.at.start}`;
       const step = stepType(result, state.map((x) => x.type));
       const n = state.length;
       const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, valueAt(x.path, c, s.at)] as const), at: s.at }, step);
-      const callWith = (list: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
+      const callWith = (list: Term, index: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...(s.counts ? [index] : []), ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
       const [head, tail] = [`'item${s.at.start}`, `'rest${s.at.start}`];
       const names = s.pattern ? s.pattern.map((f) => f.name) : [s.name];
       for (const name of names) if (sc.has(name) || scope.values.has(name) || GLOBAL_VALUES.has(name)) reject("S0133", s.at, `\`${name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
-      frames.push({ end, next: (c) => callWith({ k: "var", name: tail }, c), wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
+      const further = (c: Scope): Term => callWith({ k: "var", name: tail }, { k: "prim", op: "fadd", args: [{ k: "var", name: s.name }, { k: "num", v: 1 }], at: s.at }, c);
+      frames.push({ end, next: further, wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
       let body: Term;
       try {
         const inner = bind(sc, head, { type: elem });
-        const rest = (c: Scope): Term => block(s.body, c, s.at, (d) => callWith({ k: "var", name: tail }, d));
-        body = s.pattern ? takeApart(s.pattern, { k: "id", name: head, at: s.at }, inner, rest) : { k: "let", name: s.name, type: elem, value: { k: "var", name: head }, body: rest(bind(inner, s.name, { type: elem })), at: s.at };
+        const rest = (c: Scope): Term => block(s.body, c, s.at, further);
+        body = s.counts
+          ? rest(bind(inner, s.name, { type: tNum, counts: { path: path!, item: head } }))
+          : s.pattern ? takeApart(s.pattern, { k: "id", name: head, at: s.at }, inner, rest) : { k: "let", name: s.name, type: elem, value: { k: "var", name: head }, body: rest(bind(inner, s.name, { type: elem })), at: s.at };
       } finally {
         frames.pop();
       }
       defs.set(key, {
         name: key,
         tparams: [...tvars],
-        params: [{ name: "'items", type: tList(elem) }, ...captured.map((x) => ({ name: x.name, type: x.type }))],
+        params: [{ name: "'items", type: tList(elem) }, ...(s.counts ? [{ name: s.name, type: tNum }] : []), ...captured.map((x) => ({ name: x.name, type: x.type }))],
         result: step,
         body: { k: "match", scrut: { k: "var", name: "'items" }, arms: [{ tag: NIL, binders: [], body: end(sc) }, { tag: CONS, binders: [["head", head], ["tail", tail]], body }], at: s.at },
         at: s.at,
@@ -3450,7 +3512,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const ended = state.reduce((c, x) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, ...x.how }), sc);
       return {
         k: "match",
-        scrut: callWith(items, sc),
+        scrut: callWith(items, { k: "num", v: 0, at: s.at }, sc),
         arms: [
           { tag: `?Return${n}`, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned },
           { tag: `?End${n}`, binders: state.map((x, i) => [`s${i}`, `${x.path}'end${s.at.start}`] as const), body: after(ended) },
@@ -3641,7 +3703,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const closed = toOpen(s.subject, sc);
           if (closed !== null) return opened(closed, sc, s.at, (inner) => block(stmts, inner, at, next));
           const direct = place(s.subject, sc);
-          const path = direct !== null && isLiteralType(sc.get(direct)?.type) ? direct : s.subject.k === "member" && s.subject.name === (toldOf(typeAt(s.subject.obj, sc)) ?? "tag") ? place(s.subject.obj, sc) : null;
+          const path = direct !== null ? (isLiteralType(sc.get(direct)?.type) ? direct : null) : s.subject.k === "member" && s.subject.name === (toldOf(typeAt(s.subject.obj, sc)) ?? "tag") ? place(s.subject.obj, sc) : null;
           if (path === null)
             return reject("S0123", s.subject.at, "only `switch (x.tag)`, or on a string of a literal type, is in the verifiable subset", "a switch selects the case of a union", [
               "switch on a parameter, a `const` or a field of one, or use `if`",
@@ -3680,9 +3742,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const useArray = (name: string): void => {
     const key = keyOf(ARRAYS, name);
     if (defs.has(key)) return;
-    if (name === "at" || name === "find") {
+    if (Object.hasOwn(SEARCHES, name)) {
       declareMissing("undefined");
-      defs.set(key, name === "at" ? ELEMENT_AT : FIND);
+      defs.set(key, SEARCHES[name]!);
       return;
     }
     const def = arrays().defs.get(key)!;
@@ -3773,7 +3835,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const [law, body] = d.init.args;
           if (d.init.args.length !== 2 || !law || !body)
             reject("L0120", d.init.at, "`prove` takes a law and its proof", undefined, ["write `prove(laws.name, (x) => ...)`"]);
-          for (const name of new Set(methodsIn(body))) if (name === "length" || Object.hasOwn(ARRAY_METHODS, name)) useArray(name === "slice" ? "rest" : name);
+          for (const name of new Set(methodsIn(body))) if (name === "length" || Object.hasOwn(ARRAY_METHODS, name)) for (const part of ARRAY_PARTS[name] ?? [name]) useArray(part);
           proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt, span: d.at });
           continue;
         }

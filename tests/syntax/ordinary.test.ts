@@ -23,6 +23,7 @@ const read = (source: string): string => {
 
 test("ordinary TypeScript is read", () => {
   const fine = [
+    "(xs: string[]): string[] => xs.map((x, i) => x)",
     "(u: User): string => u.boss?.id ?? u.nick ?? u.id",
     "(u: User | null): boolean => u?.boss?.role === \"admin\"",
     "(u: User): string => u.nick || u.id",
@@ -80,7 +81,7 @@ test("what would mean something else than it says is refused", () => {
     ["(xs: readonly string[]): string => xs[0]!", "S0108: the non-null assertion `!` is outside the verifiable subset"],
     // `map` passes the index as well, and `g` would use it.
     ["export const g = (x: string, i = 0): string => x;\nexport const f = (xs: string[]): string[] => xs.map(g);", "S0110: the function given to `map` takes 2 parameters"],
-    ["(xs: string[]): string[] => xs.map((x, i) => x)", "S0115: the parameter `i` needs a type annotation"],
+    ["(xs: string[]): string[] => xs.map((x, i, all) => x)", "S0115: the parameter `i` needs a type annotation"],
     // Objects are compared by identity, and `NaN` is in an array that holds it.
     ["(xs: Base[], x: Base): boolean => xs.includes(x)", "S0110: `includes` is only read on arrays of strings, bigints and booleans"],
     ["(xs: number[], x: number): boolean => xs.includes(x)", "S0110: `includes` is only read on arrays of strings, bigints and booleans"],

@@ -28,6 +28,9 @@ type TellsApart<T, K> = T extends unknown ? (K extends keyof T ? IsCase<T[K]> : 
 type Told<T> = "tag" extends keyof T ? "tag" : { readonly [K in keyof T]-?: false extends TellsApart<T, K> ? never : K }[keyof T];
 type Case<T, K extends keyof T, V> = T extends unknown ? (`${T[K] & (string | boolean)}` extends V ? T : never) : never;
 
+/** Is there a `tag` that is a field like any other: any string, or one of several? */
+type LooseTag<T> = T extends { readonly tag: infer V } ? (IsCase<V> extends true ? false : true) : false;
+
 type ArmsOf<T> = null extends T
   ? { readonly null: (fields: {}, h: Fact) => Proof; readonly some: (fields: { readonly value: Exclude<T, null> }, h: Fact) => Proof }
   : undefined extends T
@@ -40,6 +43,8 @@ type ArmsOf<T> = null extends T
   ? { readonly [V in `${T[Told<T>] & (string | boolean)}`]: (fields: Omit<Case<T, Told<T>, V>, Told<T>>, h: Fact) => Proof }
   : T extends readonly (infer E)[]
     ? { readonly nil: (fields: {}, h: Fact) => Proof; readonly cons: (fields: { readonly head: E; readonly tail: readonly E[] }, h: Fact) => Proof }
+    : [T, LooseTag<T>] extends [object, true]
+      ? { readonly record: (fields: T, h: Fact) => Proof }
     : T extends { readonly tag: string }
       ? { readonly [K in T["tag"]]: (fields: Omit<Extract<T, { readonly tag: K }>, "tag">, h: Fact) => Proof }
       : T extends object

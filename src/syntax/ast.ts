@@ -88,8 +88,8 @@ export type Stmt =
   | { readonly k: "throw"; readonly parts: readonly Expr[]; readonly at: Span }
   /** `try { ... } catch { ... }`. What was thrown is not looked at. */
   | { readonly k: "try"; readonly body: readonly Stmt[]; readonly handler: readonly Stmt[]; readonly at: Span }
-  /** `for (const x of xs) ...`, or with a pattern: `for (const [k, v] of pairs)`. */
-  | { readonly k: "for"; readonly name: string; readonly pattern?: readonly PatternField[]; readonly of: Expr; readonly body: readonly Stmt[]; readonly at: Span }
+  /** `for (const x of xs) ...`, or with a pattern: `for (const [k, v] of pairs)`. With `counts`, `for (let name = 0; name < of.length; name++) ...`. */
+  | { readonly k: "for"; readonly name: string; readonly counts?: true; readonly pattern?: readonly PatternField[]; readonly of: Expr; readonly body: readonly Stmt[]; readonly at: Span }
   | { readonly k: "break" | "continue"; readonly at: Span }
   /** `acc.add(x);`: a set, a map or an array of this function that is filled in. */
   | { readonly k: "change"; readonly target: string; readonly method: string; readonly args: readonly Expr[]; readonly at: Span }

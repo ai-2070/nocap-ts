@@ -30,6 +30,7 @@ export interface User extends Base { nick?: string; boss: Base | null; tags: str
 export type Slim = Pick<User, "id" | "nick">;
 export type Loose = Partial<Base>;
 export type Both = Shape & { extra: boolean };
+export type Release = { tag: string; role: Role };
 export type Box = Exclude<Shape, { kind: "dot" }>;
 const WORD = /b$/i;
 export const NAMES: Readonly<Record<Role, string>> = { a: "Ann", b: "", c: "Cy" };
@@ -42,6 +43,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
   Result: [["ok", "boolean"], ["value", "string"], ["error", "Role | null"]],
   Base: [["id", "string"], ["role", "Role"]],
   User: [["id", "string"], ["role", "Role"], ["nick", "string | undefined"], ["boss", "Base | null"], ["tags", "string[]"]],
+  Release: [["tag", "string"], ["role", "Role"]],
   Slim: [["id", "string"], ["nick", "string | undefined"]],
   Loose: [["id", "string | undefined"], ["role", "Role | undefined"]],
   Both: [["kind", "string"], ["label", "string"], ["extra", "boolean"]],
@@ -51,7 +53,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
 const OBJECTS = Object.keys(FIELDS);
 const T = [...OBJECTS, "Role", "string", "number", "boolean", "string | null", "Role | undefined", "User | null", "Base | undefined", "Shape | null", "number | null", "string[]", "Role[]", "User[]", "Base | null | undefined", "string | null | undefined", "ReadonlySet<string>", "ReadonlyMap<string, number>", "readonly [string, number]", "number | undefined"];
 /** What functions give: the types with the most ways to be made are in it more often. */
-const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string", "Box"];
+const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string", "Box", "Box"];
 type V = { readonly n: string; readonly t: string };
 const base = (t: string): string => t.replace(/ \| (null|undefined)/g, "");
 const maybe = (t: string): boolean => t !== base(t);
@@ -103,6 +105,7 @@ const test1 = (d: number, vs: readonly V[]): string => {
 const val = (d: number, t: string, vs: readonly V[]): string => {
   const same = vs.filter((v) => v.t === t);
   const r = ri(14);
+  const AT: readonly V[] = [...vs, { n: "s", t: "string" }, { n: "i", t: "number" }];
   const go2 = (u: string): string => val(d - 1, u, vs);
   if (d > 0 && r < 2) return `(${test1(d - 1, vs)} ? ${val(d - 1, t, vs)} : ${val(d - 1, t, vs)})`;
   if (d > 0 && r === 2) return `(${path(vs).n} ?? ${val(d - 1, t, vs)})`;
@@ -119,14 +122,14 @@ const val = (d: number, t: string, vs: readonly V[]): string => {
   const go = (u: string): string => val(d - 1, u, vs);
   switch (b) {
     case "Role": return pick(['"a"', '"b"', '"c"', '("b" as const)', "ROLES[0]"]);
-    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? `${go("readonly [string, number]")}[1]` : "9", d > 0 ? pick([`${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}.length`]) : "8", d > 0 ? pick([`${go("ReadonlySet<string>")}.size`, `${go("ReadonlyMap<string, number>")}.size`, `(${go("ReadonlyMap<string, number>")}.get(${go("string")}) ?? ${go("number")})`, `[...${go("ReadonlyMap<string, number>")}.values()].length`]) : "6", d > 0 ? pick([`${go("string")}.length`, `${go("string")}.indexOf("b")`, `Number(${go("string")})`, `parseInt(${go("string")}, 10)`]) : "7", d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
+    case "number": return pick([pick(["0", "1", "-0", "NaN", "2.5"]), d > 0 ? pick([`${go("string[]")}.indexOf(${go("string")})`, `${go("string[]")}.findIndex((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.findIndex((s, i) => ${test1(d - 1, AT)})`, `(${go("string[]")}.some((s, i) => i === 1 ${pick(["||", "&&"])} ${test1(d - 1, AT)}) ? 1 : 0)`, `(${go("string[]")}.every((s, i) => i === 1 ${pick(["||", "&&"])} ${test1(d - 1, AT)}) ? 1 : 0)`, `(${go("string[]")}.find((s, i) => i > 0 && ${test1(d - 1, AT)}) ?? "").length`, `${go("string[]")}.map((s, i) => i).${pick(["length", "indexOf(1)"])}`, `[0, NaN, ${go("number")}, 1].indexOf(${go("number")})`]) : "3", d > 0 ? `${go("readonly [string, number]")}[1]` : "9", d > 0 ? pick([`${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}[1]`, `${go("readonly [string, number]")}.length`]) : "8", d > 0 ? pick([`${go("ReadonlySet<string>")}.size`, `${go("ReadonlyMap<string, number>")}.size`, `(${go("ReadonlyMap<string, number>")}.get(${go("string")}) ?? ${go("number")})`, `[...${go("ReadonlyMap<string, number>")}.values()].length`]) : "6", d > 0 ? pick([`${go("string")}.length`, `${go("string")}.indexOf("b")`, `Number(${go("string")})`, `parseInt(${go("string")}, 10)`]) : "7", d > 0 ? `${go("string[]")}.length` : "3", d > 0 ? `${go("string[]")}.reduce((n: number, s) => ${val(d - 1, "number", [...vs.filter((v) => v.n !== "n" && v.n !== "s"), { n: "n", t: "number" }, { n: "s", t: "string" }])}, ${go("number")})` : "4", d > 0 ? `${go("Role[]")}.reduce((n, s) => (s === "a" ? n + 1 : n), ${go("number")})` : "5", d > 0 ? `(${go("number")} + ${go("number")})` : "1"]);
     case "boolean": return d > 0 ? pick([test1(d - 1, vs), "true", "false"]) : "true";
     case "string":
       if (d <= 0) return pick(lits);
-      return pick([pick(lits), `${go("readonly [string, number]")}[0]`, `("a" as Role)`, `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean", "number", "number | null"]))})`, `${go("string")}.${pick(["trim()", "toUpperCase()", "slice(1)", "slice(-1)", "slice(0, 2)", "replace(\"a\", \"$&!\")", "replace(/[ab]/g, \"-\")", "padStart(3, \"0\")", "charAt(0)"])}`, `\`n\${${go("number")}}\``, `(${go("number")}).toFixed(1)`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`, ri(3) ? pick(lits) : pick([`${pick(["decodeURIComponent", "encodeURIComponent"])}(${go("string")})`, `new URL(${go("string")}).${pick(["hostname", "pathname", "href", "protocol"])}`])]);
+      return pick([pick(lits), `(${go("string[]")}.find((s, i) => ${test1(d - 1, AT)}) ?? "z")`, `${go("readonly [string, number]")}[0]`, `("a" as Role)`, `\`x\${${go(pick(["string", "Role", "boolean", "string | null"]))}}\\n\${${go("string")}}\``, `(${go("string")} + ${go(pick(["string", "Role", "boolean", "number", "number | null"]))})`, `${go("string")}.${pick(["trim()", "toUpperCase()", "slice(1)", "slice(-1)", "slice(0, 2)", "replace(\"a\", \"$&!\")", "replace(/[ab]/g, \"-\")", "padStart(3, \"0\")", "charAt(0)"])}`, `\`n\${${go("number")}}\``, `(${go("number")}).toFixed(1)`, `NAMES[${go("Role")}]`, `NAMES[${go("Role")}]`, `${go("string[]")}.join(${pick(lits)})`, ri(3) ? pick(lits) : pick([`${pick(["decodeURIComponent", "encodeURIComponent"])}(${go("string")})`, `new URL(${go("string")}).${pick(["hostname", "pathname", "href", "protocol"])}`])]);
     case "string[]":
       if (d <= 0) return pick(["[]", '["a"]', '["", "b"]']);
-      return pick([`[...${go("ReadonlySet<string>")}]`, `[...${go("ReadonlyMap<string, number>")}.keys()]`, `[${go("string")}, ...${go("string[]")}]`, `[...${go("string[]")}, ${go("string")}]`, `${go("string[]")}.map((s) => ${val(d - 1, "string", [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.filter((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("User[]")}.map((u) => ${val(d - 1, "string", [...vs, { n: "u", t: "User" }])})`, `${go("string[]")}.concat(${go("string[]")})`, `${go("string[]")}.slice(1)`, `${go("string[]")}.filter(Boolean)`, `${go("string")}.split(${pick(['"a"', '""', "/x|b/"])})`, `${go("string[]")}.flatMap((s) => [s, ${go("string")}])`]);
+      return pick([`[...${go("ReadonlySet<string>")}]`, `[...${go("ReadonlyMap<string, number>")}.keys()]`, `[${go("string")}, ...${go("string[]")}]`, `[...${go("string[]")}, ${go("string")}]`, `${go("string[]")}.map((s) => ${val(d - 1, "string", [...vs, { n: "s", t: "string" }])})`, `${go("string[]")}.filter((s) => ${test1(d - 1, [...vs, { n: "s", t: "string" }])})`, `${go("User[]")}.map((u) => ${val(d - 1, "string", [...vs, { n: "u", t: "User" }])})`, `${go("string[]")}.concat(${go("string[]")})`, `${go("string[]")}.slice(1)`, `${go("string[]")}.map((s, i) => ${val(d - 1, "string", AT)})`, `${go("string[]")}.filter((s, i) => ${test1(d - 1, AT)})`, `${go("string[]")}.flatMap((s, i) => i > ${pick(["0", "1"])} ? [] : [${val(d - 1, "string", AT)}])`, `${go("string[]")}.slice(${pick(["", "0", "2", "2", "2", "0, 2", "1, 2", "1, 3", "2, 1", "0, 0"])})`, `${go("string[]")}.filter(Boolean)`, `${go("string")}.split(${pick(['"a"', '""', "/x|b/"])})`, `${go("string[]")}.flatMap((s) => [s, ${go("string")}])`]);
     case "Role[]": return pick(["[]", '["a", "b"]', `[${val(d - 1, "Role", vs)}]`]);
     case "User[]": return pick(["[]", `[${val(d - 1, "User", vs)}]`, `[${val(d - 1, "User", vs)}, ${val(d - 1, "User", vs)}]`]);
     default:
@@ -185,6 +188,14 @@ const stmt = (d: number, t: string, vs: readonly V[]): string => {
     case 8: {
       // A loop that may leave early.
       const x = `k${names++}`;
+      if (ri(2)) {
+        // One that counts, through a name.
+        const xs = `k${names++}`;
+        const n = `k${names++}`;
+        const inner = [...vs, { n: x, t: "number" }, { n: `${xs}[${x}]`, t: "string" }, { n: `${xs}[${x}]`, t: "string" }, { n: xs, t: "string[]" }, { n, t: "number" }];
+        const body = pick([`if (${test1(1, inner)}) continue; ${n} += ${x};`, `if (${test1(1, inner)}) break; ${n} = ${x};`, `${n} += (${xs}[${x} + 1] ?? "none").length;`, `if (${xs}.some((${pick(["s", xs])}) => ${xs}[${x}] === ${pick(lits)})) ${n} += 1;`, `if (${test1(1, inner)}) return ${val(1, t, inner)};`]);
+        return `const ${xs} = ${val(1, "string[]", vs)}; let ${n} = 0; for (let ${x} = 0; ${x} < ${xs}.length; ${pick([`${x}++`, `++${x}`, `${x} += 1`])}) { ${body} } ${stmt(d - 1, t, [...vs, { n, t: "number" }, { n: xs, t: "string[]" }])}`;
+      }
       const inner = [...vs, { n: x, t: "string" }];
       const exit = pick([`if (${test1(1, inner)}) continue;`, `if (${test1(1, inner)}) break;`, ""]);
       return `for (const ${x} of ${val(1, "string[]", vs)}) { ${exit} if (${test1(1, inner)}) return ${val(1, t, inner)}; } ${stmt(d - 1, t, vs)}`;
@@ -283,7 +294,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ', "throw new", ".filter(Boolean)", " && "]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".slice(0, 2)", ".map((s, i)", ".filter((s, i)", ".flatMap((s, i)", ".findIndex((s, i)", ".some((s, i)", ".every((s, i)", ".find((s, i)", ".slice(2)", ".findIndex(", "].indexOf(", ".indexOf(", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "for (let", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ', "throw new", ".filter(Boolean)", " && ", ".tag"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));

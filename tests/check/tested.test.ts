@@ -42,7 +42,7 @@ export class Cart {
 }
 export const largest = (xs: readonly number[]): number => {
   let best = -Infinity;
-  for (let i = 0; i < xs.length; i++) if (xs[i]! > best) best = xs[i]!;
+  for (let i = 0; i <= xs.length - 1; i++) if (xs[i]! > best) best = xs[i]!;
   return best;
 };
 export const capped = (prices: readonly number[], limit: number): number => {

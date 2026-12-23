@@ -773,6 +773,25 @@ const parser = (file: string, toks: readonly Tok[]) => {
             const body = parseBody();
             return { k: "for", name, ...(pattern ? { pattern } : {}), of, body, at: span(start, prevEnd()) };
           }
+          // `for (let i = 0; i < xs.length; i++)`: over `xs` too, with the place in it.
+          if (is("(", 1) && is("let", 2) && peek(3).kind === "id" && is("=", 4)) {
+            const other = (): never => reject("S0103", at(t), "this `for` loop is outside the verifiable subset", "of loops that count, only one shape is read: it goes through an array once, and so ends", ["write `for (let i = 0; i < xs.length; i++)`, or `for (const x of xs)`"]);
+            i += 3;
+            const name = ident().text;
+            i++;
+            if (peek().kind !== "num" || peek().text !== "0" || !is(";", 1)) return other();
+            i += 2;
+            const test = parseExpr();
+            if (test.k !== "binary" || test.op !== "<" || test.l.k !== "id" || test.l.name !== name || test.r.k !== "member" || test.r.name !== "length" || test.r.optional || !eat(";")) return other();
+            const own = (n: number): boolean => peek(n).kind === "id" && peek(n).text === name;
+            if (is("++") && own(1) && is(")", 2)) i += 2;
+            else if (own(0) && is("++", 1) && is(")", 2)) i += 2;
+            else if (own(0) && is("+=", 1) && peek(2).kind === "num" && peek(2).text === "1" && is(")", 3)) i += 3;
+            else return other();
+            expect(")");
+            const body = parseBody();
+            return { k: "for", name, counts: true, of: test.r.obj, body, at: span(start, prevEnd()) };
+          }
           return reject("S0103", at(t), "`for` loops are outside the verifiable subset", "a loop needs state that changes", ["write `for (const x of xs)`, or a recursive function over an array"]);
         }
         case "break":
