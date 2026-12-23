@@ -70,6 +70,15 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     if (!out.has(title)) out.set(title, { code, title, at: { file: at.file, start: at.start + t.start, end: at.start + t.end }, ...(label ? { label } : {}), notes: [], help: help ? [help] : [] });
   };
 
+  /** Is this `for` one that counts through an array, `for (let i = 0; i < xs.length; i++)`? Then where its `++` is, or -1. */
+  const countsAt = (i: number): number => {
+    if (!(is(i, "for") && is(i + 1, "(") && is(i + 2, "let") && is(i + 4, "=") && is(i + 5, "0") && is(i + 6, ";") && is(i + 8, "<"))) return -1;
+    let j = i + 9;
+    while (tok(j)?.kind === "id" || is(j, ".")) j++;
+    return is(j - 1, "length") && is(j, ";") && is(j + 3, ")") ? (is(j + 1, "++") ? j + 1 : is(j + 2, "++") ? j + 2 : -1) : -1;
+  };
+  const counting = new Set(toks.map((_, i) => countsAt(i)));
+
   // Brackets: where each one closes, and which parentheses hold the parameters of a function.
   const close = new Map<number, number>();
   const inside: number[] = [];
@@ -111,7 +120,7 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
     if (t.kind === "id" && field && is(i + 1, "(") && Object.hasOwn(METHODS, t.text)) add(i, ["S0110", `the method \`${t.text}\` is outside the verifiable subset`, "methods are not defined in the calculus", METHODS[t.text]]);
     if (t.kind === "id" && !field && !key) {
       // `as const` and `as readonly T[]` are read.
-      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && (is(i + 1, "Set", "Map", "URL") || (is(i - 1, "throw") && is(i + 1, "Error", "TypeError", "RangeError", "SyntaxError", "URIError", "ReferenceError", "EvalError")))) && !(t.text === "for" && is(i + 1, "(") && is(i + 2, "const")) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
+      if (Object.hasOwn(WORDS, t.text) && !is(i + 1, "=", ",", ")") && !(t.text === "new" && (is(i + 1, "Set", "Map", "URL") || (is(i - 1, "throw") && is(i + 1, "Error", "TypeError", "RangeError", "SyntaxError", "URIError", "ReferenceError", "EvalError")))) && !(t.text === "for" && is(i + 1, "(") && (is(i + 2, "const") || countsAt(i) !== -1)) && !(t.text === "typeof" && ((is(i - 1, "(", "keyof", ":", "=") && is(i + 2, ")", "[", ";")) || comparedAt(i + 1)))) add(i, WORDS[t.text]!);
       if (["==", "!="].some((op) => is(i + 1, op)) && !is(i + 2, "null", "undefined")) add(i + 1, ["S0114", `\`${tok(i + 1)!.text}\` ${OUTSIDE}`, "loose equality converts its operands", `use \`${tok(i + 1)!.text}=\` on bigint, boolean and string, or \`eq(a, b)\` for data`]);
       if ((t.text === "any" || t.text === "unknown") && is(i - 1, ":", "<", "|", "=>", "readonly")) add(i, WORDS[t.text]!);
       if (EFFECTS.has(t.text)) add(i, ["S0111", `\`${t.text}\` has effects, which are outside the verifiable subset`, "verified functions depend only on their arguments", "do input and output outside the functions that laws mention, and pass the data in as arguments"]);
@@ -125,7 +134,7 @@ export const problemsIn = (text: string, at: Span): readonly Diagnostic[] => {
       add(i, ["S0115", `the parameter \`${t.text}\` needs a type annotation`, "its type cannot be told from here", `write \`${t.text}: T\``]);
     if (t.kind !== "punct") return;
     const params = inside[i]! >= 0 && holdsParams(inside[i]!);
-    if (Object.hasOwn(PUNCTUATION, t.text)) add(i, PUNCTUATION[t.text]!);
+    if (Object.hasOwn(PUNCTUATION, t.text) && !counting.has(i)) add(i, PUNCTUATION[t.text]!);
     else if (ASSIGNS.has(t.text)) assigned(i);
     else if (t.text === "..." && params) add(i, ["S0128", "rest parameters are outside the verifiable subset", "every parameter is named and typed"]);
     else if (t.text === "=") {

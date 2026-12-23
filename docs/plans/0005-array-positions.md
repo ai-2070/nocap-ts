@@ -1,6 +1,6 @@
 # Plan: positions in arrays
 
-Status: milestones 1 and 2 are built.
+Status: built. Where it differs from what follows, the code and `docs/GUIDE.md` say what is.
 
 ## Goal
 

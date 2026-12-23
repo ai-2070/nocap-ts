@@ -103,7 +103,7 @@ with `...spread`, `LABELS[key]` where `key` is of a string literal type, `satisf
 
 Statements in a block body: `const x = e;`, `const { a, b: c } = e;`, `const [a, , c = 1, ...rest] = e;`, `if (c) ... else ...`,
 `switch (x.kind) { case "a": return ...; }`, `return e;`, `for (const x of xs) ...` with
-`break` and `continue`, `let x: T = e;` with `x = e;` and `x += e;`,
+`break` and `continue`, `for (let i = 0; i < xs.length; i++) ...`, `let x: T = e;` with `x = e;` and `x += e;`,
 `try { ... } catch { ... }`, and `throw new Error(...)`. Every path returns or throws.
 
 A `let` is a name that is given new values: from `x = e;` on, `x` is the new value. One
@@ -124,7 +124,10 @@ could see it before and after a change, where JavaScript shows them the same obj
 Once the function returns, nothing changes it, so `return keep(out)` may use it as it likes.
 `Iterable<T>` is read as what a loop or `[...x]` goes through: an array, a set or a map can be
 given for one. A law cannot hold for any `Iterable`, as a real one may never end.
-`while`, `do`, `for (let ...)` and `for ... in` are not read.
+`for (let i = 0; i < xs.length; i++)` goes through an array in the same way, with `i` as the
+place. `xs` is a name, or a field reached by names, and the loop changes neither it nor
+`i`. In the loop `xs[i]` is known to be there, and `xs[i + 1]` is a `T | undefined`.
+`while`, `do`, other `for (let ...)` loops and `for ... in` are not read.
 A `const` or a `let` cannot reuse a name that is already in scope.
 
 `throw` throws: `throw new Error(...)`, or another error of the language (`TypeError`,
@@ -221,7 +224,7 @@ type that does), `implies(a, b)`, `concat(a, b)` joins strings. `implies` is an
 ordinary function: `b` is evaluated even when `a` is false, so `a` does not
 guard a recursive call in `b`. Write `!a || b` for that.
 
-Not in the subset: `var`, assignment to anything but a `let`, loops other than `for ... of`, classes, `this`, `async`,
+Not in the subset: `var`, assignment to anything but a `let`, loops other than `for ... of` and through the places of an array, classes, `this`, `async`,
 methods that change an array (`push`, `sort`) or a set, other methods of objects, `new`
 other than `new Set`, `new Map` and `new URL`, what a `catch` caught, `finally`,
 `/ %` on bigint, `**`, `any`, `unknown`, casts that claim more than is known, and every
@@ -299,7 +302,9 @@ the callee's. Passing the parameter on unchanged does not count.
   `Number.isSafeInteger(n) && Number.isSafeInteger(max) && n < max` follow `n + 1 <= max` and
   `Number.isSafeInteger(n + 1)`. Nothing follows for `n + 1` without an upper limit: at 2^53,
   `n + 1 === n`. `Number.isInteger` is not enough, and products are not read. So a law about a
-  count says in its premise that it is a safe integer. See
+  count says in its premise that it is a safe integer. The index that a loop or `map` gives,
+  and what `indexOf` and `findIndex` give, are not known to be one either: that
+  `xs.indexOf(x) < xs.length` can be stated and tested, and not proved this way. See
   [`examples/review`](../examples/review).
 - `===` on numbers is the IEEE comparison: `NaN === NaN` is `false` and
   `0 === -0` is `true`. `eq(a, b)` is "the same value": `eq(NaN, NaN)` holds and

@@ -165,6 +165,8 @@ export type Local = {
   readonly mutable?: true;
   /** Has no value here: a `let` without one yet, or one that a `try` may have changed before something was thrown. */
   readonly unset?: string;
+  /** The index of a loop that counts through the array at `path`: there, `path[index]` is the value called `item`. */
+  readonly counts?: { readonly path: string; readonly item: string };
   /** What a test has ruled out here, that the value could be before. */
   readonly gone?: readonly (keyof typeof MISSING)[];
 };
@@ -278,7 +280,12 @@ const isField = (s: string): boolean => /^[\p{ID_Start}_$][\p{ID_Continue}$]*$/u
 
 export const bind = (sc: Scope, name: string, info: Local): Scope => {
   const out = new Map<string, Local>();
-  for (const [k, val] of sc) if (k !== name && !k.startsWith(name + ".")) out.set(k, val);
+  for (const [k, val] of sc) {
+    if (k === name || k.startsWith(name + ".")) continue;
+    // Another value has the name of the array now, so an index into it is no longer one into this.
+    const { counts, ...other } = val;
+    out.set(k, counts && (counts.path === name || counts.path.startsWith(name + ".")) ? other : val);
+  }
   out.set(name, info);
   return out;
 };
@@ -1626,9 +1633,19 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       return null;
     };
 
+    /** A name, or a field reached from one by names: `a.b.c`. */
+    const written = (e: Expr): string | null => {
+      if (e.k === "id") return e.name;
+      const base = e.k === "member" && !e.optional ? written(e.obj) : null;
+      return base === null || e.k !== "member" ? null : `${base}.${e.name}`;
+    };
+
     /** The scope entry an expression denotes: a local, or a field reached by narrowing. */
     const place = (e: Expr, sc: Scope): string | null => {
       if (e.k === "id") return sc.has(e.name) ? e.name : null;
+      // `xs[i]` in a loop that counts through `xs` with `i`.
+      const counts = e.k === "index" && e.index.k === "id" ? sc.get(e.index.name)?.counts : undefined;
+      if (counts && e.k === "index" && counts.path === written(e.obj)) return counts.item;
       let base: string | null = null;
       let field = "";
       if (e.k === "member") [base, field] = [place(e.obj, sc), e.name];
@@ -3451,29 +3468,41 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
     const loop = (s: Stmt & { k: "for" }, sc: Scope, after: (sc: Scope) => Term): Term => {
       const result = returns;
       if (!result) return reject("S0103", s.at, "a function with a loop needs a result type", "the loop is read as a function of its own, which has to say what it gives", ["write the result type: `(...): R => {`"]);
+      const path = s.counts ? written(s.of) : null;
+      if (s.counts) {
+        const changed = changedIn(s.body);
+        if (path === null) return reject("S0103", s.of.at, "a loop that counts goes through an array with a name", "it is looked at again in every round", ["give it a name first: `const xs = ...;`"]);
+        if (changed.has(s.name)) return reject("S0102", s.at, `\`${s.name}\` is changed inside the loop that counts with it`, "the loop might not end then", ["go through all of the array, and use `continue` to pass over an element"]);
+        if (changed.has(path.split(".")[0]!)) return reject("S0102", s.at, `\`${path}\` is changed in the loop that counts through it`, "the loop might not end then", ["fill in another array"]);
+        const type = typeOfExpr(s.of, sc);
+        if (type && !(type.k === "data" && type.name === LIST)) return reject("S0103", s.of.at, "a loop that counts is read over arrays", type.k === "str" ? "over a string it goes through parts of characters" : "this is none");
+      }
       const { items, elem } = iterable(s.of, sc);
       const { state, captured } = carried(s.body, sc, "loop");
       const key = `${file}:'loop${s.at.start}`;
       const step = stepType(result, state.map((x) => x.type));
       const n = state.length;
       const end = (c: Scope): Term => typed({ k: "ctor", tag: `?End${n}`, fields: state.map((x, i) => [`s${i}`, valueAt(x.path, c, s.at)] as const), at: s.at }, step);
-      const callWith = (list: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
+      const callWith = (list: Term, index: Term, c: Scope): Term => ({ k: "app", fn: { k: "ref", name: key, at: s.at }, args: [list, ...(s.counts ? [index] : []), ...captured.map((x) => ({ k: "var", name: varOf(x.path, c) }) as Term)], at: s.at });
       const [head, tail] = [`'item${s.at.start}`, `'rest${s.at.start}`];
       const names = s.pattern ? s.pattern.map((f) => f.name) : [s.name];
       for (const name of names) if (sc.has(name) || scope.values.has(name) || GLOBAL_VALUES.has(name)) reject("S0133", s.at, `\`${name}\` is already in scope`, "a `const` inside a function cannot reuse a name", ["choose another name"]);
-      frames.push({ end, next: (c) => callWith({ k: "var", name: tail }, c), wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
+      const further = (c: Scope): Term => callWith({ k: "var", name: tail }, { k: "prim", op: "fadd", args: [{ k: "var", name: s.name }, { k: "num", v: 1 }], at: s.at }, c);
+      frames.push({ end, next: further, wrap: (value) => typed({ k: "ctor", tag: `?Return${n}`, fields: [["value", value]], at: s.at }, step) });
       let body: Term;
       try {
         const inner = bind(sc, head, { type: elem });
-        const rest = (c: Scope): Term => block(s.body, c, s.at, (d) => callWith({ k: "var", name: tail }, d));
-        body = s.pattern ? takeApart(s.pattern, { k: "id", name: head, at: s.at }, inner, rest) : { k: "let", name: s.name, type: elem, value: { k: "var", name: head }, body: rest(bind(inner, s.name, { type: elem })), at: s.at };
+        const rest = (c: Scope): Term => block(s.body, c, s.at, further);
+        body = s.counts
+          ? rest(bind(inner, s.name, { type: tNum, counts: { path: path!, item: head } }))
+          : s.pattern ? takeApart(s.pattern, { k: "id", name: head, at: s.at }, inner, rest) : { k: "let", name: s.name, type: elem, value: { k: "var", name: head }, body: rest(bind(inner, s.name, { type: elem })), at: s.at };
       } finally {
         frames.pop();
       }
       defs.set(key, {
         name: key,
         tparams: [...tvars],
-        params: [{ name: "'items", type: tList(elem) }, ...captured.map((x) => ({ name: x.name, type: x.type }))],
+        params: [{ name: "'items", type: tList(elem) }, ...(s.counts ? [{ name: s.name, type: tNum }] : []), ...captured.map((x) => ({ name: x.name, type: x.type }))],
         result: step,
         body: { k: "match", scrut: { k: "var", name: "'items" }, arms: [{ tag: NIL, binders: [], body: end(sc) }, { tag: CONS, binders: [["head", head], ["tail", tail]], body }], at: s.at },
         at: s.at,
@@ -3483,7 +3512,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const ended = state.reduce((c, x) => bind(c, x.path, { type: x.type, name: `${x.path}'end${s.at.start}`, ...x.how }), sc);
       return {
         k: "match",
-        scrut: callWith(items, sc),
+        scrut: callWith(items, { k: "num", v: 0, at: s.at }, sc),
         arms: [
           { tag: `?Return${n}`, binders: [["value", `'returned${s.at.start}`]], body: outer ? outer.wrap(returned) : returned },
           { tag: `?End${n}`, binders: state.map((x, i) => [`s${i}`, `${x.path}'end${s.at.start}`] as const), body: after(ended) },
