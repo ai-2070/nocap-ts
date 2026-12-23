@@ -1,6 +1,6 @@
 # Plan: positions in arrays
 
-Status: not built.
+Status: milestone 1 is built.
 
 ## Goal
 

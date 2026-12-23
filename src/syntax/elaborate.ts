@@ -84,7 +84,9 @@ const OF_ANY = new Set(["Readonly", "NonNullable", "Exclude", "Extract"]);
 const MAX_CASES = 200;
 
 /** Array methods that are read, with their number of arguments. */
-const ARRAY_METHODS: Record<string, number> = { map: 1, flatMap: 1, filter: 1, some: 1, every: 1, find: 1, includes: 1, concat: 1, join: 1, reduce: 2, slice: 1 };
+const ARRAY_METHODS: Record<string, number> = { map: 1, flatMap: 1, filter: 1, some: 1, every: 1, find: 1, findIndex: 1, includes: 1, indexOf: 1, concat: 1, join: 1, reduce: 2, slice: 2 };
+/** The definitions a method can come to, where that is not the one of its own name. */
+const ARRAY_PARTS: Readonly<Record<string, readonly string[]>> = { slice: ["rest", "take", "drop"], indexOf: ["indexOf", "indexOfNumber"] };
 
 /**
  * How many statements and conditions one declaration may come to. What follows
@@ -120,7 +122,7 @@ const METHOD_HELP: Record<string, string> = {
   unshift: "build a new array instead: `[x, ...xs]`",
   sort: "write the sort as a recursive function, so that laws can talk about it",
   reverse: "it changes the array: call `reverse(xs)` from the prelude",
-  slice: "of the uses of `slice`, only `xs.slice(1)` on an array is read",
+  slice: "on an array, `slice` is read with whole numbers written out, from 0 up",
   toString: "conversions to string are not in the subset yet",
 };
 
@@ -359,7 +361,7 @@ const changedIn = (stmts: readonly Stmt[]): ReadonlySet<string> => {
  */
 /** Outside any arrow function, in one that an array method calls at once, or in one that may run later. */
 type Where = 0 | 1 | 2;
-const CALLBACKS = new Set(["map", "flatMap", "filter", "some", "every", "find", "reduce"]);
+const CALLBACKS = new Set(["map", "flatMap", "filter", "some", "every", "find", "findIndex", "reduce"]);
 const looseUse = (stmts: readonly Stmt[], name: string, onlyInArrows = false): Span | null => {
   let found: Span | null = null;
   const at = (span: Span): void => {
@@ -3142,8 +3144,10 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
       const elem = type.args[0]!;
       const [first, second] = e.args;
       const takes = ARRAY_METHODS[name]!;
-      if (name === "slice" ? !(e.args.length === 1 && first?.k === "num" && first.text === "1") : e.args.length !== takes)
-        return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "slice" ? "only `xs.slice(1)` is read" : `it takes ${takes} argument${takes === 1 ? "" : "s"} here`);
+      // Negative bounds count from the end, and fractions are cut off: neither is read.
+      const bound = (x: Expr): boolean => x.k === "num" && /^(0|[1-9]\d*)$/.test(x.text) && Number.isSafeInteger(Number(x.text));
+      if (name === "slice" ? e.args.length > takes || !e.args.every(bound) : e.args.length !== takes)
+        return reject("S0110", e.at, `this use of \`${name}\` is outside the verifiable subset`, name === "slice" ? "its bounds have to be whole numbers written out, from 0 up" : `it takes ${takes} argument${takes === 1 ? "" : "s"} here`);
       const any: Type = { k: "tvar", name: "'any" };
       const callback = (given: Expr, params: readonly Type[], result: Type): Term => {
         // `xs.filter(Boolean)` keeps what `if (x)` would take: as `(x) => Boolean(x)`, which is read exactly.
@@ -3157,8 +3161,13 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         return t;
       };
       switch (name) {
-        case "slice":
-          return call("rest", [object], e.at);
+        case "slice": {
+          const [from, to] = [first, second].map((x) => (x?.k === "num" ? Number(x.text) : undefined));
+          const count = (n: number): Term => ({ k: "num", v: n, at: e.at });
+          // Recursion goes over `xs.slice(1)`, so that one keeps a definition of its own.
+          const kept = !from ? object : from === 1 ? call("rest", [object], e.at) : call("drop", [object, count(from)], e.at);
+          return to === undefined ? kept : call("take", [kept, count(Math.max(0, to - (from ?? 0)))], e.at);
+        }
         case "map":
         case "flatMap": {
           const result = want?.k === "data" && want.name === LIST ? (name === "map" ? want.args[0]! : want) : any;
@@ -3167,6 +3176,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         case "filter":
         case "some":
         case "every":
+        case "findIndex":
           return call(name, [object, callback(first!, [elem], tBool)], e.at);
         case "find":
           if (missesAlready(elem)) return reject("S0138", e.at, "`find` on an array that can hold `undefined` is outside the verifiable subset", "one that is found could not be told from none");
@@ -3178,6 +3188,11 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           if (elem.k !== "str" && elem.k !== "int" && elem.k !== "bool" && !isLiteralType(elem))
             return reject("S0110", e.at, "`includes` is only read on arrays of strings, bigints and booleans", "it compares objects by identity, and numbers in a way of its own", ["use `some` with the comparison written out"]);
           return call(name, [object, expr(first!, sc, elem)], e.at);
+        }
+        case "indexOf": {
+          if (elem.k !== "str" && elem.k !== "int" && elem.k !== "bool" && elem.k !== "num" && !isLiteralType(elem))
+            return reject("S0110", e.at, "`indexOf` is only read on arrays of strings, numbers, bigints and booleans", "it compares objects by identity", ["use `findIndex` with the comparison written out"]);
+          return call(elem.k === "num" ? "indexOfNumber" : name, [object, typed(expr(first!, sc, elem), elem)], e.at);
         }
         case "reduce": {
           const start = expr(second!, sc, want);
@@ -3779,7 +3794,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const [law, body] = d.init.args;
           if (d.init.args.length !== 2 || !law || !body)
             reject("L0120", d.init.at, "`prove` takes a law and its proof", undefined, ["write `prove(laws.name, (x) => ...)`"]);
-          for (const name of new Set(methodsIn(body))) if (name === "length" || Object.hasOwn(ARRAY_METHODS, name)) useArray(name === "slice" ? "rest" : name);
+          for (const name of new Set(methodsIn(body))) if (name === "length" || Object.hasOwn(ARRAY_METHODS, name)) for (const part of ARRAY_PARTS[name] ?? [name]) useArray(part);
           proofs.push({ file: m.file, name: d.name, law: law!, body: body!, at: d.nameAt, span: d.at });
           continue;
         }

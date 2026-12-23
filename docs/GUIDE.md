@@ -179,9 +179,10 @@ Taking data apart:
 - Array: after `xs.length === 0` is ruled out, `xs[0]` and `xs.slice(1)` are its head and
   tail, and recursion goes over `xs.slice(1)`. `xs[i]` is a `T | undefined`.
 
-Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `includes` (strings, bigints and
-booleans), `concat`, `join`, `reduce` with a start value, `slice(1)`, and `length`, which is a
-`number`. They are given a function of the element alone, without the index, or
+Array methods: `map`, `flatMap`, `filter`, `some`, `every`, `find`, `findIndex`, `includes` (strings,
+bigints and booleans), `indexOf` (those and numbers), `concat`, `join`, `reduce` with a start value,
+`slice` with whole numbers written out, from 0 up (`xs.slice(0, 3)`; recursion goes over
+`xs.slice(1)` only), and `length`, which is a `number`. They are given a function of the element alone, without the index, or
 `Boolean`: `xs.filter(Boolean)` keeps what `if (x)` would take. Each is an
 ordinary recursive function to the verifier, so a law about one is proved by
 induction, with `cases(xs, { nil, cons })`. The prelude (`nocap-ts/prelude/list.ts`) has
