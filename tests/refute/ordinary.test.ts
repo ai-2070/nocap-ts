@@ -30,6 +30,7 @@ export interface User extends Base { nick?: string; boss: Base | null; tags: str
 export type Slim = Pick<User, "id" | "nick">;
 export type Loose = Partial<Base>;
 export type Both = Shape & { extra: boolean };
+export type Release = { tag: string; role: Role };
 export type Box = Exclude<Shape, { kind: "dot" }>;
 const WORD = /b$/i;
 export const NAMES: Readonly<Record<Role, string>> = { a: "Ann", b: "", c: "Cy" };
@@ -42,6 +43,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
   Result: [["ok", "boolean"], ["value", "string"], ["error", "Role | null"]],
   Base: [["id", "string"], ["role", "Role"]],
   User: [["id", "string"], ["role", "Role"], ["nick", "string | undefined"], ["boss", "Base | null"], ["tags", "string[]"]],
+  Release: [["tag", "string"], ["role", "Role"]],
   Slim: [["id", "string"], ["nick", "string | undefined"]],
   Loose: [["id", "string | undefined"], ["role", "Role | undefined"]],
   Both: [["kind", "string"], ["label", "string"], ["extra", "boolean"]],
@@ -51,7 +53,7 @@ const FIELDS: Readonly<Record<string, readonly [string, string][]>> = {
 const OBJECTS = Object.keys(FIELDS);
 const T = [...OBJECTS, "Role", "string", "number", "boolean", "string | null", "Role | undefined", "User | null", "Base | undefined", "Shape | null", "number | null", "string[]", "Role[]", "User[]", "Base | null | undefined", "string | null | undefined", "ReadonlySet<string>", "ReadonlyMap<string, number>", "readonly [string, number]", "number | undefined"];
 /** What functions give: the types with the most ways to be made are in it more often. */
-const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string", "Box"];
+const RESULTS = [...T, "string[]", "string[]", "number", "number", "number", "boolean", "string", "Box", "Box"];
 type V = { readonly n: string; readonly t: string };
 const base = (t: string): string => t.replace(/ \| (null|undefined)/g, "");
 const maybe = (t: string): boolean => t !== base(t);
@@ -283,7 +285,7 @@ test("what is accepted of ordinary TypeScript computes what Bun computes", () =>
       const js = strip.transformSync([...HEAD.split("\n").filter((l) => /^(export )?const/.test(l)), ...good.map((f) => f.src)].join("\n").replaceAll("export const", "const"));
       const mod = new Function("eq", `${js}\nreturn { ${good.map((f) => f.name).join(", ")} };`)(eq) as Record<string, (...args: unknown[]) => unknown>;
       for (const f of good) {
-        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ', "throw new", ".filter(Boolean)", " && "]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
+        for (const what of ["?.", "??", " || ", "...", "`", ".map(", ".filter(", ".some(", ".every(", ".join(", ".includes(", ".reduce(", ".concat(", ".flatMap(", ".slice(1)", ".length", "const {", "switch", "== null", "NAMES[", ".trim()", ".test(", ".split(", ".replace(", "Number", "parseInt", ".toFixed(", ".startsWith(", "!p", "({ role", ", ...", "{ ...", ".has(", "new Set", "new Map", ".get(", ".size", ".keys()", ".values()", "! <", "! >", "for (const", "continue;", "break;", ".add(", ".set(", "[0]", "[1]", "const [", " as Role", " as readonly", "decodeURIComponent(", "new URL(", "try {", "let ", " += ", '.kind === "box" ? ', "throw new", ".filter(Boolean)", " && ", ".tag"]) if (f.src.includes(what)) used.set(what, (used.get(what) ?? 0) + 1);
         const def = prog.defs.get(`m.ts:${f.name}`)!;
         // Opaque functions are parameters of what reaches them. The search for counterexamples knows what they really give.
         const lists = def.params!.filter((p) => !isOpaque(p.name)).map((p) => valuesOf(prog, p.type, 4, 40));

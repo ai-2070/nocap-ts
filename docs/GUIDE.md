@@ -48,7 +48,8 @@ declared with `type` or `interface`, or written in place:
   string, or `true` and `false`, in each: `tag`, `kind`, `type`, `ok`. All members of a
   union use the same one, and an alias that is part of two unions is told apart
   by one field in both. A string in such a field is a name, which may be
-  namespaced, as in `"http/get"`.
+  namespaced, as in `"http/get"`. In an object type that is in no union, a `tag` that is a
+  `string`, or one of several, is a field like any other.
 - A union can be built out of other such unions: `type Effect = Http | Log`. A value of
   a member can be used where the union is expected.
 - Optional fields: `note?: string` is a field that may be `undefined`, and leaving it

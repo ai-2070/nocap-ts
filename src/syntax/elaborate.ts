@@ -1344,7 +1344,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
   const ctorOf = (s: Shape, told: string | null, tvars: ReadonlySet<string>): Ctor => {
     const fields = fieldsIn(s);
     let tag = "";
-    const own = fields.find((f) => f.name === (told ?? "tag"));
+    // Where no union tells it apart, a `tag` that is not one string is a field like any other.
+    const own = fields.find((f) => (told === null ? f.name === "tag" && literalIn(f) !== undefined : f.name === told));
     if (own) {
       if (own.optional) return reject("S0125", own.at, `the \`${own.name}\` field cannot be optional`, "the tag tells the cases apart");
       const value = literalIn(own);
@@ -1547,6 +1548,8 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const decl = datas.get(inner)!;
           includes.push(inner, ...(decl.includes ?? []));
           for (const c of decl.ctors) {
+            if (c.tag === "" && c.fields.some((f) => f.name === "tag"))
+              reject("S0125", member.at, `the \`tag\` of \`${member.name}\` is not one string, so it cannot be a member of a union`, "the cases of a union are told apart by a field that holds another string in each", ["write `readonly tag: \"name\"` in it"]);
             if (c.tag === "") reject("S0125", member.at, `\`${member.name}\` has no \`tag\`, so it cannot be a member of a union`, undefined, ["add `readonly tag: \"name\"` to it"]);
             if (caseOf(c.tag).field !== (told ?? "tag")) reject("S0125", member.at, `the cases of \`${member.name}\` are told apart by \`${caseOf(c.tag).field}\`, and those of this union are not`, undefined, ["use one field for both, such as `tag`"]);
             add({ tag: c.tag, fields: c.fields, from: c.from ?? inner }, c.from ?? inner, member.at);
@@ -2881,7 +2884,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         }
         case "object": {
           if (e.props.some((p) => p.spread)) return spreadObject(e, sc, want);
-          if (!want && !e.props.some((p) => p.name === "tag")) {
+          if (!want && !e.props.some((p) => p.name === "tag" && namesCase(p.value))) {
             // Nothing says what it is for. If one declared type has just these fields it is that, and else a type of its own.
             const names = e.props.map((p) => p.name).sort().join(",");
             const same = [...datas.values()].filter((d) => !d.name.startsWith("{") && d.ctors.length === 1 && d.ctors[0]!.tag === "" && d.ctors[0]!.fields.map((f) => f.name).sort().join(",") === names);
@@ -3065,6 +3068,9 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
         });
       });
     };
+
+    /** Can this be the string that says which case an object is? */
+    const namesCase = (e: Expr): boolean => (e.k === "as" && e.how !== "type" ? namesCase(e.e) : e.k === "str" || e.k === "bool");
 
     /** `{ a: 1, ...rest }`: the fields of each part in turn, where a later one replaces an earlier one. */
     const spreadObject = (e: Expr & { k: "object" }, sc: Scope, want: Type | undefined): Term => {
@@ -3641,7 +3647,7 @@ export const elaborate = (modules: readonly Module[], resolutions: Resolutions =
           const closed = toOpen(s.subject, sc);
           if (closed !== null) return opened(closed, sc, s.at, (inner) => block(stmts, inner, at, next));
           const direct = place(s.subject, sc);
-          const path = direct !== null && isLiteralType(sc.get(direct)?.type) ? direct : s.subject.k === "member" && s.subject.name === (toldOf(typeAt(s.subject.obj, sc)) ?? "tag") ? place(s.subject.obj, sc) : null;
+          const path = direct !== null ? (isLiteralType(sc.get(direct)?.type) ? direct : null) : s.subject.k === "member" && s.subject.name === (toldOf(typeAt(s.subject.obj, sc)) ?? "tag") ? place(s.subject.obj, sc) : null;
           if (path === null)
             return reject("S0123", s.subject.at, "only `switch (x.tag)`, or on a string of a literal type, is in the verifiable subset", "a switch selects the case of a union", [
               "switch on a parameter, a `const` or a field of one, or use `if`",
